@@ -1,0 +1,18 @@
+# Upstream source pins for the native KDE port.
+# ref values are branches/tags resolved by scripts/fetch.sh; pin exact tags
+# before producing a release.
+qtbase:
+  url: https://code.qt.io/qt/qtbase.git
+  ref: 6.8
+qtdeclarative:
+  url: https://code.qt.io/qt/qtdeclarative.git
+  ref: 6.8
+kf6:
+  url: https://invent.kde.org/frameworks/kf6-frameworks.git
+  ref: master
+kwin:
+  url: https://invent.kde.org/plasma/kwin.git
+  ref: master
+plasma-workspace:
+  url: https://invent.kde.org/plasma/plasma-workspace.git
+  ref: master
