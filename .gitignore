@@ -1,0 +1,4 @@
+build-os/
+dist/
+*.zip
+*.sha256

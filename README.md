@@ -8,6 +8,8 @@ XinM_OS 是三仓组合的集成仓库：superproject 通过 git submodule 固�
 [`XinM_Desktop`](https://github.com/114514gph/XinM_Desktop)，一条命令构建
 1920×1080、TTF 矢量字体、可交互的图形操作系统镜像。
 
+![XinM_OS 0.3.0 桌面](docs/screenshots/xinm-os-0.3.png)
+
 ## 仓库结构
 
 ```text
