@@ -11,15 +11,18 @@ framebuffer/DRM adapter; the QPA classes above do not change.
 Verified on the host:
 
 ```sh
-# Qt 6.8 build tree at /tmp/qtbuild
+# Qt 6.8 installed at /tmp/qt-install
 QT_QPA_PLATFORM=xinm \
 QT_QPA_PLATFORM_PLUGIN_PATH=$PWD/build \
-LD_LIBRARY_PATH=/tmp/qtbuild/lib \
+LD_LIBRARY_PATH=/tmp/qt-install/lib \
 ./smoke
 ```
 
-Result: plugin loads, `QWidget` opens, 1920x1080 surface is non-black and
-contains the test frame. This is Qt-on-host, not Qt-on-XinM.
+Result: plugin loads, QWidget/KF6 widget opens, 1920x1080 surface is non-black
+and contains text. On Unix the host build uses `QFreeTypeFontDatabase`; put a
+TTF into `QLibraryInfo::path(FontsPath)` (for example
+`/tmp/qt-install/lib/fonts/DejaVuSans.ttf`). The target XinM build must supply
+its own font database instead. This is Qt/KF6-on-host, not on XinM.
 
 Target checklist:
 - `QT_QPA_PLATFORM=xinm` selects this plugin on XinM
