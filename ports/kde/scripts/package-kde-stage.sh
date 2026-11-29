@@ -17,7 +17,7 @@ STAGE=$(mktemp -d /tmp/kde-stage.XXXXXX)
 mkdir -p "$STAGE/ports/kde" "$STAGE/docs"
 
 cp "$OSROOT/docs/KDE_PORT.md" "$STAGE/docs/"
-cp "$ROOT/README.md" "$ROOT/manifest.yaml" "$ROOT/.gitignore" "$STAGE/ports/kde/" 2>/dev/null || true
+cp "$ROOT/README.md" "$ROOT/manifest.yaml" "$ROOT/STATUS.md" "$ROOT/.gitignore" "$STAGE/ports/kde/" 2>/dev/null || true
 
 for d in scripts patches platform tests; do
   [ -d "$ROOT/$d" ] || continue
