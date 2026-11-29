@@ -1,0 +1,198 @@
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -1,109 +1,130 @@
+ cmake_minimum_required(VERSION 3.16)
+ 
+ set(KF_VERSION "6.9.0") # handled by release scripts
+-project(Sonnet VERSION ${KF_VERSION})
++set(KF_DEP_VERSION "6.9.0") # handled by release scripts
++project(KNotifyConfig VERSION ${KF_VERSION})
+ 
++# Dependencies
+ include(FeatureSummary)
+-include(CMakeDependentOption)
+ find_package(ECM 6.9.0  NO_MODULE)
+ set_package_properties(ECM PROPERTIES TYPE REQUIRED DESCRIPTION "Extra CMake Modules." URL "https://commits.kde.org/extra-cmake-modules")
+-feature_summary(WHAT REQUIRED_PACKAGES_NOT_FOUND FATAL_ON_MISSING_REQUIRED_PACKAGES)
++feature_summary(WHAT REQUIRED_PACKAGES_NOT_FOUND)
+ 
++set(CMAKE_MODULE_PATH ${ECM_MODULE_PATH})
+ 
+-set(CMAKE_MODULE_PATH ${ECM_MODULE_PATH} ${CMAKE_CURRENT_SOURCE_DIR}/cmake )
+-
++# Includes
+ include(KDEInstallDirs)
+-include(KDEFrameworkCompilerSettings NO_POLICY_SCOPE)
+ include(KDECMakeSettings)
+-include(KDEGitCommitHooks)
+-include(ECMQtDeclareLoggingCategory)
++include(KDEFrameworkCompilerSettings NO_POLICY_SCOPE)
++
+ include(ECMGenerateExportHeader)
+ include(ECMSetupVersion)
+ include(ECMGenerateHeaders)
+-include(ECMGenerateQmlTypes)
+-include(ECMFindQmlModule)
+-include(ECMDeprecationSettings)
++include(ECMQtDeclareLoggingCategory)
+ include(ECMAddQch)
+-include(ECMPoQmTools)
+-include(CMakeDependentOption)
+-
+-set(EXCLUDE_DEPRECATED_BEFORE_AND_AT 0 CACHE STRING "Control the range of deprecated API excluded from the build [default=0].")
++include(CMakePackageConfigHelpers)
++include(KDEGitCommitHooks)
++include(ECMDeprecationSettings)
+ 
++# Required Qt components to build this framework
+ set(REQUIRED_QT_VERSION 6.6.0)
+-option(SONNET_USE_WIDGETS "Build components using Qt6Widgets" ON)
+-option(SONNET_USE_QML "Build components using Qt6Quick" ON)
+-option(SONNET_NO_BACKENDS "Do not fail when no backends are built (to be used for cross-build host tooling)" OFF)
++find_package(Qt6 ${REQUIRED_QT_VERSION} NO_MODULE REQUIRED Widgets)
+ 
+-if(SONNET_USE_WIDGETS)
+-    find_package(Qt6 ${REQUIRED_QT_VERSION} CONFIG REQUIRED Widgets)
+-endif()
+-
+-if(SONNET_USE_QML)
+-    include(ECMQmlModule)
+-    find_package(Qt6 ${REQUIRED_QT_VERSION} CONFIG REQUIRED Quick)
+-endif()
+-
+-find_package(Qt6 ${REQUIRED_QT_VERSION} CONFIG REQUIRED Core)
+-
+-ecm_setup_version(PROJECT VARIABLE_PREFIX SONNET
+-                        VERSION_HEADER "${CMAKE_CURRENT_BINARY_DIR}/sonnet_version.h"
+-                        PACKAGE_VERSION_FILE "${CMAKE_CURRENT_BINARY_DIR}/KF6SonnetConfigVersion.cmake"
+-                        SOVERSION 6)
++# shall we use DBus?
++# enabled per default on Linux & BSD systems
++set(USE_DBUS_DEFAULT OFF)
++if(UNIX AND NOT APPLE AND NOT ANDROID AND NOT HAIKU)
++    set(USE_DBUS_DEFAULT ON)
++endif()
++option(USE_DBUS "Build components using DBus" ${USE_DBUS_DEFAULT})
++if(USE_DBUS)
++    find_package(Qt6 ${REQUIRED_QT_VERSION} NO_MODULE REQUIRED DBus)
++    set(HAVE_DBUS TRUE)
++    add_definitions(-DHAVE_DBUS)
++endif()
++
++find_package(KF6Completion ${KF_DEP_VERSION} REQUIRED)
++find_package(KF6Config ${KF_DEP_VERSION} REQUIRED)
++find_package(KF6I18n ${KF_DEP_VERSION} REQUIRED)
++find_package(KF6KIO ${KF_DEP_VERSION} REQUIRED)
++
++find_package(Canberra)
++set_package_properties(Canberra PROPERTIES
++    PURPOSE "Needed to preview notification sounds"
++    TYPE OPTIONAL)
++if (NOT Canberra_FOUND)
++    # This is REQUIRED since you cannot tell CMake "either one of those two optional ones are required"
++    find_package(Qt6Multimedia REQUIRED)
++    set_package_properties(Qt6Multimedia PROPERTIES
++        DESCRIPTION "Qt multimedia library"
++        PURPOSE "Needed to preview notification sounds when Canberra isn't available")
++endif()
++
++# ECM setup
++set(knotifyconfig_version_header "${CMAKE_CURRENT_BINARY_DIR}/src/knotifyconfig_version.h")
++ecm_setup_version(
++  PROJECT
++  VARIABLE_PREFIX KNOTIFYCONFIG
++  VERSION_HEADER "${knotifyconfig_version_header}"
++  PACKAGE_VERSION_FILE "${CMAKE_CURRENT_BINARY_DIR}/KF6NotifyConfigConfigVersion.cmake"
++  SOVERSION 6)
+ 
+ option(BUILD_QCH "Build API documentation in QCH format (for e.g. Qt Assistant, Qt Creator & KDevelop)" OFF)
+ add_feature_info(QCH ${BUILD_QCH} "API documentation in QCH format (for e.g. Qt Assistant, Qt Creator & KDevelop)")
+ 
+-if(SONNET_USE_WIDGETS)
+-    cmake_dependent_option(BUILD_DESIGNERPLUGIN "Build plugin for Qt Designer" ON "NOT CMAKE_CROSSCOMPILING" OFF)
+-    add_feature_info(DESIGNERPLUGIN ${BUILD_DESIGNERPLUGIN} "Build plugin for Qt Designer")
+-endif()
+-
+-ecm_install_po_files_as_qm(poqm)
+-
+ ecm_set_disabled_deprecation_versions(
+     QT 6.8.0
++    KF 6.8.0
+ )
+ 
+-add_subdirectory(data)
++# Subdirectories
++add_definitions(-DTRANSLATION_DOMAIN=\"knotifyconfig6\")
++ki18n_install(po)
+ add_subdirectory(src)
+-if (BUILD_TESTING)
+-     add_subdirectory(autotests)
++if(BUILD_TESTING)
++  add_subdirectory(tests)
+ endif()
+ 
+-cmake_dependent_option(BUILD_EXAMPLES "Whether to build the examples" OFF "SONNET_USE_WIDGETS" OFF)
+-if (BUILD_EXAMPLES)
+-    add_subdirectory(examples)
+-endif()
+-
+-# create a Config.cmake and a ConfigVersion.cmake file and install them
+-set(CMAKECONFIG_INSTALL_DIR "${KDE_INSTALL_CMAKEPACKAGEDIR}/KF6Sonnet")
++# Create a Config.cmake and a ConfigVersion.cmake file and install them
++set(CMAKECONFIG_INSTALL_DIR "${KDE_INSTALL_CMAKEPACKAGEDIR}/KF6NotifyConfig")
+ 
+ if (BUILD_QCH)
+     ecm_install_qch_export(
+-        TARGETS KF6SonnetCore_QCH KF6SonnetUi_QCH
+-        FILE KF6SonnetQchTargets.cmake
++        TARGETS KF6NotifyConfig_QCH
++        FILE KF6NotifyConfigQchTargets.cmake
+         DESTINATION "${CMAKECONFIG_INSTALL_DIR}"
+         COMPONENT Devel
+     )
+-    set(PACKAGE_INCLUDE_QCHTARGETS "include(\"\${CMAKE_CURRENT_LIST_DIR}/KF6SonnetQchTargets.cmake\")")
++    set(PACKAGE_INCLUDE_QCHTARGETS "include(\"\${CMAKE_CURRENT_LIST_DIR}/KF6NotifyConfigQchTargets.cmake\")")
+ endif()
+ 
+-include(CMakePackageConfigHelpers)
++configure_package_config_file(
++  "${CMAKE_CURRENT_SOURCE_DIR}/KF6NotifyConfigConfig.cmake.in"
++  "${CMAKE_CURRENT_BINARY_DIR}/KF6NotifyConfigConfig.cmake"
++  INSTALL_DESTINATION "${CMAKECONFIG_INSTALL_DIR}"
++)
+ 
+-configure_package_config_file("${CMAKE_CURRENT_SOURCE_DIR}/KF6SonnetConfig.cmake.in" "${CMAKE_CURRENT_BINARY_DIR}/KF6SonnetConfig.cmake"
+-                              INSTALL_DESTINATION  ${CMAKECONFIG_INSTALL_DIR}
+-                              )
+-
+-install(FILES "${CMAKE_CURRENT_BINARY_DIR}/KF6SonnetConfig.cmake"
+-              "${CMAKE_CURRENT_BINARY_DIR}/KF6SonnetConfigVersion.cmake"
+-        DESTINATION "${CMAKECONFIG_INSTALL_DIR}"  COMPONENT Devel )
++install(FILES
++  "${CMAKE_CURRENT_BINARY_DIR}/KF6NotifyConfigConfig.cmake"
++  "${CMAKE_CURRENT_BINARY_DIR}/KF6NotifyConfigConfigVersion.cmake"
++  DESTINATION "${CMAKECONFIG_INSTALL_DIR}"
++  COMPONENT Devel
++)
+ 
+-install(EXPORT KF6SonnetTargets DESTINATION "${CMAKECONFIG_INSTALL_DIR}" FILE KF6SonnetTargets.cmake NAMESPACE KF6:: )
++install(EXPORT
++  KF6NotifyConfigTargets
++  DESTINATION "${CMAKECONFIG_INSTALL_DIR}"
++  FILE KF6NotifyConfigTargets.cmake
++  NAMESPACE KF6::
++)
+ 
+-install(FILES ${CMAKE_CURRENT_BINARY_DIR}/sonnet_version.h
+-        DESTINATION ${KDE_INSTALL_INCLUDEDIR_KF}/Sonnet COMPONENT Devel)
++install(FILES
++  "${knotifyconfig_version_header}"
++  DESTINATION "${KDE_INSTALL_INCLUDEDIR_KF}/KNotifyConfig"
++  COMPONENT Devel
++)
+ 
+ include(ECMFeatureSummary)
+-ecm_feature_summary(WHAT ALL FATAL_ON_MISSING_REQUIRED_PACKAGES)
++ecm_feature_summary(WHAT ALL)
+ 
+ kde_configure_git_pre_commit_hook(CHECKS CLANG_FORMAT)
