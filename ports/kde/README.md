@@ -26,11 +26,20 @@ A source port means porting the platform layer, not rewriting Plasma widgets.
 
 ## Current state
 
-- P0 scaffold only. Qt/KF6/KWin are **not yet built or started**.
+- QtBase 6.8.5 is built from source on the host; QtCore/QtGui/QtWidgets/QtDBus/QtNetwork exist.
+- The XinM QPA plugin compiles and a QWidget smoke test renders to a 1920x1080
+  software surface.
+- KDE Frameworks 6.9 ECM, KCoreAddons, KConfig and KWidgetsAddons are built and
+  installed. A `KColorButton` KF6 app runs through the XinM QPA plugin on the host.
+- Target XinM framebuffer/input/threads are **not wired**. KXmlGui, KDE apps,
+  KWin and Plasma are **not built or started**.
 - Do not describe this as "KDE ported"; the acceptance bar is a running
   Plasma session.
 - The Linux ABI route (running unmodified KDE binaries) is explicitly not used
   here.
+
+Build workarounds are captured in `patches/` (Qt translations skipped because
+Qt6LinguistTools is not built in this QtBase tree).
 
 ## Pins
 
