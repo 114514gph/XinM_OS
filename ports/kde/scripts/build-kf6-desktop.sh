@@ -78,6 +78,9 @@ build_module kcrash -DWITH_X11=OFF
 apply_patch kbookmarks kbookmarks-feature-summary.patch
 build_module kbookmarks
 
+apply_patch knotifications knotifications-feature-summary.patch
+build_module knotifications -DUSE_DBUS=ON
+
 apply_patch kxmlgui kxmlgui-feature-summary.patch
 build_module kxmlgui -DUSE_DBUS=OFF -DFORCE_DISABLE_KGLOBALACCEL=ON
 
