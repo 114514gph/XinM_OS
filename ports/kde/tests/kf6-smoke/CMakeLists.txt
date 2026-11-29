@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.21)
+project(kf6_smoke LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 17)
+find_package(Qt6 REQUIRED COMPONENTS Widgets)
+find_package(KF6WidgetsAddons REQUIRED)
+find_package(KF6Config REQUIRED)
+add_executable(kf6_smoke main.cpp)
+target_link_libraries(kf6_smoke PRIVATE Qt6::Widgets KF6::WidgetsAddons KF6::ConfigCore)
