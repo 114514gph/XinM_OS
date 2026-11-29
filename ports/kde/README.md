@@ -24,22 +24,36 @@ XinM kernel: framebuffer/DRM shim, input, shared memory, threads, event loop
 
 A source port means porting the platform layer, not rewriting Plasma widgets.
 
-## Current state
+## Current state (2026-11-29)
 
-- QtBase 6.8.5 is built from source on the host; QtCore/QtGui/QtWidgets/QtDBus/QtNetwork exist.
-- The XinM QPA plugin compiles and a QWidget smoke test renders to a 1920x1080
-  software surface.
-- KDE Frameworks 6.9 ECM, KCoreAddons, KConfig and KWidgetsAddons are built and
-  installed. A `KColorButton` KF6 app runs through the XinM QPA plugin on the host.
-- Target XinM framebuffer/input/threads are **not wired**. KXmlGui, KDE apps,
+Host bring-up, all under `host-build/` and **not** committed:
+
+- Qt 6.8.3 official prebuilt packages (`qtbase`, `qtsvg`, `icu` 73) live in
+  `host-build/qt-official`; `libicui18n.so.73`, `libicuuc.so.73` and
+  `libicudata.so.73` are bundled because the host only has ICU 70.
+- The XinM QPA plugin (`platform/xinm`) compiles against that Qt and provides a
+  1920x1080 software surface. A host font database (`QFreeTypeFontDatabase`)
+  loads `host-build/qt-official/lib/fonts/DejaVuSans.ttf`.
+- KDE Frameworks 6.9 are built and installed in `host-build/kf6-install`:
+  ECM, KCoreAddons, KConfig, KWidgetsAddons, KItemViews, KCodecs, KGuiAddons,
+  KI18n, KColorScheme, KArchive, KConfigWidgets, KIconThemes, KXmlGui.
+- `tests/kf6-smoke` renders a KF6 `KTitleWidget` with real text through the
+  QPA plugin.
+- `tests/kxmlgui-smoke` constructs a real `KXmlGuiWindow`, calls `setupGUI()`
+  with a 900x520 default size, and renders its menu bar (`Settings Help`) plus
+  its central label through the QPA plugin. Evidence:
+  `docs/kxmlgui-window.png`.
+  The smoke test disables `Qt::WA_DeleteOnClose` because `KMainWindow` deletes
+  itself on close; this is normal KDE behaviour, not a port workaround.
+- Target XinM framebuffer/input/threads are **not wired**. KDE applications,
   KWin and Plasma are **not built or started**.
 - Do not describe this as "KDE ported"; the acceptance bar is a running
   Plasma session.
 - The Linux ABI route (running unmodified KDE binaries) is explicitly not used
   here.
 
-Build workarounds are captured in `patches/` (Qt translations skipped because
-Qt6LinguistTools is not built in this QtBase tree).
+Build workarounds are captured in `patches/`. The extended build script is
+`scripts/build-kf6-desktop.sh`.
 
 ## Pins
 
@@ -48,9 +62,9 @@ See `manifest.yaml`. `scripts/fetch.sh` performs shallow source checkout into
 
 ## Build order
 
-1. QtBase (Core/Gui/Widgets/Qml) with `-platform xinm` QPA plugin.
+1. Qt 6 (Core/Gui/Widgets/Qml) plus the XinM QPA plugin.
 2. KF6 tier 1/2/3 frameworks.
-3. KDE apps (Dolphin/Kate/Konsole).
+3. KDE applications (Dolphin/Kate/Konsole).
 4. KWin compositor backend (`platform/xinm/kwin`).
 5. Plasma Workspace shell.
 
