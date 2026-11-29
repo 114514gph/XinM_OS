@@ -10,6 +10,7 @@ public:
     void setVisible(bool visible) override;
     bool isExposed() const override;
     void requestActivateWindow() override;
+    void propagateSizeHints() override;
 
 private:
     QRect m_geometry;
