@@ -51,6 +51,14 @@ KArchive, KConfigWidgets, KIconThemes and KXmlGui are built and installed under
 menu bar (`Settings Help`) and central label through the QPA plugin; evidence is
 `ports/kde/docs/kxmlgui-window.png`.
 
-Target XinM framebuffer/input/threads/font database are still not wired; KDE
-applications, KWin and Plasma are not built or started. P0 is verified on host
-only and P1 is partially verified. This is not yet "KDE ported".
+KCrash 6.9, KBookmarks 6.9 and the real KDE application KCharSelect 24.08.3
+are built; KCharSelect renders its menus, character grid, Unicode annotations
+and clipboard button at 1100x700 through the QPA plugin (evidence:
+`ports/kde/docs/kcharselect.png`). The QPA window now seeds its geometry from
+`QWindow::geometry()`, which is required for non-KXmlGui windows; without it
+they report 0x0 and never map.
+
+Target XinM framebuffer/input/threads/font database are still not wired;
+Dolphin, Kate, Konsole, KWin and Plasma are not built or started. P0 is
+verified on host only, P1 is partially verified, and P2 has one real
+application render. This is not yet "KDE ported".
