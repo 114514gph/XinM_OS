@@ -7,6 +7,7 @@
 #include <QAbstractEventDispatcher>
 #if defined(Q_OS_UNIX)
 #include <private/qunixeventdispatcher_qpa_p.h>
+#include <private/qfreetypefontdatabase_p.h>
 #endif
 
 QXinMIntegration::QXinMIntegration()
@@ -42,6 +43,15 @@ QAbstractEventDispatcher *QXinMIntegration::createEventDispatcher() const
     return new QUnixEventDispatcherQPA;
 #else
     return nullptr; // target backend supplies its own dispatcher
+#endif
+}
+
+QPlatformFontDatabase *QXinMIntegration::fontDatabase() const
+{
+#if defined(Q_OS_UNIX)
+    return new QFreeTypeFontDatabase;
+#else
+    return QPlatformIntegration::fontDatabase();
 #endif
 }
 
