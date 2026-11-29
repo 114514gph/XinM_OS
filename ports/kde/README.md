@@ -52,9 +52,29 @@ Host bring-up, all under `host-build/` and **not** committed:
   The smoke test disables `Qt::WA_DeleteOnClose` because `KMainWindow` deletes
   itself on close; this is normal KDE behaviour, not a port workaround.
 - KCalc 24.08.3 is the second real KDE application. Its menus and calculator
-  keypad render through the QPA plugin; evidence: `docs/kcalc.png`. The display
-  area is empty at startup in this host run. Host build needs
+  keypad render through the QPA plugin; evidence: `docs/kcalc.png`. The result
+  display is blank at startup because `KCalcDisplay` clears `text_` on its
+  initial `EventReset` (`kcalc_display.cpp:232`), not because of the QPA: the
+  QPA now replays keystrokes (`XINM_QPA_SCRIPT`), and feeding `12+34` makes the
+  display show `1234` (`docs/kcalc-input.png`). Host build needs
   `libgmp-dev`/`libmpfr-dev`.
+- The QPA plug-in gained three things a headless bring-up needs:
+  `XINM_QPA_SCRIPT` replays `sleep:`/`type:`/`key:` lines into the focused
+  window so real applications can be driven to a meaningful frame;
+  `propagateSizeHints()` clamps 0x0 toplevels to 1024x720 (a compositor never
+  maps a zero-sized window, and KDE apps that call `setupMenuBar()` without a
+  default size asked for one); and mapping a toplevel reports
+  `handleFocusWindowChanged` so keyboard input has a target.
+- Qt prefix now also carries PrintSupport, Multimedia (FFmpeg), Core5Compat,
+  Qt Quick (qtdeclarative) and Shader Tools, which KIO/KNewStuff and Plasma
+  need later.
+- KF6 dependency layer for Konsole is installed: KCompletion, KJobWidgets,
+  KService, KWindowSystem, KDBusAddons, KPty, KAuth, Solid, Sonnet, Attica,
+  KPackage, KTextWidgets, KGlobalAccel, KNotifyConfig. KIO and KNewStuff are
+  the last two before KParts/Konsole.
+- Host tooling is vendored under `host-build/tools` (CMake 3.31.6, gperf,
+  flex 2.6.4, bison 3.8.2) because the guest network cannot reach the Ubuntu
+  archive.
 - Target XinM framebuffer/input/threads are **not wired**. Dolphin, Kate,
   Konsole, KWin and Plasma are **not built or started**. KCharSelect and KCalc
   are real application renders, not a full P2.
@@ -64,8 +84,11 @@ Host bring-up, all under `host-build/` and **not** committed:
   here.
 
 Build workarounds are captured in `patches/`. `scripts/build-kf6-desktop.sh`
-builds the framework layer; `scripts/build-kcharselect.sh` and
-`scripts/build-kcalc.sh` build the two real KDE applications.
+builds the framework layer; `scripts/build-kf6-konsole-deps.sh` adds the extra
+frameworks Konsole needs, in four concurrent waves; `scripts/build-kcharselect.sh`,
+`scripts/build-kcalc.sh` and `scripts/build-konsole.sh` build the applications;
+`scripts/run-qpa-app.sh` renders an application frame to PNG through the QPA;
+`scripts/package-kde-stage.sh` assembles a release ZIP.
 
 ## Pins
 
