@@ -1,13 +1,22 @@
-# XinM QPA platform plugin (P0)
+# XinM QPA plugin (P0)
 
-The QPA plugin is the boundary between Qt 6 and XinM. It must provide:
+Status: source scaffold only. Not compiled or run on XinM yet.
 
-- screen(s): geometry, DPI, refresh, format
-- window surface: create/destroy, resize, present (software first, EGL later)
-- input: keyboard, pointer, wheel, focus, modifiers
-- event dispatcher: timerfd/eventfd equivalents mapped to XinM wait queues
-- clipboard and drag/drop (P1)
-- font database: TTF via XinM font service (P1)
-- shared memory buffers for QtGui (P1)
+This plugin is the boundary that lets upstream Qt 6 create windows on XinM.
+The P0 backend uses a software surface and writes `/tmp/xinm-qpa-last.ppm` so
+the render path can be checked without a physical display. The target backend
+will replace `xinm_surface.cpp` with the XinM framebuffer/DRM adapter; the QPA
+classes above do not change.
 
-No KDE/Qt code lives here; this is the adapter layer that lets upstream Qt run.
+Build (host Qt 6.8, when available):
+
+```sh
+cmake -S . -B build -DCMAKE_PREFIX_PATH=/path/to/Qt/6.8/gcc_64
+cmake --build build
+```
+
+Target checklist:
+- `QT_QPA_PLATFORM=xinm` selects this plugin
+- one `QWindow` opens at 800x600
+- keyboard and pointer events reach Qt
+- last frame dump is non-blank
