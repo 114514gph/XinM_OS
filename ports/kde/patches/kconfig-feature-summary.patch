@@ -1,0 +1,12 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index d6df6cf..1559894 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -114,6 +114,6 @@ install(FILES ${kconfig_version_header}
+ 
+ 
+ include(ECMFeatureSummary)
+-ecm_feature_summary(WHAT ALL FATAL_ON_MISSING_REQUIRED_PACKAGES)
++ecm_feature_summary(WHAT ALL)
+ 
+ kde_configure_git_pre_commit_hook(CHECKS CLANG_FORMAT)
