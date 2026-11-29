@@ -1,0 +1,17 @@
+diff --git a/modules/ECMPoQmTools.cmake b/modules/ECMPoQmTools.cmake
+index f348be7..1c49a6e 100644
+--- a/modules/ECMPoQmTools.cmake
++++ b/modules/ECMPoQmTools.cmake
+@@ -152,7 +152,11 @@ function(ecm_process_po_files_as_qm lang)
+     if (QT_MAJOR_VERSION EQUAL "5")
+         find_package(Qt5LinguistTools CONFIG REQUIRED)
+     else()
+-        find_package(Qt6 COMPONENTS LinguistTools CONFIG REQUIRED)
++        find_package(Qt6 COMPONENTS LinguistTools CONFIG QUIET)
++        if(NOT Qt6LinguistTools_FOUND)
++            message(WARNING "Qt6LinguistTools not found; skipping Qt translation compilation")
++            return()
++        endif()
+     endif()
+ 
+     if(TARGET Qt${QT_MAJOR_VERSION}::lconvert)
