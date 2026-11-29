@@ -67,9 +67,15 @@ kf6:
   kbookmarks:
     url: https://github.com/KDE/kbookmarks.git
     ref: v6.9.0
+  knotifications:
+    url: https://github.com/KDE/knotifications.git
+    ref: v6.9.0
 apps:
   kcharselect:
     url: https://invent.kde.org/utilities/kcharselect.git
+    ref: v24.08.3
+  kcalc:
+    url: https://invent.kde.org/utilities/kcalc.git
     ref: v24.08.3
 kwin:
   url: https://invent.kde.org/plasma/kwin.git
