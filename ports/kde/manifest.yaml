@@ -20,6 +20,10 @@ qt_official:
     - qtbase
     - qtsvg
     - icu
+    - qtmultimedia
+    - qt5compat
+    - qtdeclarative
+    - qtshadertools
 
 kf6:
   ecm:
@@ -70,12 +74,66 @@ kf6:
   knotifications:
     url: https://github.com/KDE/knotifications.git
     ref: v6.9.0
+  kcompletion:
+    url: https://github.com/KDE/kcompletion.git
+    ref: v6.9.0
+  kjobwidgets:
+    url: https://github.com/KDE/kjobwidgets.git
+    ref: v6.9.0
+  kservice:
+    url: https://github.com/KDE/kservice.git
+    ref: v6.9.0
+  kwindowsystem:
+    url: https://github.com/KDE/kwindowsystem.git
+    ref: v6.9.0
+  kdbusaddons:
+    url: https://github.com/KDE/kdbusaddons.git
+    ref: v6.9.0
+  kpty:
+    url: https://github.com/KDE/kpty.git
+    ref: v6.9.0
+  kauth:
+    url: https://github.com/KDE/kauth.git
+    ref: v6.9.0
+  solid:
+    url: https://github.com/KDE/solid.git
+    ref: v6.9.0
+  sonnet:
+    url: https://github.com/KDE/sonnet.git
+    ref: v6.9.0
+  attica:
+    url: https://github.com/KDE/attica.git
+    ref: v6.9.0
+  kpackage:
+    url: https://github.com/KDE/kpackage.git
+    ref: v6.9.0
+  ktextwidgets:
+    url: https://github.com/KDE/ktextwidgets.git
+    ref: v6.9.0
+  kglobalaccel:
+    url: https://github.com/KDE/kglobalaccel.git
+    ref: v6.9.0
+  knotifyconfig:
+    url: https://github.com/KDE/knotifyconfig.git
+    ref: v6.9.0
+  kio:
+    url: https://github.com/KDE/kio.git
+    ref: v6.9.0
+  knewstuff:
+    url: https://github.com/KDE/knewstuff.git
+    ref: v6.9.0
+  kparts:
+    url: https://github.com/KDE/kparts.git
+    ref: v6.9.0
 apps:
   kcharselect:
     url: https://invent.kde.org/utilities/kcharselect.git
     ref: v24.08.3
   kcalc:
     url: https://invent.kde.org/utilities/kcalc.git
+    ref: v24.08.3
+  konsole:
+    url: https://invent.kde.org/utilities/konsole.git
     ref: v24.08.3
 kwin:
   url: https://invent.kde.org/plasma/kwin.git
