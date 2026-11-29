@@ -61,6 +61,16 @@ kf6:
   kiconthemes:
     url: https://github.com/KDE/kiconthemes.git
     ref: v6.9.0
+  kcrash:
+    url: https://github.com/KDE/kcrash.git
+    ref: v6.9.0
+  kbookmarks:
+    url: https://github.com/KDE/kbookmarks.git
+    ref: v6.9.0
+apps:
+  kcharselect:
+    url: https://invent.kde.org/utilities/kcharselect.git
+    ref: v24.08.3
 kwin:
   url: https://invent.kde.org/plasma/kwin.git
   ref: master
