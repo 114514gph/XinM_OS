@@ -11,18 +11,24 @@ framebuffer/DRM adapter; the QPA classes above do not change.
 Verified on the host:
 
 ```sh
-# Qt 6.8 installed at /tmp/qt-install
+# Qt 6.8.3 official prefix; KF6 prefix only needed by KF6 test apps.
 QT_QPA_PLATFORM=xinm \
-QT_QPA_PLATFORM_PLUGIN_PATH=$PWD/build \
-LD_LIBRARY_PATH=/tmp/qt-install/lib \
-./smoke
+QT_QPA_PLATFORM_PLUGIN_PATH=$PWD/host-build/qpa \
+LD_LIBRARY_PATH=$PWD/host-build/qt-official/lib:$PWD/host-build/kf6-install/lib/x86_64-linux-gnu \
+XINM_QPA_DEBUG=1 \
+./kxmlgui_smoke
 ```
 
-Result: plugin loads, QWidget/KF6 widget opens, 1920x1080 surface is non-black
-and contains text. On Unix the host build uses `QFreeTypeFontDatabase`; put a
-TTF into `QLibraryInfo::path(FontsPath)` (for example
-`/tmp/qt-install/lib/fonts/DejaVuSans.ttf`). The target XinM build must supply
-its own font database instead. This is Qt/KF6-on-host, not on XinM.
+Result: plugin loads, a real `KXmlGuiWindow` opens at 900x520, the menu bar and
+central label are rendered into the 1920x1080 surface, and the last frame is
+written to `/tmp/xinm-qpa-last.ppm`. On Unix the host build uses
+`QFreeTypeFontDatabase`; put a TTF into `QLibraryInfo::path(FontsPath)` (for
+example `host-build/qt-official/lib/fonts/DejaVuSans.ttf`). The target XinM
+build must supply its own font database instead. This is Qt/KF6-on-host, not
+on XinM.
+
+`propagateSizeHints()` is implemented as a no-op; without it Qt reports the
+window size as 0x0 and KXmlGuiWindow never paints.
 
 Target checklist:
 - `QT_QPA_PLATFORM=xinm` selects this plugin on XinM
