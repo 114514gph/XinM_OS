@@ -46,15 +46,17 @@ Qt 6.8.3 official prebuilt binaries are installed under
 and passes a host smoke test (1920x1080 software surface, non-black frame, real
 text with a host `QFreeTypeFontDatabase`). KDE Frameworks 6.9 ECM, KCoreAddons,
 KConfig, KWidgetsAddons, KItemViews, KCodecs, KGuiAddons, KI18n, KColorScheme,
-KArchive, KConfigWidgets, KIconThemes and KXmlGui are built and installed under
+KArchive, KConfigWidgets, KIconThemes, KXmlGui, KCrash, KBookmarks and
+KNotifications are built and installed under
 `ports/kde/host-build/kf6-install`. A `KXmlGuiWindow` smoke test now renders its
 menu bar (`Settings Help`) and central label through the QPA plugin; evidence is
 `ports/kde/docs/kxmlgui-window.png`.
 
-KCrash 6.9, KBookmarks 6.9 and the real KDE application KCharSelect 24.08.3
-are built; KCharSelect renders its menus, character grid, Unicode annotations
-and clipboard button at 1100x700 through the QPA plugin (evidence:
-`ports/kde/docs/kcharselect.png`). The QPA window now seeds its geometry from
+KCrash 6.9, KBookmarks 6.9, KNotifications 6.9 and the real KDE applications
+KCharSelect 24.08.3 and KCalc 24.08.3 are built. KCharSelect renders its menus,
+character grid, Unicode annotations and clipboard button at 1100x700 through
+the QPA plugin (evidence: `ports/kde/docs/kcharselect.png`). KCalc renders its
+menus and keypad (evidence: `ports/kde/docs/kcalc.png`). The QPA window now seeds its geometry from
 `QWindow::geometry()`, which is required for non-KXmlGui windows; without it
 they report 0x0 and never map.
 
