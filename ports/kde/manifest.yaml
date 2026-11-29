@@ -7,6 +7,20 @@ qtbase:
 qtdeclarative:
   url: https://code.qt.io/qt/qtdeclarative.git
   ref: 6.8
+qtsvg:
+  url: https://code.qt.io/qt/qtsvg.git
+  ref: 6.8
+
+# Host bring-up uses the official Qt 6.8.3 prebuilt packages instead of a Qt
+# source build; the source pins above remain the target policy.
+qt_official:
+  version: 6.8.3
+  mirror: https://mirrors.tuna.tsinghua.edu.cn/qt/online/qtsdkrepository/linux_x64/desktop/qt6_683/qt6_683/
+  packages:
+    - qtbase
+    - qtsvg
+    - icu
+
 kf6:
   ecm:
     url: https://github.com/KDE/extra-cmake-modules.git
@@ -19,6 +33,27 @@ kf6:
     ref: v6.9.0
   kwidgetsaddons:
     url: https://github.com/KDE/kwidgetsaddons.git
+    ref: v6.9.0
+  kitemviews:
+    url: https://github.com/KDE/kitemviews.git
+    ref: v6.9.0
+  kcodecs:
+    url: https://github.com/KDE/kcodecs.git
+    ref: v6.9.0
+  kguiaddons:
+    url: https://github.com/KDE/kguiaddons.git
+    ref: v6.9.0
+  ki18n:
+    url: https://github.com/KDE/ki18n.git
+    ref: v6.9.0
+  kcolorscheme:
+    url: https://github.com/KDE/kcolorscheme.git
+    ref: v6.9.0
+  karchive:
+    url: https://github.com/KDE/karchive.git
+    ref: v6.9.0
+  kconfigwidgets:
+    url: https://github.com/KDE/kconfigwidgets.git
     ref: v6.9.0
   kxmlgui:
     url: https://github.com/KDE/kxmlgui.git
