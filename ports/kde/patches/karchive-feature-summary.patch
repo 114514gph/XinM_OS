@@ -1,0 +1,21 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 2c60556..582cade 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -6,7 +6,7 @@ project(KArchive VERSION ${KF_VERSION})
+ include(FeatureSummary)
+ find_package(ECM 6.9.0  NO_MODULE)
+ set_package_properties(ECM PROPERTIES TYPE REQUIRED DESCRIPTION "Extra CMake Modules." URL "https://commits.kde.org/extra-cmake-modules")
+-feature_summary(WHAT REQUIRED_PACKAGES_NOT_FOUND FATAL_ON_MISSING_REQUIRED_PACKAGES)
++feature_summary(WHAT REQUIRED_PACKAGES_NOT_FOUND )
+ 
+ option(WITH_BZIP2 "Make bzip2 required" ON)
+ option(WITH_LIBLZMA "Make liblzma required" ON)
+@@ -147,6 +147,6 @@ install(EXPORT KF6ArchiveTargets
+         NAMESPACE KF6::)
+ 
+ include(ECMFeatureSummary)
+-ecm_feature_summary(WHAT ALL   FATAL_ON_MISSING_REQUIRED_PACKAGES)
++ecm_feature_summary(WHAT ALL   )
+ 
+ kde_configure_git_pre_commit_hook(CHECKS CLANG_FORMAT)
