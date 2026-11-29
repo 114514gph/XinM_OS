@@ -1,6 +1,6 @@
 # Upstream source pins for the native KDE port.
-# ref values are branches/tags resolved by scripts/fetch.sh; pin exact tags
-# before producing a release.
+# QtBase is on the 6.8 branch; KDE Frameworks are pinned to the 6.9 release
+# that is compatible with Qt 6.8.
 qtbase:
   url: https://code.qt.io/qt/qtbase.git
   ref: 6.8
@@ -8,8 +8,24 @@ qtdeclarative:
   url: https://code.qt.io/qt/qtdeclarative.git
   ref: 6.8
 kf6:
-  url: https://invent.kde.org/frameworks/kf6-frameworks.git
-  ref: master
+  ecm:
+    url: https://github.com/KDE/extra-cmake-modules.git
+    ref: v6.9.0
+  kcoreaddons:
+    url: https://github.com/KDE/kcoreaddons.git
+    ref: v6.9.0
+  kconfig:
+    url: https://github.com/KDE/kconfig.git
+    ref: v6.9.0
+  kwidgetsaddons:
+    url: https://github.com/KDE/kwidgetsaddons.git
+    ref: v6.9.0
+  kxmlgui:
+    url: https://github.com/KDE/kxmlgui.git
+    ref: v6.9.0
+  kiconthemes:
+    url: https://github.com/KDE/kiconthemes.git
+    ref: v6.9.0
 kwin:
   url: https://invent.kde.org/plasma/kwin.git
   ref: master
