@@ -27,8 +27,10 @@ example `host-build/qt-official/lib/fonts/DejaVuSans.ttf`). The target XinM
 build must supply its own font database instead. This is Qt/KF6-on-host, not
 on XinM.
 
-`propagateSizeHints()` is implemented as a no-op; without it Qt reports the
-window size as 0x0 and KXmlGuiWindow never paints.
+`propagateSizeHints()` is implemented as a no-op. The platform window also
+seeds `m_geometry` from `QWindow::geometry()` in its constructor; without that
+seed, non-`KXmlGuiWindow` applications report 0x0 and never map. `KCharSelect`
+exercised both fixes.
 
 Target checklist:
 - `QT_QPA_PLATFORM=xinm` selects this plugin on XinM
