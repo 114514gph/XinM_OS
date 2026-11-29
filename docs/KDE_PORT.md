@@ -60,7 +60,31 @@ menus and keypad (evidence: `ports/kde/docs/kcalc.png`). The QPA window now seed
 `QWindow::geometry()`, which is required for non-KXmlGui windows; without it
 they report 0x0 and never map.
 
+KCalc's empty result readout at startup was traced to KCalc itself:
+`KCalcDisplay` clears its text on the initial `EventReset`
+(`kcalc_display.cpp:232`), so the first paint has nothing to show. The QPA now
+supports scripted input (`XINM_QPA_SCRIPT`, lines of `sleep:`/`type:`/`key:`),
+and replaying `12+34` into KCalc makes the display render `1234`
+(`ports/kde/docs/kcalc-input.png`). That also gives every later application
+(Konsole, Dolphin) a way to reach a non-empty frame in a headless run.
+
+`QXinMWindow::propagateSizeHints()` now clamps a 0x0 toplevel to its minimum
+size or 1024x720 and reports the corrected geometry back to Qt, and mapping a
+toplevel reports `handleFocusWindowChanged`, so keyboard input has a target.
+This replaces the per-application size patches that KXmlGui apps previously
+needed to become visible.
+
+The Qt prefix now also contains PrintSupport, Multimedia (FFmpeg), Core5Compat,
+Qt Quick (qtdeclarative) and Shader Tools. The extra KF6 frameworks Konsole
+needs are built: KCompletion, KJobWidgets, KService, KWindowSystem,
+KDBusAddons, KPty, KAuth, Solid (udisks2 backend stubbed for the missing
+libudev), Sonnet, Attica, KPackage, KTextWidgets, KGlobalAccel and
+KNotifyConfig. KIO and KNewStuff are being built; KParts and Konsole follow.
+Host compiler tools (CMake 3.31.6, gperf, flex 2.6.4, bison 3.8.2) are vendored
+under `ports/kde/host-build/tools` because this guest cannot reach the Ubuntu
+package archive.
+
 Target XinM framebuffer/input/threads/font database are still not wired;
-Dolphin, Kate, Konsole, KWin and Plasma are not built or started. P0 is
-verified on host only, P1 is partially verified, and P2 has one real
-application render. This is not yet "KDE ported".
+KWin and Plasma are not built or started. P0 is verified on host only, P1 is
+partially verified, P2 has two real application renders. This is not yet
+"KDE ported".
