@@ -1,0 +1,10 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index c765c8e..52636f0 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -188,4 +188,4 @@ if (KF6DocTools_FOUND)
+ endif()
+ kde_configure_git_pre_commit_hook(CHECKS CLANG_FORMAT)
+ 
+-feature_summary(WHAT ALL FATAL_ON_MISSING_REQUIRED_PACKAGES)
++feature_summary(WHAT ALL )
