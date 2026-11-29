@@ -4,3 +4,5 @@ dist/
 *.sha256
 ports/kde/third_party/
 ports/kde/build/
+ports/kde/host-build/
+ports/kde/aqtinstall.log
