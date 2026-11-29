@@ -1,0 +1,232 @@
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -1,190 +1,102 @@
+ cmake_minimum_required(VERSION 3.16)
+ 
+ set(KF_VERSION "6.9.0") # handled by release scripts
+-project(Solid VERSION ${KF_VERSION})
++project(KDBusAddons VERSION ${KF_VERSION})
+ 
+ include(FeatureSummary)
+ find_package(ECM 6.9.0  NO_MODULE)
+ set_package_properties(ECM PROPERTIES TYPE REQUIRED DESCRIPTION "Extra CMake Modules." URL "https://commits.kde.org/extra-cmake-modules")
+-feature_summary(WHAT REQUIRED_PACKAGES_NOT_FOUND FATAL_ON_MISSING_REQUIRED_PACKAGES)
++feature_summary(WHAT REQUIRED_PACKAGES_NOT_FOUND)
+ 
+ 
+-set(CMAKE_MODULE_PATH ${ECM_MODULE_PATH} ${CMAKE_CURRENT_SOURCE_DIR}/cmake)
++set(CMAKE_MODULE_PATH ${ECM_MODULE_PATH})
+ 
+ include(KDEInstallDirs)
+ include(KDEFrameworkCompilerSettings NO_POLICY_SCOPE)
+ include(KDECMakeSettings)
+-
+ include(KDEGitCommitHooks)
+ include(ECMQtDeclareLoggingCategory)
+ include(ECMDeprecationSettings)
+ 
+ set(REQUIRED_QT_VERSION 6.6.0)
+-find_package(Qt6 ${REQUIRED_QT_VERSION} CONFIG REQUIRED Xml Gui)
+-
+-
+-# shall we use DBus?
+-# enabled per default on Linux & BSD systems
+-# Android has no DBus, and Windows & Mac have backends that don't use DBus
+-set(USE_DBUS_DEFAULT OFF)
+-if(UNIX AND NOT APPLE AND NOT ANDROID AND NOT HAIKU)
+-    set(USE_DBUS_DEFAULT ON)
+-endif()
+-option(USE_DBUS "Build components using DBus" ${USE_DBUS_DEFAULT})
+-if(USE_DBUS)
+-    find_package(Qt6 ${REQUIRED_QT_VERSION} CONFIG REQUIRED DBus)
+-    set(HAVE_DBUS TRUE)
+-    add_definitions(-DHAVE_DBUS)
+-endif()
+-
+-if(WIN32)
+-    find_package(Qt6 ${REQUIRED_QT_VERSION} CONFIG REQUIRED Network)
+-endif()
++find_package(Qt6DBus ${REQUIRED_QT_VERSION} REQUIRED NO_MODULE)
++find_package(Qt6Gui ${REQUIRED_QT_VERSION} CONFIG) # qtx11extras_p.h
+ 
+-include(ECMGenerateExportHeader)
++include(GenerateExportHeader)
+ include(CMakePackageConfigHelpers)
+ include(ECMSetupVersion)
+ include(ECMGenerateHeaders)
++include(ECMGenerateExportHeader)
+ include(ECMMarkNonGuiExecutable)
+ include(ECMAddQch)
+ 
+-find_package(FLEX REQUIRED)
+-set_package_properties(FLEX PROPERTIES
+-    URL "http://flex.sourceforge.net"
+-    DESCRIPTION "Fast Lexical Analyzer"
+-    TYPE REQUIRED
+-    PURPOSE "Required for the Predicate parser"
+-)
++include(ECMPoQmTools)
+ 
+-find_package(BISON 3.0 REQUIRED)
+-set_package_properties(BISON PROPERTIES
+-    URL "http://www.gnu.org/software/bison"
+-    DESCRIPTION "general-purpose parser generator"
+-    TYPE REQUIRED
+-    PURPOSE "Required for the Predicate parser"
+-)
++set(kdbusaddons_version_header "${CMAKE_CURRENT_BINARY_DIR}/src/kdbusaddons_version.h")
++ecm_setup_version(PROJECT VARIABLE_PREFIX KDBUSADDONS
++                        VERSION_HEADER "${kdbusaddons_version_header}"
++                        PACKAGE_VERSION_FILE "${CMAKE_CURRENT_BINARY_DIR}/KF6DBusAddonsConfigVersion.cmake"
++                        SOVERSION 6)
++
++option(WITH_X11 "Build X11 support" ON)
+ 
+-find_package(IMobileDevice)
+-set_package_properties(IMobileDevice PROPERTIES
+-                       TYPE OPTIONAL
+-                       PURPOSE "Needed to build the iOS device support backend"
+-                      )
+-
+-find_package(PList)
+-set_package_properties(PList PROPERTIES
+-                       TYPE OPTIONAL
+-                       PURPOSE "Needed to build the iOS device support backend"
+-                      )
+-
+-if (CMAKE_SYSTEM_NAME MATCHES Linux)
+-    # Used by the UDisks backend on Linux
+-    find_package(LibMount)
+-    set_package_properties(LibMount PROPERTIES
+-                           TYPE REQUIRED)
++if (WIN32 OR APPLE OR ANDROID OR HAIKU)
++    set(WITH_X11 OFF)
+ endif()
+ 
+-include(ECMPoQmTools)
++if (WITH_X11)
++    set(HAVE_X11 TRUE)
++else()
++    set(HAVE_X11 FALSE)
++endif()
+ 
+ set(EXCLUDE_DEPRECATED_BEFORE_AND_AT 0 CACHE STRING "Control the range of deprecated API excluded from the build [default=0].")
+ 
+ option(BUILD_QCH "Build API documentation in QCH format (for e.g. Qt Assistant, Qt Creator & KDevelop)" OFF)
+ add_feature_info(QCH ${BUILD_QCH} "API documentation in QCH format (for e.g. Qt Assistant, Qt Creator & KDevelop)")
+ 
+-set(solid_version_header "${CMAKE_CURRENT_BINARY_DIR}/src/solid/solid_version.h")
+-ecm_setup_version(PROJECT VARIABLE_PREFIX SOLID
+-                        VERSION_HEADER "${solid_version_header}"
+-                        PACKAGE_VERSION_FILE "${CMAKE_CURRENT_BINARY_DIR}/KF6SolidConfigVersion.cmake"
+-                        SOVERSION 6)
+-
+ ecm_set_disabled_deprecation_versions(
+     QT 6.8.0
+ )
+ 
+ ecm_install_po_files_as_qm(poqm)
+ 
+-include(SolidBackendsMacros)
+-
+-add_device_backends_begin()
+-add_device_backend(fakehw)
+-if (CMAKE_SYSTEM_NAME MATCHES Linux)
+-    option(UDEV_DISABLED "Allows disabling UDev usage on Linux builds" OFF)
+-    if (NOT UDEV_DISABLED)
+-        find_package(UDev REQUIRED)
+-        set_package_properties(UDev PROPERTIES
+-            TYPE REQUIRED
+-            PURPOSE "Allows Solid to use UDev to provide information about devices on Linux"
+-        )
+-    endif()
+-    if (UDev_FOUND)
+-        set(UDEV_FOUND TRUE) # for config-solid.h
+-        add_device_backend(udev)
+-    endif()
+-    set(HAVE_LIBMOUNT ${LibMount_FOUND})
+-    add_device_backend(udisks2)
+-    add_device_backend(fstab)
+-    add_device_backend(upower)
+-elseif (APPLE)
+-    find_package(IOKit REQUIRED)
+-    add_device_backend(iokit)
+-elseif (WIN32)
+-    add_device_backend(win)
+-elseif (ANDROID)
+-    # Android specific Storage and other device APIs not implemented
+-elseif (HAIKU)
+-    # Haiku OS specific Storage and other device APIs not implemented
+-else()
+-    # BSDs and other Unix like systems
+-    add_device_backend(upower)
+-    add_device_backend(fstab)
+-
+-    if (CMAKE_SYSTEM_NAME MATCHES FreeBSD OR CMAKE_SYSTEM_NAME MATCHES OpenBSD)
+-        add_device_backend(udisks2)
+-    endif()
+-endif()
+-
+-if(IMobileDevice_FOUND AND PList_FOUND)
+-    add_device_backend(imobile)
+-endif()
+-
+-add_device_backends_cmake()
+-
+ add_subdirectory(src)
+ if (BUILD_TESTING)
+     add_subdirectory(autotests)
++    add_subdirectory(tests)
+ endif()
+ 
+ # create a Config.cmake and a ConfigVersion.cmake file and install them
+-set(CMAKECONFIG_INSTALL_DIR "${KDE_INSTALL_CMAKEPACKAGEDIR}/KF6Solid")
++set(CMAKECONFIG_INSTALL_DIR "${KDE_INSTALL_CMAKEPACKAGEDIR}/KF6DBusAddons")
+ 
+ if (BUILD_QCH)
+     ecm_install_qch_export(
+-        TARGETS KF6Solid_QCH
+-        FILE KF6SolidQchTargets.cmake
++        TARGETS KF6DBusAddons_QCH
++        FILE KF6DBusAddonsQchTargets.cmake
+         DESTINATION "${CMAKECONFIG_INSTALL_DIR}"
+         COMPONENT Devel
+     )
+-    set(PACKAGE_INCLUDE_QCHTARGETS "include(\"\${CMAKE_CURRENT_LIST_DIR}/KF6SolidQchTargets.cmake\")")
++    set(PACKAGE_INCLUDE_QCHTARGETS "include(\"\${CMAKE_CURRENT_LIST_DIR}/KF6DBusAddonsQchTargets.cmake\")")
+ endif()
+ 
+-configure_package_config_file(
+-    "${CMAKE_CURRENT_SOURCE_DIR}/KF6SolidConfig.cmake.in"
+-    "${CMAKE_CURRENT_BINARY_DIR}/KF6SolidConfig.cmake"
+-    PATH_VARS KDE_INSTALL_DBUSINTERFACEDIR
+-    INSTALL_DESTINATION  ${CMAKECONFIG_INSTALL_DIR}
+-)
+-
+-install(FILES  "${CMAKE_CURRENT_BINARY_DIR}/KF6SolidConfig.cmake"
+-               "${CMAKE_CURRENT_BINARY_DIR}/KF6SolidConfigVersion.cmake"
++configure_package_config_file("${CMAKE_CURRENT_SOURCE_DIR}/KF6DBusAddonsConfig.cmake.in"
++                              "${CMAKE_CURRENT_BINARY_DIR}/KF6DBusAddonsConfig.cmake"
++                              INSTALL_DESTINATION  ${CMAKECONFIG_INSTALL_DIR}
++                              )
++
++install(FILES  "${CMAKE_CURRENT_BINARY_DIR}/KF6DBusAddonsConfig.cmake"
++               "${CMAKE_CURRENT_BINARY_DIR}/KF6DBusAddonsConfigVersion.cmake"
++               "KF6DBusAddonsMacros.cmake"
++               "KF6dbus.service.in"
+         DESTINATION "${CMAKECONFIG_INSTALL_DIR}"
+         COMPONENT Devel )
+ 
+-install(EXPORT KF6SolidTargets  DESTINATION "${CMAKECONFIG_INSTALL_DIR}"  FILE KF6SolidTargets.cmake  NAMESPACE KF6:: )
++install(EXPORT KF6DBusAddonsTargets  DESTINATION "${CMAKECONFIG_INSTALL_DIR}"  FILE KF6DBusAddonsTargets.cmake  NAMESPACE KF6:: )
+ 
+-install(FILES ${solid_version_header}
+-        DESTINATION ${KDE_INSTALL_INCLUDEDIR_KF}/Solid COMPONENT Devel
+-)
++install(FILES ${kdbusaddons_version_header} DESTINATION ${KDE_INSTALL_INCLUDEDIR_KF}/KDBusAddons COMPONENT Devel)
+ 
+ include(ECMFeatureSummary)
+-ecm_feature_summary(WHAT ALL FATAL_ON_MISSING_REQUIRED_PACKAGES)
++ecm_feature_summary(WHAT ALL)
+ 
+ kde_configure_git_pre_commit_hook(CHECKS CLANG_FORMAT)
