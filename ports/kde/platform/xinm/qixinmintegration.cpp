@@ -1,4 +1,5 @@
 #include "qixinmintegration.h"
+#include <QDebug>
 #include "qixinmscreen.h"
 #include "qixinmwindow.h"
 #include "qixinmbackingstore.h"
@@ -29,6 +30,8 @@ bool QXinMIntegration::hasCapability(Capability cap) const
 
 QPlatformWindow *QXinMIntegration::createPlatformWindow(QWindow *window) const
 {
+    if (qEnvironmentVariableIsSet("XINM_QPA_DEBUG"))
+        qDebug() << "xinm-qpa: createPlatformWindow" << window->size();
     return new QXinMWindow(window);
 }
 
