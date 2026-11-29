@@ -41,10 +41,16 @@ power management and suspend/resume are usable.
 
 ## Current status
 
-QtBase 6.8.5 is built on the host; the XinM QPA plugin compiles against it and
-passes a host smoke test (QWidget window, 1920x1080 software surface, non-black
-frame). KDE Frameworks 6.9 ECM/KCoreAddons/KConfig/KWidgetsAddons are built and
-installed, and a KF6 `KTitleWidget` app renders text through the XinM QPA plugin
-on the host (host-only `QFreeTypeFontDatabase` + DejaVu font). Target XinM
-framebuffer/input/threads/font database, KXmlGui, KDE apps, KWin and Plasma are
-not wired or built. P0/P1 are partially verified on host only.
+Qt 6.8.3 official prebuilt binaries are installed under
+`ports/kde/host-build/qt-official`; the XinM QPA plugin compiles against them
+and passes a host smoke test (1920x1080 software surface, non-black frame, real
+text with a host `QFreeTypeFontDatabase`). KDE Frameworks 6.9 ECM, KCoreAddons,
+KConfig, KWidgetsAddons, KItemViews, KCodecs, KGuiAddons, KI18n, KColorScheme,
+KArchive, KConfigWidgets, KIconThemes and KXmlGui are built and installed under
+`ports/kde/host-build/kf6-install`. A `KXmlGuiWindow` smoke test now renders its
+menu bar (`Settings Help`) and central label through the QPA plugin; evidence is
+`ports/kde/docs/kxmlgui-window.png`.
+
+Target XinM framebuffer/input/threads/font database are still not wired; KDE
+applications, KWin and Plasma are not built or started. P0 is verified on host
+only and P1 is partially verified. This is not yet "KDE ported".
