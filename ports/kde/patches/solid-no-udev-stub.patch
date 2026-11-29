@@ -1,0 +1,44 @@
+--- a/udisksopticaldisc.cpp
++++ b/udisksopticaldisc.cpp
+@@ -372,7 +372,9 @@
+ #elif defined(Q_OS_FREEBSD) || defined(Q_OS_OPENBSD)
+     return m_device->prop(QStringLiteral("bsdisks_IsAppendable")).toBool();
+ #else
+-#error Implement this or stub this out for your platform
++    // XinM port: the udisks2 backend is built without libudev, so the udev
++    // property query below is unavailable. Report "not appendable".
++    return false;
+ #endif
+ }
+ 
+--- a/udisksstoragedrive.cpp
++++ b/udisksstoragedrive.cpp
+@@ -43,7 +43,9 @@
+ #elif defined(Q_OS_FREEBSD) || defined(Q_OS_OPENBSD)
+     return m_device->prop(QStringLiteral("bsdisks_IsHotpluggable")).toBool();
+ #else
+-#error Implement this or stub this out for your platform
++    // XinM port: no libudev, so hotplug/ATA detail queries collapse to safe
++    // defaults instead of failing the build.
++    return false;
+ #endif
+ }
+ 
+@@ -97,7 +99,7 @@
+ #elif defined(Q_OS_FREEBSD) || defined(Q_OS_OPENBSD)
+         m_device->prop(QStringLiteral("bsdisks_ConnectionBus")).toString();
+ #else
+-#error Implement this or stub this out for your platform
++        QString();
+ #endif
+ 
+     // qDebug() << "bus:" << bus << "udev bus:" << udevBus;
+@@ -116,7 +118,7 @@
+             return Solid::StorageDrive::Ide;
+         }
+ #else
+-#error Implement this or stub this out for your platform
++            return Solid::StorageDrive::Sata;
+ #endif
+     } else if (bus == QLatin1String("usb")) {
+         return Solid::StorageDrive::Usb;
