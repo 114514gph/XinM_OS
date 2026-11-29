@@ -36,24 +36,32 @@ Host bring-up, all under `host-build/` and **not** committed:
   loads `host-build/qt-official/lib/fonts/DejaVuSans.ttf`.
 - KDE Frameworks 6.9 are built and installed in `host-build/kf6-install`:
   ECM, KCoreAddons, KConfig, KWidgetsAddons, KItemViews, KCodecs, KGuiAddons,
-  KI18n, KColorScheme, KArchive, KConfigWidgets, KIconThemes, KXmlGui.
+  KI18n, KColorScheme, KArchive, KConfigWidgets, KIconThemes, KXmlGui,
+  KCrash, KBookmarks.
 - `tests/kf6-smoke` renders a KF6 `KTitleWidget` with real text through the
   QPA plugin.
 - `tests/kxmlgui-smoke` constructs a real `KXmlGuiWindow`, calls `setupGUI()`
   with a 900x520 default size, and renders its menu bar (`Settings Help`) plus
   its central label through the QPA plugin. Evidence:
   `docs/kxmlgui-window.png`.
+- KCharSelect 24.08.3 is built as a real KDE application and runs through the
+  QPA plugin at 1100x700: menus, the character table, Unicode annotations and
+  the clipboard button all render. Evidence: `docs/kcharselect.png`.
+  KCrash logs an OpenGL-context probe warning because the software QPA has no
+  GL context yet; the warning is non-fatal.
   The smoke test disables `Qt::WA_DeleteOnClose` because `KMainWindow` deletes
   itself on close; this is normal KDE behaviour, not a port workaround.
-- Target XinM framebuffer/input/threads are **not wired**. KDE applications,
-  KWin and Plasma are **not built or started**.
+- Target XinM framebuffer/input/threads are **not wired**. Dolphin, Kate,
+  Konsole, KWin and Plasma are **not built or started**. KCharSelect is the
+  first real KDE application render, not a full P2.
 - Do not describe this as "KDE ported"; the acceptance bar is a running
   Plasma session.
 - The Linux ABI route (running unmodified KDE binaries) is explicitly not used
   here.
 
-Build workarounds are captured in `patches/`. The extended build script is
-`scripts/build-kf6-desktop.sh`.
+Build workarounds are captured in `patches/`. `scripts/build-kf6-desktop.sh`
+builds the framework layer; `scripts/build-kcharselect.sh` builds the first
+real KDE application.
 
 ## Pins
 
