@@ -72,6 +72,12 @@ build_module kconfigwidgets -DUSE_DBUS=OFF
 apply_patch kiconthemes kiconthemes-feature-summary.patch
 build_module kiconthemes -DUSE_BreezeIcons=OFF -DUSE_DBUS=OFF -DKICONTHEMES_USE_QTQUICK=OFF
 
+apply_patch kcrash kcrash-feature-summary.patch
+build_module kcrash -DWITH_X11=OFF
+
+apply_patch kbookmarks kbookmarks-feature-summary.patch
+build_module kbookmarks
+
 apply_patch kxmlgui kxmlgui-feature-summary.patch
 build_module kxmlgui -DUSE_DBUS=OFF -DFORCE_DISABLE_KGLOBALACCEL=ON
 
