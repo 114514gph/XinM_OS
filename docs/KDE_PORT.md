@@ -44,6 +44,7 @@ power management and suspend/resume are usable.
 QtBase 6.8.5 is built on the host; the XinM QPA plugin compiles against it and
 passes a host smoke test (QWidget window, 1920x1080 software surface, non-black
 frame). KDE Frameworks 6.9 ECM/KCoreAddons/KConfig/KWidgetsAddons are built and
-installed, and a KF6 `KColorButton` app runs through the XinM QPA plugin on the
-host. Target XinM framebuffer/input/threads, font loading, KXmlGui, KDE apps,
-KWin and Plasma are not wired or built. P0/P1 are partially verified on host only.
+installed, and a KF6 `KTitleWidget` app renders text through the XinM QPA plugin
+on the host (host-only `QFreeTypeFontDatabase` + DejaVu font). Target XinM
+framebuffer/input/threads/font database, KXmlGui, KDE apps, KWin and Plasma are
+not wired or built. P0/P1 are partially verified on host only.
