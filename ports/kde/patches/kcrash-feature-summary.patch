@@ -1,0 +1,21 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 09525a5..c8213a8 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -10,7 +10,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
+ include(FeatureSummary)
+ find_package(ECM 6.9.0  NO_MODULE)
+ set_package_properties(ECM PROPERTIES TYPE REQUIRED DESCRIPTION "Extra CMake Modules." URL "https://commits.kde.org/extra-cmake-modules")
+-feature_summary(WHAT REQUIRED_PACKAGES_NOT_FOUND FATAL_ON_MISSING_REQUIRED_PACKAGES)
++feature_summary(WHAT REQUIRED_PACKAGES_NOT_FOUND )
+ 
+ set(CMAKE_MODULE_PATH ${ECM_MODULE_PATH})
+ 
+@@ -106,6 +106,6 @@ install(FILES
+ )
+ 
+ include(ECMFeatureSummary)
+-ecm_feature_summary(WHAT ALL FATAL_ON_MISSING_REQUIRED_PACKAGES)
++ecm_feature_summary(WHAT ALL )
+ 
+ kde_configure_git_pre_commit_hook(CHECKS CLANG_FORMAT)
