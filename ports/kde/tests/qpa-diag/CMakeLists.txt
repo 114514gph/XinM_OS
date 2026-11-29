@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.21)
+project(qpa_diag LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 17)
+find_package(Qt6 REQUIRED COMPONENTS Widgets)
+find_package(KF6Config REQUIRED)
+find_package(KF6ColorScheme REQUIRED)
+add_executable(qpa_diag main.cpp)
+target_link_libraries(qpa_diag PRIVATE Qt6::Widgets KF6::ConfigCore KF6::ColorScheme)
