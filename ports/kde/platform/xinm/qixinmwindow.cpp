@@ -5,6 +5,7 @@
 
 QXinMWindow::QXinMWindow(QWindow *window)
     : QPlatformWindow(window)
+    , m_geometry(window->geometry())
 {
 }
 
