@@ -1,0 +1,26 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index b131d10..b7fa87e 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -104,7 +104,7 @@ endif()
+ ki18n_install(po)
+ 
+ 
+-feature_summary(WHAT ALL INCLUDE_QUIET_PACKAGES FATAL_ON_MISSING_REQUIRED_PACKAGES)
++feature_summary(WHAT ALL INCLUDE_QUIET_PACKAGES )
+ 
+ file(GLOB_RECURSE ALL_CLANG_FORMAT_SOURCE_FILES *.cc *.h)
+ kde_clang_format(${ALL_CLANG_FORMAT_SOURCE_FILES})
+diff --git a/kcharselectdia.cc b/kcharselectdia.cc
+index a6092c8..ee66a0d 100644
+--- a/kcharselectdia.cc
++++ b/kcharselectdia.cc
+@@ -199,7 +199,7 @@ KCharSelectDia::KCharSelectDia(QWidget *parent)
+ 
+     bm->setParent(this);
+ 
+-    setupGUI(ToolBar | Keys | Save | Create);
++    setupGUI(QSize(1100, 700), ToolBar | Keys | Save | Create);
+ }
+ 
+ //==================================================================
