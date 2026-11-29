@@ -41,6 +41,7 @@ power management and suspend/resume are usable.
 
 ## Current status
 
-P0 scaffold committed. No upstream Qt/KDE source has been built or started
-yet. The next executable step is `ports/kde/scripts/fetch.sh` followed by the
-QPA plugin acceptance test.
+QtBase 6.8 is built on the host; the XinM QPA plugin compiles against it and
+passes a host smoke test (QWidget window, 1920x1080 software surface, non-black
+frame). Target XinM framebuffer/input plumbing is still missing, and KF6/KWin/
+Plasma have not been fetched or built. P0 is partially verified on host only.
