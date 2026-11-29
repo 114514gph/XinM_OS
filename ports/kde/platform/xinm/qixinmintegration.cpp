@@ -3,9 +3,10 @@
 #include "qixinmwindow.h"
 #include "qixinmbackingstore.h"
 #include <qpa/qplatformwindow.h>
+#include <qpa/qwindowsysteminterface.h>
 #include <QAbstractEventDispatcher>
 #if defined(Q_OS_UNIX)
-#include <qunixeventdispatcher_qpa_p.h>
+#include <private/qunixeventdispatcher_qpa_p.h>
 #endif
 
 QXinMIntegration::QXinMIntegration()
@@ -44,4 +45,7 @@ QAbstractEventDispatcher *QXinMIntegration::createEventDispatcher() const
 #endif
 }
 
-QPlatformScreen *QXinMIntegration::primaryScreen() const { return m_screen; }
+void QXinMIntegration::initialize()
+{
+    QWindowSystemInterface::handleScreenAdded(m_screen, true);
+}
