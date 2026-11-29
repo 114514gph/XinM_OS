@@ -37,7 +37,7 @@ Host bring-up, all under `host-build/` and **not** committed:
 - KDE Frameworks 6.9 are built and installed in `host-build/kf6-install`:
   ECM, KCoreAddons, KConfig, KWidgetsAddons, KItemViews, KCodecs, KGuiAddons,
   KI18n, KColorScheme, KArchive, KConfigWidgets, KIconThemes, KXmlGui,
-  KCrash, KBookmarks.
+  KCrash, KBookmarks, KNotifications.
 - `tests/kf6-smoke` renders a KF6 `KTitleWidget` with real text through the
   QPA plugin.
 - `tests/kxmlgui-smoke` constructs a real `KXmlGuiWindow`, calls `setupGUI()`
@@ -51,17 +51,21 @@ Host bring-up, all under `host-build/` and **not** committed:
   GL context yet; the warning is non-fatal.
   The smoke test disables `Qt::WA_DeleteOnClose` because `KMainWindow` deletes
   itself on close; this is normal KDE behaviour, not a port workaround.
+- KCalc 24.08.3 is the second real KDE application. Its menus and calculator
+  keypad render through the QPA plugin; evidence: `docs/kcalc.png`. The display
+  area is empty at startup in this host run. Host build needs
+  `libgmp-dev`/`libmpfr-dev`.
 - Target XinM framebuffer/input/threads are **not wired**. Dolphin, Kate,
-  Konsole, KWin and Plasma are **not built or started**. KCharSelect is the
-  first real KDE application render, not a full P2.
+  Konsole, KWin and Plasma are **not built or started**. KCharSelect and KCalc
+  are real application renders, not a full P2.
 - Do not describe this as "KDE ported"; the acceptance bar is a running
   Plasma session.
 - The Linux ABI route (running unmodified KDE binaries) is explicitly not used
   here.
 
 Build workarounds are captured in `patches/`. `scripts/build-kf6-desktop.sh`
-builds the framework layer; `scripts/build-kcharselect.sh` builds the first
-real KDE application.
+builds the framework layer; `scripts/build-kcharselect.sh` and
+`scripts/build-kcalc.sh` build the two real KDE applications.
 
 ## Pins
 
