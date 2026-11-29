@@ -2,6 +2,7 @@
 #include <qpa/qplatformintegration.h>
 #include "xinm_surface.h"
 
+class QTimer;
 class QXinMScreen;
 class QXinMIntegration : public QPlatformIntegration
 {
@@ -16,6 +17,9 @@ public:
     void initialize() override;
 
 private:
+    void startScriptedInput();
+
     XinM::Surface m_surface;
     QXinMScreen *m_screen = nullptr;
+    QTimer *m_scriptTimer = nullptr;
 };
