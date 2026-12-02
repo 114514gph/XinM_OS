@@ -1,0 +1,102 @@
+# Plasma 移植进度（P9）
+
+日期：2026-11-30 · 宿主侧（XinM QPA + KF6 6.9.0 + Qt 6.8.3）
+
+## 已完成（本轮实装）
+
+| 模块 | 版本 | 结果 |
+|---|---|---|
+| Kirigami / KirigamiPlatform | 6.9.0 | 构建安装成功，`libKF6KirigamiPlatform.so` 就位 |
+| KSvg | 6.9.0 | 构建安装成功 |
+| KCMUtils | 6.9.0 | 构建安装成功（Core/Quick） |
+| PlasmaActivities | 6.2.91 | 构建安装成功 |
+| PlasmaWaylandProtocols | 1.23.0 | 安装成功（协议 XML 包） |
+| libplasma | 6.2.91 | configure 通过前置依赖，当前阻塞于 Qt6WaylandClient |
+
+依赖顺序已被验证：Kirigami → KSvg → KCMUtils → PlasmaActivities → PlasmaWaylandProtocols → libplasma。
+KSvg 依赖 KirigamiPlatform，必须先建 Kirigami；libplasma 依赖 PlasmaActivities，与 KF6 同栈。
+
+## 当前阻塞点（明确）
+
+`libplasma` 的 `src/plasma` 与 `src/plasmaquick` 无条件下 `Qt6::WaylandClient`，并 include
+`plasmashellwaylandintegration.h`（内部直接使用 QWayland 类型）。Qt 6.8.3 官方在线安装包
+**不包含 qtwayland 模块**（镜像内无 `qt.qt6.683.addons.qtwayland` 目录，直接 404）。
+
+已尝试：
+1. 从 `code.qt.io/qt/qtwayland` 拉 `v6.8.3` 源码，对本前缀构建。
+2. 配置阶段补 `libwayland-dev`、`libxkbcommon-dev`、`wayland-protocols` 后 configure 通过。
+3. 编译阶段在 `QtGui/6.8.3/QtGui/qpa/qplatformvulkaninstance.h` 处失败：
+   `QVulkanInfoVector` 未声明——本前缀的 QtGui 私头按 `QT_FEATURE_vulkan=OFF` 展开，
+   而 qtwayland 的 Wayland 客户端集成仍引用 Vulkan 相关 qpa 类型。
+   `-DQT_FEATURE_vulkan=OFF` 无效（同一头文件仍被 Wayland 客户端私有头间接引入）。
+
+可走的两条正路：
+
+- **A（推荐）**：给 Qt 6.8.3 前缀补齐 `qtwayland`。要么换用带 Wayland 模块的 Qt 在线仓库包
+  （`qt.qt6.683.addons.qtwayland`），要么给 qtbase 私头补 `QT_FEATURE_vulkan=1` 后重建 qtwayland。
+  后者只需改 `qconfig` 私头一处，不触碰 Qt 运行库。
+- **B**：把 libplasma 的 Wayland 依赖做成可选（`WITHOUT_WAYLAND` 选项 + 包 `plasmashellwaylandintegration`），
+  让 Plasma 在 XinM QPA 下纯软件渲染。代价是要改 7 个文件、并放弃 Wayland 弹窗路径。
+
+## 尚未开始
+
+- `kwin`：需 DRM/KMS + EGL/GBM；QPA 目前没有 `createPlatformOpenGLContext`，必须先做 EGL 后端。
+- `plasma-workspace` / `plasma-desktop`（`plasmashell`）：依赖 libplasma 与 KWin 的窗口管理协议。
+- `plasma-workspace` 的 `startplasma` 走 Wayland 会话，XinM 下需要自写会话启动器。
+
+## 结论
+
+Plasma 桌面本体（面板 + 桌面容器 + 启动器）本轮**尚未出图**，不做「像 Plasma」的仿皮。
+下一轮的先后手：先 A 方案补 qtwayland → libplasma 编译出 `libPlasma`/`libPlasmaQuick` → 再评估 kwin 的 EGL 后端。
+
+## 2026-12-01 进展：qtwayland + libplasma 编译成功
+
+- qtwayland 6.8.3 已从源码构建装进 Qt 前缀（补 wayland-dev / libxkbcommon-dev / libvulkan-dev，
+  并用 `-DCMAKE_CXX_STANDARD_LIBRARIES=-lxkbcommon` 修正链接顺序）。Qt6WaylandClient 就位。
+- libplasma 6.2.91 已 configure + 编译 + 安装成功：`libPlasma.so.6`、`libPlasmaQuick.so.6` 进 KF6 前缀。
+  需要的补丁：KF6 下限 6.10→6.9；`WITHOUT_X11` 下 contrasteffectwatcher 补 `#if HAVE_X11`；
+  关闭 GLX/EGL 分支（QPA 无 GL）→ `patches/libplasma-xinm-no-gl.patch`。
+- 补齐 Plasma 依赖链并全部构建成功：KItemModels、KUnitConversion、KStatusNotifierItem、Prison、
+  QCoro6、KWayland、LayerShellQt、libkscreen、libksysguard、KRunner、KWallet、Plasma5Support、
+  PlasmaActivitiesStats、KScreenLocker、KIdleTime、KSyntaxHighlighting、KDeclarative、KDED、
+  KTextEditor（C++20）、Phonon4Qt6、Qt TextToSpeech。
+
+## 当前唯一阻塞：plasma-workspace
+
+`plasma-workspace` 6.2.91 已推进到 configure 最后阶段，仅剩：
+- `xembed-sni-proxy` 需要 XCB DAMAGE/COMPOSITE（apt: libxcb-damage0-dev libxcb-composite0-dev）
+- `KWinDBusInterface` 已通过注释跳过（仅 KWin 会话集成用），虚拟键盘 DBus 接口同样裁剪
+下一步：补这两个 XCB dev 包 → configure 通过 → 编译 plasmashell → 需要 plasma-desktop 的
+`org.kde.plasma.desktop` shell 包才有面板/桌面布局。
+
+## 2026-12-02 进展：Plasma 6.2.91 桌面在 XinM QPA 下真实出图
+
+实拍：`docs/plasma-desktop-xinm.png`（1920×1080，wallpaper + 底部面板 + 时钟 + 系统托盘）。
+
+已完成：
+- plasma-workspace 6.2.91 的 `plasmashell` 目标编译成功（76 目标，2 核约 20 分钟），
+  `plasmashell --version` = 6.2.91；安装到 KF6 前缀。
+- kactivitymanagerd v6.2.91 编译并接入 `dbus-run-session`，越过 "activity manager daemon is not running"。
+- plasma-workspace 裁剪补丁：删 Qt Positioning、KWinDBusInterface、keyboardlayout 虚拟键盘、
+  KF6 TextEditor、localegenhelper；见 `patches/plasma-workspace-xinm-prelim.patch`。
+- 本轮新增补丁 `patches/plasma-workspace-xinm-plasma-shell.patch`：
+  - `components/dbus/dbustype.h` 为 DBus QML 值类型补 `operator==`（C++17 下 QML 注册需要）；
+  - `components/containmentlayoutmanager/qml/BasicAppletContainer.qml` 移除 Qt5Compat.GraphicalEffects
+    的 DropShadow（Qt5Compat QML 模块不可用），改为无阴影容器。
+- 新建 `patches/plasma-desktop-xinm-containment-only.patch`：只保留 `containments` 子目录，
+  裁掉 kcms/applets/runners 等 1600+ 目标，集中产出 `org.kde.desktopcontainment` 容器插件。
+- 补齐 Plasma 运行时 QML 插件：containmentlayoutmanager、taskmanager、digitalclock、mpris、
+  notificationmanager、systemtray、calendar、dbus、trianglemousefilter、kicker 依赖。
+- 补齐 applet 包：kickoff、pager、icontasks(taskmanager)、systemtray(container+private)、
+  notifications、calendar、analogclock、panelspacer 等 38 个 plasmoid。
+- 壁纸插件：`org.kde.image` wallpaper package + `libplasma_wallpaper_imageplugin.so` +
+  QML 模块 `org.kde.plasma.wallpapers.image`；桌面配置改为 `XinM_OS` 品牌壁纸。
+- 时间 dataengine `plasma_engine_time.so` 补装后，digitalclock 正常显示（实时时间 + 日期）。
+
+仍未完成（明确缺口，不是仿皮）：
+- `org.kde.plasma.private.kicker` QML 插件未构建 → kickoff 启动器显示占位图标，菜单未出。
+- `org.kde.plasma.private.pager` / `org.kde.plasma.activityswitcher` 未构建 → pager 缩略图空白。
+- `org.kde.plasma.private.taskmanager` 未构建 → icontasks 只显示静态图标，无窗口状态。
+- `Qt5Compat.GraphicalEffects` 仍未安装；libplasma 的 `ShadowedLabel` 与部分 tooltip 阴影降级。
+- kglobalaccel 未运行；kwin 仍未启动（无窗口管理/无 EGL 后端）。
+- 面板样式为默认 Breeze 浅色，尚未套 XinM 品牌 QSS/配色。
