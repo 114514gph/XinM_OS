@@ -1,0 +1,92 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index fc5f454..d57c75c 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -7,7 +7,7 @@ set(PROJECT_VERSION_MAJOR 6)
+ 
+ set(PROJECT_DEP_VERSION "6.2.91")
+ set(QT_MIN_VERSION "6.7.0")
+-set(KF6_MIN_VERSION "6.10.0")
++set(KF6_MIN_VERSION "6.9.0")
+ set(KDE_COMPILERSETTINGS_LEVEL "5.85")
+ set(ACCOUNTSQT_DEP_VERSION "1.13")
+ 
+@@ -95,13 +95,6 @@ if(BUILD_TESTING)
+     include(ECMAddTests)
+ endif()
+ 
+-if(BUILD_DOC)
+-    find_package(KF6DocTools ${KF6_MIN_VERSION})
+-    set_package_properties(KF6DocTools PROPERTIES
+-        DESCRIPTION "Tools to generate documentation"
+-        TYPE REQUIRED
+-    )
+-endif()
+ 
+ find_package(AccountsQt6 ${ACCOUNTSQT_DEP_VERSION} CONFIG)
+ set_package_properties(AccountsQt6 PROPERTIES
+@@ -175,7 +168,7 @@ find_package(LibKWorkspace ${PROJECT_DEP_VERSION} CONFIG REQUIRED)
+ find_package(LibNotificationManager ${PROJECT_DEP_VERSION} CONFIG REQUIRED)
+ find_package(LibTaskManager ${PROJECT_DEP_VERSION} CONFIG REQUIRED)
+ find_package(LibColorCorrect ${PROJECT_DEP_VERSION} CONFIG REQUIRED)
+-find_package(KWinDBusInterface CONFIG REQUIRED)
++# find_package(KWinDBusInterface CONFIG REQUIRED)
+ find_package(ScreenSaverDBusInterface CONFIG REQUIRED)
+ find_package(KRunnerAppDBusInterface CONFIG REQUIRED)
+ find_package(KSMServerDBusInterface CONFIG REQUIRED)
+@@ -303,22 +296,22 @@ if (INSTALL_SDDM_THEME)
+     )
+ endif()
+ 
+-add_subdirectory(layout-templates)
++# add_subdirectory(layout-templates)
+ 
+-add_subdirectory(runners)
++# add_subdirectory(runners)
+ add_subdirectory(containments)
+-add_subdirectory(toolboxes)
+-add_subdirectory(applets)
+-add_subdirectory(kcms)
+-add_subdirectory(knetattach)
++# add_subdirectory(toolboxes)
++# add_subdirectory(applets)
++# add_subdirectory(kcms)
++# add_subdirectory(knetattach)
+ if(KAccounts6_FOUND AND AccountsQt6_FOUND)
+-    add_subdirectory(attica-kde)
++#     add_subdirectory(attica-kde)
+ endif()
+-add_subdirectory(imports/activitymanager/)
+-add_subdirectory(solid-device-automounter)
+-add_subdirectory(emojier)
++# add_subdirectory(imports/activitymanager/)
++# add_subdirectory(solid-device-automounter)
++# add_subdirectory(emojier)
+ if(X11_Xkb_FOUND AND XCB_XKB_FOUND)
+-    add_subdirectory(kaccess)
++#     add_subdirectory(kaccess)
+ endif()
+ install(FILES org.kde.plasmashell.metainfo.xml DESTINATION ${KDE_INSTALL_METAINFODIR})
+ install(FILES kde-mimeapps.list DESTINATION ${KDE_INSTALL_APPDIR})
+@@ -328,7 +321,7 @@ file(GLOB_RECURSE ALL_CLANG_FORMAT_SOURCE_FILES *.cpp *.h)
+ kde_clang_format(${ALL_CLANG_FORMAT_SOURCE_FILES})
+ kde_configure_git_pre_commit_hook(CHECKS CLANG_FORMAT)
+ 
+-feature_summary(WHAT ALL FATAL_ON_MISSING_REQUIRED_PACKAGES)
++feature_summary(WHAT ALL )
+ 
+ find_package(XdgUserDir)
+ set_package_properties(XdgUserDir PROPERTIES
+@@ -344,11 +337,7 @@ set_package_properties(FontNotoColorEmoji PROPERTIES
+     TYPE RUNTIME
+ )
+ 
+-add_subdirectory(appiumtests)
++# add_subdirectory(appiumtests)
+ 
+-if(BUILD_DOC)
+-    add_subdirectory(doc)
+-    kdoctools_install(po)
+-endif()
+ 
+ ki18n_install(po)
