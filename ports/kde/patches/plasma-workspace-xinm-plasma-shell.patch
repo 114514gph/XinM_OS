@@ -1,0 +1,67 @@
+diff --git a/components/containmentlayoutmanager/qml/BasicAppletContainer.qml b/components/containmentlayoutmanager/qml/BasicAppletContainer.qml
+index a2f3489..8fe0cae 100644
+--- a/components/containmentlayoutmanager/qml/BasicAppletContainer.qml
++++ b/components/containmentlayoutmanager/qml/BasicAppletContainer.qml
+@@ -9,7 +9,6 @@
+ import QtQuick 2.15
+ import QtQuick.Layouts 1.15
+ import QtQuick.Window 2.15
+-import Qt5Compat.GraphicalEffects
+ import QtQuick.Effects as Effects
+ 
+ import org.kde.plasma.plasmoid 2.0
+@@ -129,7 +128,7 @@ ContainmentLayoutManager.AppletContainer {
+             }
+         }
+ 
+-        DropShadow {
++        Item {
+             anchors {
+                 fill: parent
+                 leftMargin: appletContainer.leftPadding
+@@ -138,19 +137,6 @@ ContainmentLayoutManager.AppletContainer {
+                 bottomMargin: appletContainer.bottomPadding
+             }
+             z: -1
+-            horizontalOffset: 0
+-            verticalOffset: 1
+-
+-            radius: 4
+-            samples: 9
+-            spread: 0.35
+-
+-            color: Qt.rgba(0, 0, 0, 0.5)
+-            opacity: 1
+-
+-            source: appletContainer.applet && appletContainer.applet.plasmoid.effectiveBackgroundHints & PlasmaCore.Types.ShadowBackground
+-                ? appletContainer.applet : null
+-            visible: source !== null
+         }
+     }
+ 
+diff --git a/components/dbus/dbustype.h b/components/dbus/dbustype.h
+index 180cc4e..087fbe8 100644
+--- a/components/dbus/dbustype.h
++++ b/components/dbus/dbustype.h
+@@ -39,6 +39,10 @@
+             QMetaType::convert(QMetaType::fromType<STORETYPE>(), &value, QMetaType(QMetaType::QString), &result);                                              \
+             return result;                                                                                                                                     \
+         }                                                                                                                                                      \
++        bool operator==(const CLASSNAME &other) const \
++        { \
++            return value == other.value; \
++        } \
+         operator QVariant() const                                                                                                                              \
+         {                                                                                                                                                      \
+             return QVariant::fromValue(*this);                                                                                                                 \
+@@ -84,6 +88,10 @@ public:
+ #endif
+     {
+     }
++    bool operator==(const VARIANT &other) const
++    {
++        return value.variant() == other.value.variant();
++    }
+     operator QVariant() const
+     {
+         return value.variant();
