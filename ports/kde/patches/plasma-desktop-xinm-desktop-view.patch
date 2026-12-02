@@ -1,0 +1,43 @@
+--- Desktop.qml.orig	2026-12-02 20:22:22.376514838 +0800
++++ Desktop.qml	2026-12-02 20:22:22.382514863 +0800
+@@ -12,7 +12,6 @@
+ import org.kde.plasma.core as PlasmaCore
+ import org.kde.plasma.components as PC
+ import org.kde.kwindowsystem
+-import org.kde.plasma.activityswitcher as ActivitySwitcher
+ import "../activitymanager"
+ import "../explorer"
+ import org.kde.kirigami as Kirigami
+@@ -25,9 +24,9 @@
+     property QtObject widgetExplorer
+ 
+     Connections {
+-        target: ActivitySwitcher.Backend
++        target: null
+         function onShouldShowSwitcherChanged(): void {
+-            if (ActivitySwitcher.Backend.shouldShowSwitcher) {
++            if (false) {
+                 if (sidePanelStack.state !== "activityManager") {
+                     root.toggleActivityManager();
+                 }
+@@ -236,7 +235,7 @@
+         onVisibleChanged: {
+             if (!visible) {
+                 sidePanelStack.state = "closed";
+-                ActivitySwitcher.Backend.shouldShowSwitcher = false;
++                ;
+             }
+         }
+ 
+@@ -265,9 +264,9 @@
+ 
+                     switch (state) {
+                     case "activityManager":
+-                        item.showSwitcherOnly = ActivitySwitcher.Backend.shouldShowSwitcher;
++                        item.showSwitcherOnly = false;
+                         sidePanel.hideOnWindowDeactivate = bindingWithItem(
+-                            item => !ActivitySwitcher.Backend.shouldShowSwitcher && !item.showingDialog,
++                            item => true && !item.showingDialog,
+                             false,
+                         );
+                         item.forceActiveFocus();
