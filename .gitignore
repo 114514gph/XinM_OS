@@ -6,3 +6,5 @@ ports/kde/third_party/
 ports/kde/build/
 ports/kde/host-build/
 ports/kde/aqtinstall.log
+ports/kde/build-persist/
+ports/kde/docs/icons-*/*.zip
