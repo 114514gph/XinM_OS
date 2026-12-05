@@ -86,7 +86,7 @@ pts,mw=m_points(960*S,500*S,0.86,25*S); polyline(d,pts,mw,(255,255,255,240))
 wordmark(c,760); progress(c); finish(c,'v2b-portal')
 
 # C: A mark, bigger, wordmark-led
-c=background(); ms=240*S; mx=960*S-ms//2; my=230*S
+c=background(); ms=240*S; mx=960*S-ms//2; my=270*S
 c=shadow(c,[mx,my,mx+ms,my+ms],62*S,38*S,150)
 c.alpha_composite(tile((ms,ms),62*S,(168,85,247),(76,29,149)),(mx,my)); d=ImageDraw.Draw(c)
 # weak top highlight
@@ -99,7 +99,7 @@ ccx,ccy=mx+ms//2,my+ms//2
 d.polygon([(ccx,ccy+12*S),(ccx+10*S,ccy+22*S),(ccx,ccy+32*S),(ccx-10*S,ccy+22*S)],fill=(221,196,255,255))
 f1=ImageFont.truetype(FB,110*S); f2=ImageFont.truetype(FL,110*S)
 w1=d.textlength('XinM',font=f1); w2=d.textlength('OS',font=f2); gap=18*S
-x=(W*S-(w1+w2+gap))//2; y=545*S
+x=(W*S-(w1+w2+gap))//2; y=585*S
 d.text((x,y),'XinM',font=f1,fill=(248,245,255,255)); d.text((x+w1+gap,y),'OS',font=f2,fill=(210,190,245,255))
 # no subtitle: the boot screen carries the mark and wordmark only
 progress(c,0.0); finish(c,'v2c-wordmark-static')
