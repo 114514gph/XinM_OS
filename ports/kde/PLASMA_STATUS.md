@@ -100,3 +100,13 @@ Plasma 桌面本体（面板 + 桌面容器 + 启动器）本轮**尚未出图**
 - `Qt5Compat.GraphicalEffects` 仍未安装；libplasma 的 `ShadowedLabel` 与部分 tooltip 阴影降级。
 - kglobalaccel 未运行；kwin 仍未启动（无窗口管理/无 EGL 后端）。
 - 面板样式为默认 Breeze 浅色，尚未套 XinM 品牌 QSS/配色。
+
+## 2026-12-06 进展：XinM 图标主题与真实面板
+
+- 在 Xvfb `:107` 下启动真实 `plasmashell` 6.2.91，使用软件渲染，桌面窗口为 `Desktop @ QRect(0,0 1920x1080)`。
+- 新增 XinM 自有图标主题 `share/icons/XinM`，替换启动器、状态、时钟三个默认图标；风格为紫色圆角、弱高光、轻阴影。
+- 新增三个自绘 applet：`org.xinm.launcher`、`org.xinm.status`、`org.xinm.clock`；面板顺序为启动器 → 弹性空白 → 状态 → 时钟。
+- 面板主题切换为 `breeze-dark`，并把默认主题面板背景的深色 stop 调为 `#2B1450`，得到深紫面板。
+- 实拍：`docs/screenshots/plasma-desktop-xinm-icons.png`；图标特写：`docs/screenshots/xinm-icons-fluent.png`；可安装资源打包为 `docs/XinM-Plasma-Icons.zip`。
+
+仍未完成：KWin 未构建，窗口管理、阴影、圆角浮动面板缺失；`kicker` 私有 QML 插件未完成，启动器点击不展开应用菜单；`systemtrayplugin` 未构建，状态图标为自绘组件而非真实托盘。

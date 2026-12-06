@@ -1,0 +1,11 @@
+{
+  "KPackageStructure": "Plasma/Applet",
+  "KPlugin": {
+    "Id": "org.xinm.launcher",
+    "Name": "XinM",
+    "Description": "XinM OS application launcher",
+    "Icon": "start-here-kde",
+    "ServiceTypes": ["Plasma/Applet"]
+  },
+  "X-Plasma-API-Minimum-Version": "6.0"
+}

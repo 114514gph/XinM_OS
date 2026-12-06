@@ -1,0 +1,11 @@
+{
+  "KPackageStructure": "Plasma/Applet",
+  "KPlugin": {
+    "Id": "org.xinm.clock",
+    "Name": "XinM Clock",
+    "Description": "XinM OS clock",
+    "Icon": "preferences-system-time",
+    "ServiceTypes": ["Plasma/Applet"]
+  },
+  "X-Plasma-API-Minimum-Version": "6.0"
+}

@@ -1,0 +1,11 @@
+{
+  "KPackageStructure": "Plasma/Applet",
+  "KPlugin": {
+    "Id": "org.xinm.status",
+    "Name": "XinM Status",
+    "Description": "XinM OS status",
+    "Icon": "preferences-desktop-notification",
+    "ServiceTypes": ["Plasma/Applet"]
+  },
+  "X-Plasma-API-Minimum-Version": "6.0"
+}
