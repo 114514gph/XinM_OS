@@ -46,6 +46,8 @@ import -window root "$SHOT_DIR/xinm-plasma-xinm.png" 2>/tmp/xinm-import.log || t
 
 xdotool mousemove 34 1054 click 1 2>/tmp/xinm-xdotool.log || true
 sleep 3
+xdotool mousemove 50 603 click 1 2>>/tmp/xinm-xdotool.log || true
+sleep 3
 sleep 10
 xwininfo -root -tree > /tmp/xinm-windows.txt 2>&1 || true
 import -window root "$SHOT_DIR/xinm-plasma-kickoff.png" 2>>/tmp/xinm-import.log || true

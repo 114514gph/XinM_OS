@@ -128,4 +128,4 @@ Plasma 桌面本体（面板 + 桌面容器 + 启动器）本轮**尚未出图**
 - 新增 `assets/color-schemes/XinMPurple.colors`；`run-xinm-plasma-xvfb.sh` 会安装并写入 `ColorScheme=XinMPurple`，但本轮截图的高亮与面板仍是 BreezeDark 蓝色/灰色，说明 `plasmashell` 尚未加载该 scheme，待查。
 - 实拍：`docs/screenshots/plasma-kickoff-menu.png`（原生 kickoff 应用列表）；`docs/screenshots/plasma-desktop-kickoff.png`（桌面 + 面板）。
 
-仍未完成：侧栏默认高亮仍在 Favorites（`KickoffListView` 内部 `currentIndex` 绑定覆盖），但内容已是 All Applications；分类点击尚未联动；面板背景仍 `#2a2e32`；KWin 未构建。
+仍未完成：菜单刚展开时侧栏默认高亮仍是 Favorites；脚本随后点击 `All Applications`，列表与选中态都正确。分类点击尚未联动到过滤列表；面板背景仍 `#2a2e32`；KWin 未构建。
