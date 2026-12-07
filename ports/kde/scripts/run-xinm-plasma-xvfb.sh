@@ -1,0 +1,71 @@
+#!/bin/bash
+# XinM Plasma 6 desktop smoke test under Xvfb.
+#
+# Runs the real plasmashell with software rendering, creates the XinM panel
+# through Plasma's scripting API, and captures two screenshots:
+#   /tmp/xinm-plasma-xinm.png       desktop
+#   /tmp/xinm-plasma-kickoff.png    kickoff menu expanded
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+PREFIX="$ROOT/host-build/kf6-install"
+QT="$ROOT/host-build/qt-official"
+DISPLAY_NUM="${DISPLAY_NUM:-107}"
+SHOT_DIR="${SHOT_DIR:-/tmp}"
+RUNTIME_BASE="$ROOT/build-persist/xinm-plasma-runtime"
+CONFIG="${XDG_CONFIG_HOME:-$RUNTIME_BASE/config}"
+CACHE="${XDG_CACHE_HOME:-$RUNTIME_BASE/cache}"
+RUNTIME="${XDG_RUNTIME_DIR:-/tmp/xinm-runtime}"
+WALLPAPER="$ROOT/assets/wallpapers/xinm-purple.png"
+
+rm -rf "$RUNTIME_BASE" "$RUNTIME"
+mkdir -p "$CONFIG" "$CACHE" "$RUNTIME" "$SHOT_DIR"
+chmod 700 "$RUNTIME"
+
+cat > "$CONFIG/kdeglobals" <<'EOF'
+[General]
+ColorScheme=BreezeDark
+
+[Icons]
+Theme=XinM
+
+[KDE]
+SingleClick=true
+EOF
+
+cat > "$CONFIG/plasmarc" <<'EOF'
+[Theme]
+name=XinM
+EOF
+
+cat > "$CONFIG/plasmashellrc" <<'EOF'
+[General]
+Shell=org.kde.plasma.desktop
+EOF
+
+export LD_LIBRARY_PATH="$QT/lib:$PREFIX/lib/x86_64-linux-gnu:$PREFIX/lib:$ROOT/build-persist/plasma-workspace/bin"
+export QT_PLUGIN_PATH="$QT/plugins:$PREFIX/lib/x86_64-linux-gnu/plugins"
+export QML2_IMPORT_PATH="$PREFIX/lib/x86_64-linux-gnu/qml:$QT/qml"
+export XDG_DATA_DIRS="$PREFIX/share:/usr/share"
+export XDG_CONFIG_DIRS="$PREFIX/etc/xdg:/etc/xdg"
+export XDG_CONFIG_HOME="$CONFIG"
+export XDG_CACHE_HOME="$CACHE"
+export XDG_RUNTIME_DIR="$RUNTIME"
+export QT_QPA_PLATFORM=xcb
+export QT_QUICK_BACKEND=software
+export QSG_RHI_BACKEND=software
+export LIBGL_ALWAYS_SOFTWARE=1
+export KDE_FULL_SESSION=true
+export KDE_SESSION_VERSION=6
+export XDG_CURRENT_DESKTOP=KDE
+
+if ! xdpyinfo -display ":$DISPLAY_NUM" >/dev/null 2>&1; then
+    Xvfb ":$DISPLAY_NUM" -screen 0 1920x1080x24 -nolisten tcp >/tmp/xvfb-$DISPLAY_NUM.log 2>&1 &
+    XVFB_PID=$!
+    trap 'kill "$XVFB_PID" 2>/dev/null || true' EXIT
+    sleep 1
+fi
+export DISPLAY=":$DISPLAY_NUM"
+
+export PREFIX XINM_KDE_ROOT="$ROOT" WALLPAPER SHOT_DIR
+dbus-run-session -- "$ROOT/scripts/xinm-plasma-session.sh"

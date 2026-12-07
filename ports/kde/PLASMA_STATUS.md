@@ -110,3 +110,12 @@ Plasma 桌面本体（面板 + 桌面容器 + 启动器）本轮**尚未出图**
 - 实拍：`docs/screenshots/plasma-desktop-xinm-icons.png`；图标特写：`docs/screenshots/xinm-icons-fluent.png`；可安装资源打包为 `docs/XinM-Plasma-Icons.zip`。
 
 仍未完成：KWin 未构建，窗口管理、阴影、圆角浮动面板缺失；`kicker` 私有 QML 插件未完成，启动器点击不展开应用菜单；`systemtrayplugin` 未构建，状态图标为自绘组件而非真实托盘。
+
+## 2026-12-07 进展：原生 kickoff 菜单弹出
+
+- 构建并安装 `kickerplugin` 到 KF6 前缀；`org.kde.plasma.kickoff` 可被 `plasmashell` 加载。
+- 面板 applet 顺序改为 `org.kde.plasma.kickoff` → panelspacer → `org.xinm.status` → `org.xinm.clock`。
+- 把 `applications.menu` 安装到 `host-build/kf6-install/etc/xdg/menus/`，`kbuildsycoca6 --noincremental` 不再报 `"applications.menu" not found`，菜单侧栏出现 Favorites、All Applications、Graphics、Internet、Office 等分类。
+- 通过 `xdotool mousemove 34 1054 click 1` 点击面板左侧 M 图标可展开原生 kickoff 菜单；`evaluateScript` 设置 expanded 不稳定，脚本使用 xdotool 点击。
+- 实拍：`docs/screenshots/plasma-desktop-kickoff.png`（桌面 + 原生菜单入口）；`docs/screenshots/plasma-kickoff-menu.png`（原生 kickoff 展开）。
+- 仍未完成：`All Applications` 内容页为空；KService `--menutest` 已能列出 chromium、libreoffice 等条目，当前问题在 `AppsModel` 行绑定/内容视图初始化，不是应用数据库缺失。面板背景采样仍为 `#2a2e32`，XinM/default 主题 SVG 改色未生效。KWin 未构建，窗口管理、阴影、浮动面板定位仍缺失。
