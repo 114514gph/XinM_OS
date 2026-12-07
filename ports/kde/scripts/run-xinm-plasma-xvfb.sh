@@ -24,6 +24,9 @@ mkdir -p "$CONFIG" "$CACHE" "$RUNTIME" "$SHOT_DIR"
 chmod 700 "$RUNTIME"
 
 install -Dm644 "$COLORSCHEME" "$PREFIX/share/color-schemes/XinMPurple.colors"
+if [ -d "$PREFIX/share/plasma/desktoptheme/XinM" ]; then
+    install -Dm644 "$ROOT/assets/desktoptheme/XinM/colors" "$PREFIX/share/plasma/desktoptheme/XinM/colors"
+fi
 cat > "$CONFIG/kdeglobals" <<'EOF'
 [General]
 ColorScheme=XinMPurple
