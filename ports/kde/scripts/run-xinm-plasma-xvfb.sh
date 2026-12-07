@@ -17,14 +17,16 @@ CONFIG="${XDG_CONFIG_HOME:-$RUNTIME_BASE/config}"
 CACHE="${XDG_CACHE_HOME:-$RUNTIME_BASE/cache}"
 RUNTIME="${XDG_RUNTIME_DIR:-/tmp/xinm-runtime}"
 WALLPAPER="$ROOT/assets/wallpapers/xinm-purple.png"
+COLORSCHEME="$ROOT/assets/color-schemes/XinMPurple.colors"
 
 rm -rf "$RUNTIME_BASE" "$RUNTIME"
 mkdir -p "$CONFIG" "$CACHE" "$RUNTIME" "$SHOT_DIR"
 chmod 700 "$RUNTIME"
 
+install -Dm644 "$COLORSCHEME" "$PREFIX/share/color-schemes/XinMPurple.colors"
 cat > "$CONFIG/kdeglobals" <<'EOF'
 [General]
-ColorScheme=BreezeDark
+ColorScheme=XinMPurple
 
 [Icons]
 Theme=XinM

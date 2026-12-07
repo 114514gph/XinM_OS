@@ -7,6 +7,11 @@ set -euo pipefail
 : "${WALLPAPER:?}"
 SHOT_DIR="${SHOT_DIR:-/tmp}"
 
+MENU_SRC="$XINM_KDE_ROOT/assets/menus/applications.menu"
+if [ -f "$MENU_SRC" ]; then
+    install -Dm644 "$MENU_SRC" "$PREFIX/etc/xdg/menus/applications.menu"
+fi
+
 "$PREFIX/lib/x86_64-linux-gnu/libexec/kactivitymanagerd" >/tmp/xinm-kamd.log 2>&1 &
 KAM=$!
 sleep 2
@@ -41,7 +46,7 @@ import -window root "$SHOT_DIR/xinm-plasma-xinm.png" 2>/tmp/xinm-import.log || t
 
 xdotool mousemove 34 1054 click 1 2>/tmp/xinm-xdotool.log || true
 sleep 3
-sleep 4
+sleep 10
 xwininfo -root -tree > /tmp/xinm-windows.txt 2>&1 || true
 import -window root "$SHOT_DIR/xinm-plasma-kickoff.png" 2>>/tmp/xinm-import.log || true
 

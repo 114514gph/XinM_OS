@@ -119,3 +119,13 @@ Plasma 桌面本体（面板 + 桌面容器 + 启动器）本轮**尚未出图**
 - 通过 `xdotool mousemove 34 1054 click 1` 点击面板左侧 M 图标可展开原生 kickoff 菜单；`evaluateScript` 设置 expanded 不稳定，脚本使用 xdotool 点击。
 - 实拍：`docs/screenshots/plasma-desktop-kickoff.png`（桌面 + 原生菜单入口）；`docs/screenshots/plasma-kickoff-menu.png`（原生 kickoff 展开）。
 - 仍未完成：`All Applications` 内容页为空；KService `--menutest` 已能列出 chromium、libreoffice 等条目，当前问题在 `AppsModel` 行绑定/内容视图初始化，不是应用数据库缺失。面板背景采样仍为 `#2a2e32`，XinM/default 主题 SVG 改色未生效。KWin 未构建，窗口管理、阴影、浮动面板定位仍缺失。
+
+## 2026-12-07 进展：原生 kickoff 应用列表可用
+
+- 修复 kickoff 内容区空白：当前 Qt 6.2.91 + 软件渲染下，`ApplicationsPage` 的 `VerticalStackView` 即使 model 有 14 项、delegate 可见且 geometry 正常，也不绘制；改为把 `contentAreaComponent` 直接设为 `KickoffListView`，绑定 `kickoff.rootModel.modelForRow(1)`，应用列表可正常显示。
+- 菜单现在实际列出 Chromium Browser、Fcitx 5、Htop、ImageMagick、LibreOffice 系列、Telin 等桌面条目；`kbuildsycoca6 --menutest` 与 UI 一致。
+- `applications.menu` 已纳入 `assets/menus/applications.menu`；`xinm-plasma-session.sh` 在启动前安装到 `$PREFIX/etc/xdg/menus/`，并执行 `kbuildsycoca6 --noincremental`。
+- 新增 `assets/color-schemes/XinMPurple.colors`；`run-xinm-plasma-xvfb.sh` 会安装并写入 `ColorScheme=XinMPurple`，但本轮截图的高亮与面板仍是 BreezeDark 蓝色/灰色，说明 `plasmashell` 尚未加载该 scheme，待查。
+- 实拍：`docs/screenshots/plasma-kickoff-menu.png`（原生 kickoff 应用列表）；`docs/screenshots/plasma-desktop-kickoff.png`（桌面 + 面板）。
+
+仍未完成：侧栏默认高亮仍在 Favorites（`KickoffListView` 内部 `currentIndex` 绑定覆盖），但内容已是 All Applications；分类点击尚未联动；面板背景仍 `#2a2e32`；KWin 未构建。
