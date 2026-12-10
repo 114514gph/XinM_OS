@@ -40,17 +40,27 @@ eval_script() {
 
 eval_script "var d = desktops()[0]; d.wallpaperPlugin = \"org.kde.image\"; d.currentConfigGroup = [\"Wallpaper\", \"org.kde.image\", \"General\"]; d.writeConfig(\"Image\", \"file://$WALLPAPER\"); d.writeConfig(\"FillMode\", 2);"
 sleep 2
-eval_script "var p = new Panel(); p.height = 48; p.addWidget(\"org.kde.plasma.kickoff\"); p.addWidget(\"org.kde.plasma.panelspacer\"); p.addWidget(\"org.xinm.status\"); p.addWidget(\"org.xinm.clock\");"
+# Drop whatever panel the default Plasma layout created (its applets are not all
+# available in this prefix) and build the single XinM panel instead.
+eval_script "panels().forEach(function(p){ p.remove(); });"
+sleep 2
+eval_script "var p = new Panel(); p.location = \"bottom\"; p.height = 48; p.addWidget(\"org.kde.plasma.kickoff\"); p.addWidget(\"org.kde.plasma.panelspacer\"); p.addWidget(\"org.xinm.status\"); p.addWidget(\"org.xinm.clock\");"
 sleep 5
 import -window root "$SHOT_DIR/xinm-plasma-xinm.png" 2>/tmp/xinm-import.log || true
 
+# Open the native kickoff menu. It now defaults to the "All Applications" row.
 xdotool mousemove 34 1054 click 1 2>/tmp/xinm-xdotool.log || true
-sleep 3
-xdotool mousemove 50 603 click 1 2>>/tmp/xinm-xdotool.log || true
-sleep 3
-sleep 10
-xwininfo -root -tree > /tmp/xinm-windows.txt 2>&1 || true
+sleep 8
 import -window root "$SHOT_DIR/xinm-plasma-kickoff.png" 2>>/tmp/xinm-import.log || true
+# Category rows in the sidebar: Internet ~ y=696, Favorites ~ y=580.
+xdotool mousemove 110 696 click 1 2>>/tmp/xinm-xdotool.log || true
+sleep 3
+import -window root "$SHOT_DIR/xinm-plasma-kickoff-category.png" 2>>/tmp/xinm-import.log || true
+xdotool mousemove 110 580 click 1 2>>/tmp/xinm-xdotool.log || true
+sleep 3
+import -window root "$SHOT_DIR/xinm-plasma-kickoff-favorites.png" 2>>/tmp/xinm-import.log || true
+sleep 2
+xwininfo -root -tree > /tmp/xinm-windows.txt 2>&1 || true
 
 kill "$PS" "$KAM" 2>/dev/null || true
 wait "$PS" 2>/dev/null || true

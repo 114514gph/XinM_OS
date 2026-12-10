@@ -1,0 +1,20 @@
+--- a/plasma-workspace/applets/panelspacer/package/contents/ui/main.qml
++++ b/plasma-workspace/applets/panelspacer/package/contents/ui/main.qml
+@@ -68,9 +68,15 @@
+                 sizeHints[sizeHints.length - 1] += Math.min(child.Layout.maximumHeight, Math.max(child.Layout.minimumHeight, child.Layout.preferredHeight)) + panelLayout.columnSpacing;
+             }
+         }
++        // XinM: plasmashell 6.2.91 does not expose Plasmoid.containmentItem, which
++        // left the spacer stuck at its minimum width. Fall back to the panel layout
++        // and bail out safely when the spacer is not part of it yet.
++        const containmentItem = Plasmoid.containmentItem || panelLayout
++        if (!containmentItem || expandingSpacers === 0 || thisSpacerIndex === null || thisSpacerIndex + 1 >= sizeHints.length) {
++            return Plasmoid.configuration.length
++        }
+         sizeHints[0] *= 2; sizeHints[sizeHints.length - 1] *= 2
+-        let containment = Plasmoid.containmentItem
+-        let opt = (root.horizontal ? containment.width : containment.height) / expandingSpacers - sizeHints[thisSpacerIndex] / 2 - sizeHints[thisSpacerIndex + 1] / 2
++        let opt = (root.horizontal ? containmentItem.width : containmentItem.height) / expandingSpacers - sizeHints[thisSpacerIndex] / 2 - sizeHints[thisSpacerIndex + 1] / 2
+         return Math.max(opt, 0)
+     }
+ 

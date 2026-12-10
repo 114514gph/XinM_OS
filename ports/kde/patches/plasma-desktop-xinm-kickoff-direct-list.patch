@@ -4,17 +4,23 @@
  import org.kde.plasma.private.kicker as Kicker
  import org.kde.kirigami as Kirigami
  import org.kde.plasma.plasmoid
-+import org.kde.plasma.extras as PlasmaExtras
++import org.kde.plasma.components as PC3
+ import org.kde.plasma.extras as PlasmaExtras
  
  BasePage {
-     id: root
-@@ -24,206 +25,43 @@
+@@ -20,6 +21,8 @@
+         id: sideBar
+         focus: true // needed for Loaders
+         model: kickoff.rootModel
++        // XinM: open on "All Applications" instead of the (usually empty) Favorites row.
++        currentIndexOnExpand: 1
+         // needed otherwise app displayed at top-level will show a first character as group.
+         section.property: ""
          delegate: KickoffListDelegate {
-             width: view.availableWidth
-             isCategoryListItem: true
--        }
--    }
--
+@@ -37,203 +40,76 @@
+         }
+     }
+ 
 -    contentAreaComponent: VerticalStackView {
 -        id: stackView
 -
@@ -51,7 +57,15 @@
 -                easing.type: Easing.OutCubic
 -            }
 -        }
--
++    // XinM: VerticalStackView never paints its content under Qt 6.2 + software
++    // rendering, so instead of pushing pages we swap the model of one list view
++    // whenever the sidebar selection changes. Row 0 is Favorites, row 1 is
++    // All Applications, rows > 1 are the menu categories of the root model.
++    contentAreaComponent: KickoffListView {
++        id: directAppsView
++        mainContentView: true
++        section.property: ""
+ 
 -        readonly property string preferredFavoritesViewObjectName: Plasmoid.configuration.favoritesDisplay === 0 ? "favoritesGridView" : "favoritesListView"
 -        readonly property Component preferredFavoritesViewComponent: Plasmoid.configuration.favoritesDisplay === 0 ? favoritesGridViewComponent : favoritesListViewComponent
 -        readonly property string preferredAllAppsViewObjectName: Plasmoid.configuration.applicationsDisplay === 0 ? "listOfGridsView" : "applicationsListView"
@@ -81,7 +95,12 @@
 -                mainContentView: true
 -                focus: true
 -                model: kickoff.rootModel.favoritesModel
--            }
++        function categoryModel() {
++            const sideBar = root.sideBarItem
++            const categoryIndex = sideBar && sideBar.currentIndex >= 0 ? sideBar.currentIndex : 1
++            if (categoryIndex === 0) {
++                return kickoff.rootModel.favoritesModel
+             }
 -        }
 -
 -        Component {
@@ -91,9 +110,13 @@
 -                objectName: "favoritesGridView"
 -                focus: true
 -                model: kickoff.rootModel.favoritesModel
--            }
--        }
--
++            if (categoryIndex === 1) {
++                return kickoff.rootModel.modelForRow(1)
+             }
++            const model = kickoff.rootModel.modelForRow(categoryIndex)
++            return model === undefined ? null : model
+         }
+ 
 -        Component {
 -            id: applicationsListViewComponent
 -
@@ -111,8 +134,14 @@
 -                    stackView.showSectionView(sectionName, this);
 -                }
 -            }
--        }
--
++        function syncModel() {
++            const nextModel = categoryModel()
++            directAppsView.model = nextModel
++            const hasEntries = nextModel !== null && nextModel.count !== undefined && nextModel.count > 0
++            directAppsView.currentIndex = hasEntries ? 0 : -1
++            directAppsView.view.positionViewAtBeginning()
+         }
+ 
 -        Component {
 -            id: applicationsSectionViewComponent
 -
@@ -127,7 +156,9 @@
 -                }
 -            }
 -        }
--
++        model: categoryModel()
++        Component.onCompleted: syncModel()
+ 
 -        Component {
 -            id: applicationsGridViewComponent
 -            KickoffGridView {
@@ -165,27 +196,17 @@
 -        onPreferredAppsViewComponentChanged: {
 -            if (root.sideBarItem !== null && root.sideBarItem.currentIndex > 1) {
 -                stackView.replace(stackView.preferredAppsViewComponent)
-+            background: PlasmaExtras.Highlight {
-+                // I have to do this for it to actually fill the item for some reason
-+                anchors.fill: parent
-+                active: false
-+                hovered: parent.mouseArea.containsMouse
-+                visible: !Plasmoid.configuration.switchCategoryOnHover
-+                    && !parent.isSeparator && !parent.ListView.isCurrentItem
-+                    && hovered
++        Connections {
++            target: kickoff.rootModel
++            function onRefreshed() {
++                directAppsView.syncModel()
              }
          }
-+    }
  
-+    contentAreaComponent: KickoffListView {
-+        id: directAppsView
-+        mainContentView: true
-+        section.property: ""
-+        model: kickoff.rootModel.modelForRow(1)
-+        Component.onCompleted: directAppsView.model = kickoff.rootModel.modelForRow(1)
          Connections {
--            target: root.sideBarItem
--            function onCurrentIndexChanged() {
+             target: root.sideBarItem
++            ignoreUnknownSignals: true
+             function onCurrentIndexChanged() {
 -                // Only update row index if the condition is met.
 -                // The 0 index modelForRow isn't supposed to be used. That's just how it works.
 -                if (root.sideBarItem.currentIndex > 0) {
@@ -201,18 +222,25 @@
 -                    && stackView.currentItem.objectName !== stackView.preferredAppsViewObjectName) {
 -                    stackView.replace(stackView.preferredAppsViewComponent)
 -                }
--            }
--        }
++                directAppsView.syncModel()
+             }
+         }
 -        Connections {
 -            target: kickoff
 -            function onExpandedChanged() {
 -                if (kickoff.expanded) {
 -                    kickoff.contentArea.currentItem.forceActiveFocus()
 -                }
-+            target: kickoff.rootModel
-+            function onRefreshed() {
-+                directAppsView.model = kickoff.rootModel.modelForRow(1)
-             }
+-            }
++
++        PC3.Label {
++            anchors.centerIn: parent
++            width: Math.min(implicitWidth, parent.width - Kirigami.Units.gridUnit * 2)
++            horizontalAlignment: Text.AlignHCenter
++            wrapMode: Text.WordWrap
++            visible: directAppsView.view.count === 0
++            opacity: 0.6
++            text: qsTr("No applications in this category")
          }
      }
 -    // NormalPage doesn't get destroyed when deactivated, so the binding uses
@@ -236,3 +264,44 @@
          restoreMode: Binding.RestoreBinding
      }
  }
+--- a/plasma-desktop/applets/kickoff/package/contents/ui/KickoffListView.qml
++++ b/plasma-desktop/applets/kickoff/package/contents/ui/KickoffListView.qml
+@@ -37,6 +37,9 @@
+ 
+     property bool mainContentView: false
+     property bool hasSectionView: false
++    // XinM: category that gets selected when the popup expands. 0 = Favorites,
++    // 1 = All Applications, >1 = category rows of the root model.
++    property int currentIndexOnExpand: 0
+ 
+     /**
+      * Request showing the section view
+@@ -90,6 +93,10 @@
+         property bool movedWithWheel: false
+ 
+         property int pendingIndex: 0
++        // XinM: keep pendingIndex in sync with real selection, otherwise the
++        // onFrameSwapped handler below resets the current category to 0 (Favorites)
++        // on every frame, which made category clicks look like they did nothing.
++        onCurrentIndexChanged: view.pendingIndex = view.currentIndex
+         Connections {
+             target: root.Window.window
+             function onFrameSwapped() {
+@@ -122,7 +129,7 @@
+         leftMargin: kickoff.backgroundMetrics.leftPadding
+         rightMargin: kickoff.backgroundMetrics.rightPadding
+ 
+-        currentIndex: count > 0 ? 0 : -1
++        currentIndex: count > 0 ? Math.min(Math.max(root.currentIndexOnExpand, 0), count - 1) : -1
+         focus: true
+         interactive: height < contentHeight
+         pixelAligned: true
+@@ -210,7 +217,7 @@
+             target: kickoff
+             function onExpandedChanged() {
+                 if (kickoff.expanded) {
+-                    view.currentIndex = 0
++                    view.currentIndex = Math.min(Math.max(root.currentIndexOnExpand, 0), Math.max(view.count - 1, 0))
+                     view.positionViewAtBeginning()
+                 }
+             }

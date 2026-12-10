@@ -129,3 +129,15 @@ Plasma 桌面本体（面板 + 桌面容器 + 启动器）本轮**尚未出图**
 - 实拍：`docs/screenshots/plasma-kickoff-menu.png`（原生 kickoff 应用列表）；`docs/screenshots/plasma-desktop-kickoff.png`（桌面 + 面板）。
 
 仍未完成：菜单刚展开时侧栏默认高亮仍是 Favorites；脚本随后点击 `All Applications`，列表与选中态都正确。分类点击尚未联动到过滤列表；KWin 未构建，窗口管理、阴影、浮动面板定位仍缺失。
+
+## 2026-12-11 进展：kickoff 分类联动与面板修复
+
+- kickoff 默认分类：`KickoffListView` 新增 `currentIndexOnExpand`，侧栏实例设为 1，菜单展开后直接停在 All Applications 并显示应用列表。
+- 分类点击联动：`ApplicationsPage` 按侧栏 `currentIndex` 切换同一个 `KickoffListView` 的 model（0=Favorites，1=All Applications，>1=分类子模型）；空分类显示占位提示，不再是一片空白。
+- 修复真实 bug：`KickoffListView` 的 `onFrameSwapped` 每帧把 `view.currentIndex` 重置为 `pendingIndex`（默认 0），所以任何分类点击下一帧都会被打回 Favorites；现在 `pendingIndex` 跟随 `currentIndex`，分类选择可以保持。
+- 修复面板重复：Plasma 默认布局会在新配置下再生成一条顶栏，其 applet（pager/icontasks/systemtray/showdesktop）在此前缀不可用；启动脚本先移除全部已有面板，再显式把 XinM 面板放到 `bottom`。
+- 修复 panelspacer：`plasmashell` 6.2.91 不暴露 `Plasmoid.containmentItem`，spacer 的 `optimalSize` 抛 `TypeError` 后停在最小宽度，时钟和状态图标挤在左侧；回退到 `panelLayout` 并加空值/除零边界保护，现在弹性空白正常撑开、时钟靠右。
+- 补丁：`patches/plasma-desktop-xinm-kickoff-direct-list.patch`（ApplicationsPage + KickoffListView，相对 upstream 6.2.91 重新生成）、`patches/plasma-workspace-xinm-panelspacer-optimal-size.patch`。
+- 实拍：`docs/screenshots/plasma-kickoff-menu.png`（默认 All Applications）、`docs/screenshots/plasma-kickoff-category.png`（Internet 分类只剩 Chromium Browser）、`docs/screenshots/plasma-kickoff-favorites.png`（空分类提示）、`docs/screenshots/plasma-desktop-kickoff.png`（桌面 + 紫色面板）。
+
+仍未完成：KWin 未构建，窗口管理/阴影/浮动面板定位缺失；Places 页与分类切换的联动未验证；点击应用条目真正拉起进程的链路未实测；systemtray 原生托盘、kglobalaccel、KRunner 仍缺。
