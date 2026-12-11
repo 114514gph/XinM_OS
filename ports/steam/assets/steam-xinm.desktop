@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Steam (XinM Session)
+GenericName=Game Platform
+Comment=Launch Steam with the XinM software-rendering profile
+Exec=/home/user/Doubao/chats/38457169743916546/XinM_OS/ports/steam/scripts/xinm-steam-run.sh %U
+Icon=steam
+Terminal=false
+Categories=Network;Game;
+Keywords=steam;games;store;library;
+StartupNotify=true
+StartupWMClass=Steam

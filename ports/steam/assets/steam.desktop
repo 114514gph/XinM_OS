@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Steam
+GenericName=Game Platform
+Comment=Play and manage games on Steam
+Exec=/usr/games/steam %U
+Icon=steam
+Terminal=false
+Categories=Network;Game;
+Keywords=steam;games;store;library;
+StartupNotify=true
+StartupWMClass=Steam

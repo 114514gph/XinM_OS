@@ -103,6 +103,40 @@ import -window root "$SHOT_DIR/xinm-plasma-app-launch.png" 2>>/tmp/xinm-import.l
 } > /tmp/xinm-app-launch.txt 2>&1 || true
 
 sleep 2
+
+# Optional: start the Steam client on top of this desktop and prove that it
+# renders inside the real Plasma session (XINM_STEAM_TEST=1).
+if [ "${XINM_STEAM_TEST:-0}" = "1" ]; then
+    STEAM_RUNNER="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../steam/scripts" && pwd)/xinm-steam-run.sh"
+    if [ -x "$STEAM_RUNNER" ]; then
+        XINM_STEAM_LOG=/tmp/xinm-steam-session.log "$STEAM_RUNNER" &
+        STEAM_PID=$!
+        steam_win=""
+        for _ in $(seq 1 100); do
+            steam_win=$(xdotool search --class -i steam 2>/dev/null | head -1 || true)
+            [ -n "$steam_win" ] && break
+            sleep 3
+        done
+        if [ -n "$steam_win" ]; then
+            xdotool windowactivate --sync "$steam_win" 2>/dev/null || true
+        fi
+        sleep 12
+        import -window root "$SHOT_DIR/xinm-plasma-steam.png" 2>>/tmp/xinm-import.log || true
+        {
+            echo "== steam window =="
+            echo "id=${steam_win:-none}"
+            echo "name=$(xdotool getwindowname "$steam_win" 2>/dev/null)"
+            echo "geometry=$(xdotool getwindowgeometry --shell "$steam_win" 2>/dev/null | tr '\n' ' ')"
+            echo "pid=$(xprop -id "$steam_win" _NET_WM_PID 2>/dev/null | awk '{print $3}')"
+            echo "== steam processes =="
+            pgrep -af "steam|qemu-i386" | head -8
+        } > /tmp/xinm-steam-window.txt 2>&1 || true
+        kill "$STEAM_PID" 2>/dev/null || true
+    else
+        echo "steam runner not found at $STEAM_RUNNER" > /tmp/xinm-steam-window.txt
+    fi
+fi
+
 xwininfo -root -tree > /tmp/xinm-windows.txt 2>&1 || true
 
 kill "$PS" "$KAM" 2>/dev/null || true
