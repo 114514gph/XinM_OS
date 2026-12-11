@@ -1,0 +1,262 @@
+diff --git a/plasma-workspace/shell/panelview.cpp b/plasma-workspace/shell/panelview.cpp
+index 6c2edcd..7edf226 100644
+--- a/plasma-workspace/shell/panelview.cpp
++++ b/plasma-workspace/shell/panelview.cpp
+@@ -7,6 +7,7 @@
+ #include <config-plasma.h>
+ 
+ #include <chrono>
++#include <algorithm>
+ 
+ #include "autohidescreenedge.h"
+ #include "debug.h"
+@@ -23,6 +24,7 @@
+ #include <QOffscreenSurface>
+ #include <QOpenGLContext>
+ #include <QOpenGLFunctions>
++#include <QPainterPath>
+ #include <QQmlContext>
+ #include <QQmlEngine>
+ #include <QRegularExpression>
+@@ -1383,6 +1385,72 @@ QPointF PanelView::positionAdjustedForContainment(const QPointF &point) const
+                    qBound(containmentRect.top() + m_topPadding, point.y(), containmentRect.bottom() - m_bottomPadding - 1));
+ }
+ 
++namespace
++{
++// Shapes the panel mask like a Fluent surface: the corners that face the
++// desktop are rounded, the corners sitting on the screen edge stay square so
++// the panel keeps a flush fit. Extra gaps in the input region would break
++// Fitts' law, hence the edge that touches the screen is never rounded.
++QRegion roundedPanelMask(const QRegion &mask, qreal radius, Plasma::Types::Location location)
++{
++    const QRectF rect = mask.boundingRect();
++    const qreal r = qBound<qreal>(0.0, radius, std::min(rect.width(), rect.height()) / 2.0);
++    if (r <= 0.0) {
++        return mask;
++    }
++
++    qreal topLeft = r;
++    qreal topRight = r;
++    qreal bottomLeft = r;
++    qreal bottomRight = r;
++    switch (location) {
++    case Plasma::Types::BottomEdge:
++        bottomLeft = bottomRight = 0.0;
++        break;
++    case Plasma::Types::TopEdge:
++        topLeft = topRight = 0.0;
++        break;
++    case Plasma::Types::LeftEdge:
++        topLeft = bottomLeft = 0.0;
++        break;
++    case Plasma::Types::RightEdge:
++        topRight = bottomRight = 0.0;
++        break;
++    default:
++        break;
++    }
++
++    QPainterPath path;
++    path.moveTo(rect.left() + topLeft, rect.top());
++    path.lineTo(rect.right() - topRight, rect.top());
++    if (topRight > 0.0) {
++        path.quadTo(rect.right(), rect.top(), rect.right(), rect.top() + topRight);
++    } else {
++        path.lineTo(rect.right(), rect.top());
++    }
++    path.lineTo(rect.right(), rect.bottom() - bottomRight);
++    if (bottomRight > 0.0) {
++        path.quadTo(rect.right(), rect.bottom(), rect.right() - bottomRight, rect.bottom());
++    } else {
++        path.lineTo(rect.right(), rect.bottom());
++    }
++    path.lineTo(rect.left() + bottomLeft, rect.bottom());
++    if (bottomLeft > 0.0) {
++        path.quadTo(rect.left(), rect.bottom(), rect.left(), rect.bottom() - bottomLeft);
++    } else {
++        path.lineTo(rect.left(), rect.bottom());
++    }
++    path.lineTo(rect.left(), rect.top() + topLeft);
++    if (topLeft > 0.0) {
++        path.quadTo(rect.left(), rect.top(), rect.left() + topLeft, rect.top());
++    } else {
++        path.lineTo(rect.left(), rect.top());
++    }
++    path.closeSubpath();
++    return QRegion(path.toFillPolygon().toPolygon());
++}
++} // namespace
++
+ void PanelView::updateMask()
+ {
+     if (!containment()) {
+@@ -1408,6 +1476,18 @@ void PanelView::updateMask()
+         mask = QRegion(QRect(screenPanelRect));
+     }
+ 
++    // XinM: Panel.qml paints a Fluent-style surface with rounded corners.
++    // Without a compositor an X11 window can only show rounded corners through
++    // its shape mask, so round the corners of the mask that face the desktop
++    // and keep the screen-edge corners square.
++    if (rootObject) {
++        const QVariant radiusProperty = rootObject->property("xinmPanelCornerRadius");
++        const qreal cornerRadius = radiusProperty.isValid() ? radiusProperty.toReal() : 0.0;
++        if (cornerRadius > 0.0) {
++            mask = roundedPanelMask(mask, cornerRadius, containment()->location());
++        }
++    }
++
+     if (m_backgroundHints == Plasma::Types::NoBackground) {
+         KWindowEffects::enableBlurBehind(this, false);
+         KWindowEffects::enableBackgroundContrast(this, false);
+diff --git a/plasma-desktop/desktoppackage/contents/views/Panel.qml b/plasma-desktop/desktoppackage/contents/views/Panel.qml
+index e6719e3..cbbb82b 100644
+--- a/plasma-desktop/desktoppackage/contents/views/Panel.qml
++++ b/plasma-desktop/desktoppackage/contents/views/Panel.qml
+@@ -23,6 +23,99 @@ Item {
+ 
+     property Item containment
+ 
++    // XinM Fluent panel surface. The theme's square frame is replaced by a
++    // solid rounded surface with a single hairline border;
++    // PanelView reads xinmPanelCornerRadius and shapes the window mask to the
++    // same outline, which is the only way to get true rounded corners on an
++    // X11 window without a compositor. Set the radius to 0 to fall back to the
++    // plain Plasma panel background.
++    readonly property int xinmPanelCornerRadius: 16
++    readonly property color xinmPanelColor: "#2B1450"
++    readonly property color xinmPanelBorderColor: "#4DA855F7"
++
++    Rectangle {
++        id: xinmPanelSurface
++        anchors.fill: parent
++        visible: root.xinmPanelCornerRadius > 0
++        radius: Math.min(root.xinmPanelCornerRadius, Math.min(width, height) / 2)
++        color: root.xinmPanelColor
++        border.width: 1
++        border.color: root.xinmPanelBorderColor
++
++        readonly property int edge: root.containment ? root.containment.plasmoid.location : PlasmaCore.Types.Floating
++
++        // Corners sitting on the screen edge stay square in the window mask,
++        // so paint over the rounded parts there: otherwise the mask would clip
++        // the outline and leave transparent notches inside the dock.
++        Rectangle {
++            visible: xinmPanelSurface.edge === PlasmaCore.Types.BottomEdge || xinmPanelSurface.edge === PlasmaCore.Types.LeftEdge
++            anchors.left: parent.left
++            anchors.bottom: parent.bottom
++            width: parent.radius
++            height: parent.radius
++            color: parent.color
++        }
++        Rectangle {
++            visible: xinmPanelSurface.edge === PlasmaCore.Types.BottomEdge || xinmPanelSurface.edge === PlasmaCore.Types.RightEdge
++            anchors.right: parent.right
++            anchors.bottom: parent.bottom
++            width: parent.radius
++            height: parent.radius
++            color: parent.color
++        }
++        Rectangle {
++            visible: xinmPanelSurface.edge === PlasmaCore.Types.TopEdge || xinmPanelSurface.edge === PlasmaCore.Types.LeftEdge
++            anchors.left: parent.left
++            anchors.top: parent.top
++            width: parent.radius
++            height: parent.radius
++            color: parent.color
++        }
++        Rectangle {
++            visible: xinmPanelSurface.edge === PlasmaCore.Types.TopEdge || xinmPanelSurface.edge === PlasmaCore.Types.RightEdge
++            anchors.right: parent.right
++            anchors.top: parent.top
++            width: parent.radius
++            height: parent.radius
++            color: parent.color
++        }
++
++        // No hairline along the edge that touches the screen: a dock should
++        // read as flush there instead of showing a floating border.
++        Rectangle {
++            visible: xinmPanelSurface.edge === PlasmaCore.Types.BottomEdge
++            anchors.left: parent.left
++            anchors.right: parent.right
++            anchors.bottom: parent.bottom
++            height: 1
++            color: parent.color
++        }
++        Rectangle {
++            visible: xinmPanelSurface.edge === PlasmaCore.Types.TopEdge
++            anchors.left: parent.left
++            anchors.right: parent.right
++            anchors.top: parent.top
++            height: 1
++            color: parent.color
++        }
++        Rectangle {
++            visible: xinmPanelSurface.edge === PlasmaCore.Types.LeftEdge
++            anchors.top: parent.top
++            anchors.bottom: parent.bottom
++            anchors.left: parent.left
++            width: 1
++            color: parent.color
++        }
++        Rectangle {
++            visible: xinmPanelSurface.edge === PlasmaCore.Types.RightEdge
++            anchors.top: parent.top
++            anchors.bottom: parent.bottom
++            anchors.right: parent.right
++            width: 1
++            color: parent.color
++        }
++    }
++
+     property bool floatingPrefix: floatingPanelSvg.usedPrefix === "floating"
+     readonly property bool verticalPanel: containment?.plasmoid?.formFactor === PlasmaCore.Types.Vertical
+ 
+@@ -61,8 +154,8 @@ Item {
+     readonly property int leftPadding: Math.round(Math.min(thickPanelSvg.fixedMargins.left + Kirigami.Units.smallSpacing, spacingAtMinSize));
+     readonly property int rightPadding: Math.round(Math.min(thickPanelSvg.fixedMargins.right + Kirigami.Units.smallSpacing, spacingAtMinSize));
+ 
+-    readonly property int minPanelHeight: translucentItem.minimumDrawingHeight
+-    readonly property int minPanelWidth: translucentItem.minimumDrawingWidth
++    readonly property int minPanelHeight: root.xinmPanelCornerRadius > 0 ? root.xinmPanelCornerRadius * 2 : translucentItem.minimumDrawingHeight
++    readonly property int minPanelWidth: root.xinmPanelCornerRadius > 0 ? root.xinmPanelCornerRadius * 2 : translucentItem.minimumDrawingWidth
+ 
+     // This value is read from panelview.cpp which needs it to decide which border should be enabled
+     property real topShadowMargin: -floatingTranslucentItem.y
+@@ -151,7 +244,7 @@ Item {
+         visible: floatingness === 0 && panelOpacity !== 1
+         enabledBorders: panel.enabledBorders
+         anchors.fill: floatingTranslucentItem
+-        imagePath: containment?.plasmoid?.backgroundHints === PlasmaCore.Types.NoBackground ? "" : "widgets/panel-background"
++        imagePath: (root.xinmPanelCornerRadius > 0 || containment?.plasmoid?.backgroundHints === PlasmaCore.Types.NoBackground) ? "" : "widgets/panel-background"
+     }
+     KSvg.FrameSvgItem {
+         id: floatingTranslucentItem
+@@ -161,14 +254,14 @@ Item {
+         width: verticalPanel ? panel.thickness : parent.width - leftFloatingPadding - rightFloatingPadding
+         height: verticalPanel ? parent.height - topFloatingPadding - bottomFloatingPadding : panel.thickness
+ 
+-        imagePath: containment?.plasmoid?.backgroundHints === PlasmaCore.Types.NoBackground ? "" : "widgets/panel-background"
++        imagePath: (root.xinmPanelCornerRadius > 0 || containment?.plasmoid?.backgroundHints === PlasmaCore.Types.NoBackground) ? "" : "widgets/panel-background"
+     }
+     KSvg.FrameSvgItem {
+         id: floatingOpaqueItem
+         visible: floatingness !== 0 && panelOpacity !== 0
+         opacity: panelOpacity
+         anchors.fill: floatingTranslucentItem
+-        imagePath: containment?.plasmoid?.backgroundHints === PlasmaCore.Types.NoBackground ? "" : "solid/widgets/panel-background"
++        imagePath: (root.xinmPanelCornerRadius > 0 || containment?.plasmoid?.backgroundHints === PlasmaCore.Types.NoBackground) ? "" : "solid/widgets/panel-background"
+     }
+     KSvg.FrameSvgItem {
+         id: opaqueItem
+@@ -176,7 +269,7 @@ Item {
+         opacity: panelOpacity
+         enabledBorders: panel.enabledBorders
+         anchors.fill: floatingTranslucentItem
+-        imagePath: containment?.plasmoid?.backgroundHints === PlasmaCore.Types.NoBackground ? "" : "solid/widgets/panel-background"
++        imagePath: (root.xinmPanelCornerRadius > 0 || containment?.plasmoid?.backgroundHints === PlasmaCore.Types.NoBackground) ? "" : "solid/widgets/panel-background"
+     }
+ 
+     Keys.onEscapePressed: {

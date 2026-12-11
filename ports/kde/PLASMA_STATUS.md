@@ -161,3 +161,19 @@ Plasma 桌面本体（面板 + 桌面容器 + 启动器）本轮**尚未出图**
 - 桌面集成（已实拍验证）：`ports/steam/assets/steam.svg`（XinM 216×216 圆角 + `#A855F7`→`#4C1D95` + Fluent 徽标）安装到 `share/icons/XinM/scalable/apps`、`~/.local/share/icons/hicolor`，两个 desktop 文件（`steam.desktop`、`steam-xinm.desktop`）进入 `Games/` 与 `Internet/`；`docs/screenshots/plasma-steam-menu.png` 实拍 Games 分类下两项 Steam 条目与紫色图标渲染正常。
 - 仍阻塞：客户端启动后进入第二轮 `steam_client_steamrt64`（483MB 压缩，解包 1.4GB）解包，qemu 下约 0.4MB/s 且每次重启从零开始（`package/tmp` 反复回退），至今未出现 Steam 登录窗口；`.zip.vz` 为 Valve 私有格式（`VZa]` 魔数），标准 unzip 无法离线解包；伪造 `.installed` 清单被 bootstrapper 校验后删除。
 - 因此「登录账号 → 下载/启动游戏 → 商店购买」尚未跑通，需要客户端 UI 先起来；另需真实 Steam 账号与支付方式。
+
+## 2026-12-12 进展：Fluent 圆角面板（真实圆角 + 无边框贴合屏边）
+
+- 背景：此前面板是主题 `widgets/panel-background` 方角实心条，与会话里的 `XinM` 主题色 `#2B1450` 一致但没有圆角，也没有 Fluent 的细描边。
+- 实现分两层：
+  - `plasma-desktop/desktoppackage/contents/views/Panel.qml`：新增 `xinmPanelCornerRadius`（默认 16）、`xinmPanelColor`（`#2B1450`）、`xinmPanelBorderColor`（`#4DA855F7` 细描边）。面板背景改为 QML 实心圆角面（`Rectangle`，radius 夹到半高），并把四个主题 `FrameSvgItem` 的 `imagePath` 在本模式下置空，避免方角底图叠加。
+  - `plasma-workspace/shell/panelview.cpp`：新增 `roundedPanelMask()`。没有合成器时 X11 窗口只能靠 shape mask 呈现圆角，所以按 `containment()->location()` 把朝向桌面的两个角取圆、贴屏边的那两个角保持直角；输入区域仍覆盖整条面板（不破坏 Fitts 定律）。`updatePadding()` 的最小尺寸也随之抬高到 `2 * radius`，避免面板被压得比圆角还矮。
+- 边界情况：
+  - 圆角半径 0 → 完全回退到原生 Plasma 面板背景（`imagePath` 绑定重新生效）。
+  - 面板四边（上/下/左/右）分别处理贴边角与贴边描边：贴屏边的那一条 1px 描边用面板同色覆盖，dock 看起来是齐屏的，不会出现悬空细线；圆角处用同色小方块补齐，避免 mask 内出现透明缺口。
+  - 半径夹到 `min(width, height) / 2`，面板被改薄时不会出现畸形圆角。
+- 实拍验证（Xvfb 1920×1080，真实 plasmashell 6.2.91 + 软件渲染）：`docs/screenshots/plasma-desktop-kickoff.png`（整桌面）、`plasma-panel-fluent-left.png` / `plasma-panel-fluent-right.png`（左右角 3× 特写，可见圆角 + 单条细描边 + 屏边无缝）。`plasma-kickoff-menu/category/places.png`、`plasma-app-launch.png` 同步刷新，日志无 QML 报错。
+- 补丁：`ports/kde/patches/xinm-fluent-panel-corners.patch`（panelview.cpp + Panel.qml，262 行）。
+- 环境备注：本轮宿主被重置为基础镜像，`libwayland-bin`/`libwayland-dev`/`libxcb-*` 等构建依赖已按需重装（apt 源换成 `mirrors.aliyun.com` 直连），并手工用 `wayland-scanner` 重新生成了 `libkworkspace` 的 `kde-output-order-v1` 协议文件（原生成物为 0 字节）。
+
+仍未完成：KWin 未构建；Places 条目不能打开文件；原生 systemtray、kglobalaccel、KRunner、Konsole 原生构建仍缺；Steam 客户端 UI 仍卡在 `steam_client_steamrt64` 解包（且本轮宿主重置后 32 位运行依赖需重装）。
