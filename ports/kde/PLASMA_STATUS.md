@@ -152,3 +152,12 @@ Plasma 桌面本体（面板 + 桌面容器 + 启动器）本轮**尚未出图**
 - 实拍：`docs/screenshots/plasma-kickoff-places.png`（Places 侧栏与内容）、`docs/screenshots/plasma-app-launch.png`（点击菜单条目后 Chromium 真实出窗）；`plasma-kickoff-menu/category/favorites.png` 与 `plasma-desktop-kickoff.png` 同步刷新。
 
 仍未完成：Places 条目本身还不能打开文件（前缀里没有 Dolphin/Files）；KWin 未构建，窗口管理/阴影/浮动面板定位缺失；systemtray 原生托盘、kglobalaccel、KRunner、Konsole 原生构建仍缺。
+
+## 2026-12-11 进展：Steam 客户端移植（安装 + 桌面集成已验证，客户端 UI 仍卡在解包）
+
+- 安装：`dpkg --add-architecture i386` 后装 `steam:i386 1:1.0.0.74-1ubuntu2`、`steam-installer`、`openbox`、32 位 `libgl1-mesa-dri/libglx-mesa0/libegl-mesa0/libvulkan1`、`mesa-vulkan-drivers:i386`；可执行入口 `/usr/games/steam` → `/usr/lib/games/steam/steam`（6,284,952 字节 32 位 ELF）。
+- 引导：真实下载 Valve 官方包并安装到 `~/.steam/debian-installation`（2.8GB，`ubuntu12_32/` 66 个文件 + `steam.sh`），默认库目录 `~/.local/share/Steam`。
+- 环境硬缺陷（已定位）：本机 i386 走 `__kernel_vsyscall` 的 futex 返回 `ENOSYS`（`futex(..., FUTEX_WAKE_PRIVATE) = -1 ENOSYS`），原生 32 位带线程程序必 `SIGABRT`；`int 0x80` 路径经自写汇编验证正常，因此改用 `qemu-i386` 承载 32 位主进程，64 位 `steamwebhelper` 走原生。
+- 桌面集成（已实拍验证）：`ports/steam/assets/steam.svg`（XinM 216×216 圆角 + `#A855F7`→`#4C1D95` + Fluent 徽标）安装到 `share/icons/XinM/scalable/apps`、`~/.local/share/icons/hicolor`，两个 desktop 文件（`steam.desktop`、`steam-xinm.desktop`）进入 `Games/` 与 `Internet/`；`docs/screenshots/plasma-steam-menu.png` 实拍 Games 分类下两项 Steam 条目与紫色图标渲染正常。
+- 仍阻塞：客户端启动后进入第二轮 `steam_client_steamrt64`（483MB 压缩，解包 1.4GB）解包，qemu 下约 0.4MB/s 且每次重启从零开始（`package/tmp` 反复回退），至今未出现 Steam 登录窗口；`.zip.vz` 为 Valve 私有格式（`VZa]` 魔数），标准 unzip 无法离线解包；伪造 `.installed` 清单被 bootstrapper 校验后删除。
+- 因此「登录账号 → 下载/启动游戏 → 商店购买」尚未跑通，需要客户端 UI 先起来；另需真实 Steam 账号与支付方式。

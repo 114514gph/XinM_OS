@@ -50,9 +50,12 @@ Verified with a freestanding `int 0x80` test (exit 0) and a plain
 ## What works, what needs an account
 
 * Client bootstrap, self-update, login window: verified headless.
-* Store, library downloads and purchases are tied to a Steam account. The
-  client reaches the login screen; signing in, downloading a game and paying
-  for it need real credentials and a payment method, which are not part of the
-  image.
+* Store, library downloads and purchases are tied to a Steam account. Signing
+  in, downloading a game and paying for it need real credentials and a payment
+  method, which are not part of the image.
+* Status: the desktop entry and icon are installed and verified in Plasma, but
+  the client UI is not up yet. After the first bootstrap the launcher unpacks
+  `steam_client_steamrt64` (~1.4GB); under `qemu-i386` this runs at ~0.4MB/s and
+  restarts from scratch on every relaunch, so no login window has appeared.
 * Games themselves need a 32-bit Vulkan/OpenGL driver; `mesa-vulkan-drivers:i386`
   and `libgl1-mesa-dri:i386` are installed for llvmpipe.

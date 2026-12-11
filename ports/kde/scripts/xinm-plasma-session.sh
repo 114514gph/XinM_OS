@@ -64,8 +64,8 @@ import -window root "$SHOT_DIR/xinm-plasma-xinm.png" 2>/tmp/xinm-import.log || t
 xdotool mousemove 34 1054 click 1 2>/tmp/xinm-xdotool.log || true
 sleep 8
 import -window root "$SHOT_DIR/xinm-plasma-kickoff.png" 2>>/tmp/xinm-import.log || true
-# Category rows in the sidebar: Internet ~ y=696, Favorites ~ y=580.
-xdotool mousemove 110 696 click 1 2>>/tmp/xinm-xdotool.log || true
+# Category rows (1920x1080): Games ~ y=660, Favorites ~ y=580.
+xdotool mousemove 110 660 click 1 2>>/tmp/xinm-xdotool.log || true
 sleep 3
 import -window root "$SHOT_DIR/xinm-plasma-kickoff-category.png" 2>>/tmp/xinm-import.log || true
 xdotool mousemove 110 580 click 1 2>>/tmp/xinm-xdotool.log || true
