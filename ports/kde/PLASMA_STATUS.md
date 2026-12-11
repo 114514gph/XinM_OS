@@ -141,3 +141,14 @@ Plasma 桌面本体（面板 + 桌面容器 + 启动器）本轮**尚未出图**
 - 实拍：`docs/screenshots/plasma-kickoff-menu.png`（默认 All Applications）、`docs/screenshots/plasma-kickoff-category.png`（Internet 分类只剩 Chromium Browser）、`docs/screenshots/plasma-kickoff-favorites.png`（空分类提示）、`docs/screenshots/plasma-desktop-kickoff.png`（桌面 + 紫色面板）。
 
 仍未完成：KWin 未构建，窗口管理/阴影/浮动面板定位缺失；Places 页与分类切换的联动未验证；点击应用条目真正拉起进程的链路未实测；systemtray 原生托盘、kglobalaccel、KRunner 仍缺。
+
+## 2026-12-11 进展：Places 页修复与启动链路验证
+
+- 验证 Places 页：点击 kickoff 底部 `Places` 标签，侧栏切到 Computer / History / Frequently Used，内容区列出 Applications（Show KRunner）与 Home、Desktop、Documents、Downloads、Music、Pictures、Videos，说明 `HorizontalStackView` 在此环境下可以正常换页。
+- 修复真实 bug：`PlacesPage.qml` 用了 `Plasmoid.configuration.switchCategoryOnHover` 却没有 `import org.kde.plasma.plasmoid`，`plasmashell.log` 每帧报 `PlacesPage.qml:32: ReferenceError: Plasmoid is not defined`，悬停高亮绑定整体失效；补上导入后错误归零。
+- 验证应用启动链路（此前未实测）：在 All Applications 列表点击第一项 Chromium Browser，`AppEntry::trigger()` → `KIO::ApplicationLauncherJob` 真正拉起 `/opt/browser/chrome`，出现 1919x1079 的 X11 窗口 `New Tab - Chromium`（pid 通过 `_NET_WM_PID` 校验）。证据：`/tmp/xinm-app-launch.txt`。
+- 排查中的环境事实：`/usr/local/bin/browser` 是 `/opt/browser/chrome` 的 alternatives 符号链接（与云主机自带的浏览器同一二进制），如果默认 profile 有残留 `SingletonLock`，启动会报 “profile appears to be in use” 而直接退出，看起来像启动失败；本次在会话脚本里加了死 pid 才清理的守卫（只删锁、不删数据）。
+- `xinm-plasma-session.sh` 新增两步验证：Places 标签截图；返回 Applications 点击首项并等待 15 秒，截图后用窗口 `_NET_WM_PID` 记录进程命令行并结束该进程。补丁 `patches/plasma-desktop-xinm-kickoff-direct-list.patch` 重新生成，现含 ApplicationsPage、KickoffListView、PlacesPage 三个文件（317 行）。
+- 实拍：`docs/screenshots/plasma-kickoff-places.png`（Places 侧栏与内容）、`docs/screenshots/plasma-app-launch.png`（点击菜单条目后 Chromium 真实出窗）；`plasma-kickoff-menu/category/favorites.png` 与 `plasma-desktop-kickoff.png` 同步刷新。
+
+仍未完成：Places 条目本身还不能打开文件（前缀里没有 Dolphin/Files）；KWin 未构建，窗口管理/阴影/浮动面板定位缺失；systemtray 原生托盘、kglobalaccel、KRunner、Konsole 原生构建仍缺。

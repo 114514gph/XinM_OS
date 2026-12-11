@@ -18,6 +18,18 @@ sleep 2
 
 "$PREFIX/bin/kbuildsycoca6" --noincremental >/tmp/xinm-sycoca.log 2>&1 || true
 
+# Headless test hygiene: a Chromium killed by an earlier run leaves a stale
+# SingletonLock in the default profile, and the next launch refuses to start
+# with "profile appears to be in use". Drop the lock only when its pid is dead.
+CHROMIUM_PROFILE="$HOME/.config/chromium"
+if [ -L "$CHROMIUM_PROFILE/SingletonLock" ]; then
+    lock_target=$(readlink "$CHROMIUM_PROFILE/SingletonLock" || true)
+    lock_pid=${lock_target##*-}
+    if ! kill -0 "$lock_pid" 2>/dev/null; then
+        rm -f "$CHROMIUM_PROFILE"/SingletonCookie "$CHROMIUM_PROFILE"/SingletonLock "$CHROMIUM_PROFILE"/SingletonSocket
+    fi
+fi
+
 "$XINM_KDE_ROOT/build-persist/plasma-workspace/bin/plasmashell" >/tmp/xinm-plasmashell.log 2>&1 &
 PS=$!
 sleep 8
@@ -59,6 +71,37 @@ import -window root "$SHOT_DIR/xinm-plasma-kickoff-category.png" 2>>/tmp/xinm-im
 xdotool mousemove 110 580 click 1 2>>/tmp/xinm-xdotool.log || true
 sleep 3
 import -window root "$SHOT_DIR/xinm-plasma-kickoff-favorites.png" 2>>/tmp/xinm-import.log || true
+
+# Footer tab "Places": sidebar should switch to Computer / History / Frequently Used.
+xdotool mousemove 110 619 click 1 2>>/tmp/xinm-xdotool.log || true
+sleep 2
+xdotool mousemove 160 988 click 1 2>>/tmp/xinm-xdotool.log || true
+sleep 4
+import -window root "$SHOT_DIR/xinm-plasma-places.png" 2>>/tmp/xinm-import.log || true
+
+# Back to Applications, then activate the first entry (Chromium Browser) and
+# check that a real window appears: this is the launcher -> KService ->
+# KIO::ApplicationLauncherJob chain.
+xdotool mousemove 61 988 click 1 2>>/tmp/xinm-xdotool.log || true
+sleep 3
+xdotool mousemove 110 619 click 1 2>>/tmp/xinm-xdotool.log || true
+sleep 3
+xdotool mousemove 300 585 click 1 2>>/tmp/xinm-xdotool.log || true
+sleep 15
+import -window root "$SHOT_DIR/xinm-plasma-app-launch.png" 2>>/tmp/xinm-import.log || true
+{
+    echo "== chromium window =="
+    for w in $(xdotool search --onlyvisible --name "Chromium" 2>/dev/null | head -5); do
+        pid=$(xprop -id "$w" _NET_WM_PID 2>/dev/null | awk '{print $3}')
+        echo "window=$w name=$(xdotool getwindowname "$w" 2>/dev/null)"
+        echo "geometry=$(xdotool getwindowgeometry --shell "$w" 2>/dev/null | tr '\n' ' ')"
+        echo "pid=$pid cmd=$(tr '\0' ' ' < /proc/$pid/cmdline 2>/dev/null | cut -c1-160)"
+        if [ -n "$pid" ] && [ "$pid" != "0" ]; then
+            kill "$pid" 2>/dev/null || true
+        fi
+    done
+} > /tmp/xinm-app-launch.txt 2>&1 || true
+
 sleep 2
 xwininfo -root -tree > /tmp/xinm-windows.txt 2>&1 || true
 
