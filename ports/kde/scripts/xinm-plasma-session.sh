@@ -104,30 +104,64 @@ import -window root "$SHOT_DIR/xinm-plasma-app-launch.png" 2>>/tmp/xinm-import.l
 
 sleep 2
 
-# KRunner: the real search-and-run overlay, built from plasma-workspace 6.2.91
-# plus the milou QML module. Query "chrom" must surface the Chromium entry.
-if [ -x "$PREFIX/bin/krunner" ]; then
-    "$PREFIX/bin/krunner" "chrom" >/tmp/xinm-krunner.log 2>&1 &
-    KR_PID=$!
+# kglobalaccel + KRunner: the real global-shortcut path. kglobalacceld owns
+# org.kde.kglobalaccel, reads share/kglobalaccel/org.kde.krunner.desktop and
+# grabs Alt+Space, which launches KRunner through its Exec line. The shortcut
+# must bring the overlay up by itself - no manual "krunner query" here.
+KGA="$PREFIX/lib/x86_64-linux-gnu/libexec/kglobalacceld"
+if [ -x "$KGA" ] && [ -x "$PREFIX/bin/krunner" ]; then
+    "$KGA" >/tmp/xinm-kglobalacceld.log 2>&1 &
+    KGA_PID=$!
+    : > /tmp/xinm-krunner.txt
     sleep 5
+    {
+        echo "== components =="
+        gdbus call --session --dest org.kde.kglobalaccel --object-path /kglobalaccel \
+            --method org.kde.KGlobalAccel.allMainComponents 2>&1
+        echo "== krunner shortcut infos =="
+        gdbus call --session --dest org.kde.kglobalaccel --object-path /component/org_kde_krunner_desktop \
+            --method org.kde.kglobalaccel.Component.allShortcutInfos 2>&1
+    } > /tmp/xinm-kglobalaccel.txt 2>&1 || true
+
+    xdotool key --clearmodifiers alt+space 2>>/tmp/xinm-xdotool.log || true
+    KR_WIN=""
+    for _ in $(seq 1 20); do
+        KR_WIN=$(xdotool search --onlyvisible --name "^KRunner$" 2>/dev/null | head -1 || true)
+        [ -n "$KR_WIN" ] && break
+        sleep 1
+    done
     # No window manager in this session yet: place the overlay ourselves so the
     # screenshot shows it the way KWin would centre it.
-    KR_WIN=$(xdotool search --name "^KRunner$" 2>/dev/null | head -1 || true)
     if [ -n "$KR_WIN" ]; then
+        # PlasmaQuick re-applies the dialog position whenever the surface
+        # resizes, so place it again after the results list has grown.
+        sleep 2
         xdotool windowmove "$KR_WIN" 694 300 2>/dev/null || true
     fi
-    sleep 3
+    sleep 2
     import -window root "$SHOT_DIR/xinm-plasma-krunner.png" 2>>/tmp/xinm-import.log || true
+    if [ -n "$KR_WIN" ]; then
+        xdotool type --delay 60 "chrom" 2>>/tmp/xinm-xdotool.log || true
+        sleep 4
+        xdotool windowmove "$KR_WIN" 694 300 2>/dev/null || true
+        sleep 2
+        import -window root "$SHOT_DIR/xinm-plasma-krunner-query.png" 2>>/tmp/xinm-import.log || true
+        KR_GEOM=$(xdotool getwindowgeometry --shell "$KR_WIN" 2>/dev/null | tr '\n' ' ' || true)
+        xdotool key Escape 2>>/tmp/xinm-xdotool.log || true
+        sleep 2
+    fi
     {
         echo "== krunner window =="
-        for w in $(xdotool search --name "KRunner" 2>/dev/null); do
-            echo "window=$w name=$(xdotool getwindowname "$w" 2>/dev/null)"
-            echo "geometry=$(xdotool getwindowgeometry --shell "$w" 2>/dev/null | tr '\n' ' ')"
-        done
+        echo "visible=${KR_WIN:-none}"
+        if [ -n "$KR_WIN" ]; then
+            echo "name=$(xdotool getwindowname "$KR_WIN" 2>/dev/null)"
+            echo "geometry=${KR_GEOM:-unknown}"
+        fi
         echo "== krunner plugins =="
         "$PREFIX/bin/krunner" --list 2>&1 | head -10
-    } > /tmp/xinm-krunner.txt 2>&1 || true
-    kill "$KR_PID" 2>/dev/null || true
+    } >> /tmp/xinm-krunner.txt 2>&1 || true
+    kill "$KGA_PID" 2>/dev/null || true
+    pkill -f "kf6-install/bin/krunner" 2>/dev/null || true
 fi
 
 # Optional: start the Steam client on top of this desktop and prove that it

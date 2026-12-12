@@ -47,8 +47,13 @@ install -m755 "$ROOT"/build-persist/plasma-workspace/bin/kf6/krunner/*.so \
     "$PREFIX/lib/x86_64-linux-gnu/plugins/kf6/krunner/"
 install -Dm644 "$ROOT/build-persist/plasma-workspace/krunner/org.kde.krunner.service" \
     "$PREFIX/share/dbus-1/services/org.kde.krunner.service"
-install -Dm644 "$ROOT/build-persist/plasma-workspace/krunner/org.kde.krunner.desktop" \
-    "$PREFIX/share/kglobalaccel/org.kde.krunner.desktop"
+# KGlobalAccelD reads this file with KDesktopFile, which rejects non-root-owned
+# files unless they are executable, and its Exec line is what Alt+Space launches.
+DESKTOP_SRC="$ROOT/build-persist/plasma-workspace/krunner/org.kde.krunner.desktop"
+# KIO's DBus activation path calls Activate with a signature KDBusService does not
+# accept in this stack, so the port launches the binary (see the patch / comment).
+sed -i 's/^DBusActivatable=True$/DBusActivatable=False/' "$DESKTOP_SRC"
+install -Dm755 "$DESKTOP_SRC" "$PREFIX/share/kglobalaccel/org.kde.krunner.desktop"
 
 echo "krunner installed to $PREFIX/bin/krunner"
 "$PREFIX/bin/krunner" --list 2>&1 | head -12 || true

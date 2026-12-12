@@ -193,3 +193,20 @@ Plasma 桌面本体（面板 + 桌面容器 + 启动器）本轮**尚未出图**
 - 尚未做：KRunner 的 Alt+Space 全局快捷键要等 kglobalaccel；`activities` runner 走 DBus 需要 kactivitymanagerd 常驻（本会话里只报 ServiceUnknown，不影响本地 runner）。
 
 仍未完成：KWin 未构建；Places 条目不能打开文件；原生 systemtray、kglobalaccel、Konsole 原生构建仍缺；Steam 客户端 UI 仍卡在 `steam_client_steamrt64` 解包（宿主每轮重置后 32 位依赖需重装）。
+
+## 2026-12-12 进展：kglobalaccel 接入（Alt+Space 真正唤起 KRunner）
+
+- 缺口定位：上一轮把 KRunner 编出来了，但它只能从命令行手工启动。全局快捷键服务 `org.kde.kglobalaccel` 完全缺失——`kf6-install/bin` 里没有任何 accel 进程，`libKF6GlobalAccel` 库在（6.9.0），守护进程不在。Plasma 6 里这个守护进程已从 plasma-workspace 拆到独立仓库 `plasma/kglobalacceld`，本仓源码树里没有。
+- 构建：新增 `third_party/kglobalacceld`（tag `v6.2.91`）与 `scripts/build-kglobalaccel.sh`（clone → 把 KF6/ECM 下限 6.10.0 放宽到 6.9.0 → cmake/ninja/install → 补 DBus 服务文件 → `chmod +x` desktop → 打印版本）。产出 `lib/x86_64-linux-gnu/libexec/kglobalacceld` 与 X11 平台插件 `plugins/org.kde.kglobalacceld.platforms/KGlobalAccelDXcb.so`（23 个 ninja 步骤，XCB 后端已启用）。
+- 两处真实缺陷（都已修，且都是“看起来能用其实不能用”的类型）：
+  1. **KRunner 快捷键文件被 KDesktopFile 拒读**。`KGlobalAccelD` 用 `KDesktopFile` 读 `share/kglobalaccel/*.desktop`，该实现拒绝“非 root 所有且未置可执行位”的文件：日志 `Access to ".../org.kde.krunner.desktop" denied, not owned by root and executable flag not set.`。上游 `install(PROGRAMS ...)` 本来会带上执行位，是本仓 `build-krunner.sh` 手工 `install -m644` 丢掉了。现在按 755 安装（并在 `build-kglobalaccel.sh` 里对全部 desktop 兜底 `chmod +x`），该警告归零。
+  2. **快捷键只“启动进程”不“显示窗口”**。`org.kde.krunner.desktop` 里 `DBusActivatable=True`，KIO 6.9 的 `DBusActivationRunner` 只发 `org.freedesktop.Application.Activate(QVariantMap)`，而 KF6 6.9 的 `KDBusServiceAdaptor` 期望 `(platformData, options)` 两个参数，DBus 回 `no slot matched`；KRunner 被拉起却收不到“显示”指令（日志 `Couldn't handle call to Activate`）。端口补丁把该 desktop 改成 `DBusActivatable=False`（`patches/plasma-workspace-xinm-krunner-desktop-launch.patch`），改由 `Exec=` 直接拉起：冷启动会 `toggleDisplay()` 出窗，已有实例时 `KDBusService::Unique` 把请求转发给运行中的进程显示，两条路径都实测通过。
+- 会话接线：`share/dbus-1/services/org.kde.kglobalaccel.service`（上游只装 systemd unit 与 autostart，本环境没有 systemd），`run-xinm-plasma-xvfb.sh` 增加 `XDG_SESSION_TYPE=x11`（守护进程在 wayland 会话下直接 `return 0`），会话脚本在应用启动验证之后启动 `kglobalacceld`、等待注册、按 `xdotool key alt+space`，不再手工 `krunner "chrom"`。
+- 边界情况：KRunner `setQuitOnLastWindowClosed(false)`，Esc 只是隐藏、进程还在，所以退出会话时按 `kf6-install/bin/krunner` 精确 pattern 清理；`KGlobalAccelD` 自身在 wayland 会话下 no-op；快捷键组件按 `storageId` 命名（`org.kde.krunner.desktop`），不按应用名。没有窗口管理器时 KRunner 首次贴顶 (694,0)，会话脚本摆到 (694,300)，且结果列表撑高后 PlasmaQuick 会重置位置，所以展开结果后要再摆一次（截图与记录的几何都取自摆放之后）。
+- 实测证据（Xvfb 1920×1080，真实 plasmashell + 软件渲染，`EXIT=0`）：
+  - `docs/screenshots/plasma-krunner.png`：仅按 Alt+Space，搜索框浮层在 (694,300) 出现（532×42，紫色 Fluent 圆角）；
+  - `docs/screenshots/plasma-krunner-query.png`：键入 `chrom` 后 532×80，结果 `Applications ▸ Chromium Browser Web Browser`，底部 XinM 面板与壁纸正常；
+  - `/tmp/xinm-kglobalaccel.txt`：组件列表含 `org.kde.krunner.desktop / KRunner`；`_launch` 快捷键三个序列 `[134217760, 150994993, 16777362]`，首项 134217760 = `Qt::AltModifier | Qt::Key_Space`，即 Alt+Space（另两个是 desktop 文件里的 Alt+F2、Search）；
+  - `plasmashell.log` 的 `TypeError/ReferenceError` 计数 0，`kglobalacceld.log` 的 `denied` 计数 0。
+
+仍未完成：KWin 未构建（无窗口管理，浮层只能手工摆位）；原生 systemtray、Konsole 原生构建仍缺；Places 条目不能打开文件；Steam 客户端 UI 仍卡在 `steam_client_steamrt64` 解包（宿主每轮重置后 32 位依赖需重装）。

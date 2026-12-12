@@ -1,0 +1,18 @@
+diff --git a/plasma-workspace/krunner/org.kde.krunner.desktop.cmake b/plasma-workspace/krunner/org.kde.krunner.desktop.cmake
+index be771b4..e7799b6 100644
+--- a/plasma-workspace/krunner/org.kde.krunner.desktop.cmake
++++ b/plasma-workspace/krunner/org.kde.krunner.desktop.cmake
+@@ -62,7 +62,12 @@ Name[zh_TW]=KRunner
+ Icon=krunner
+ OnlyShowIn=KDE;
+ Type=Application
+-DBusActivatable=True
++# XinM_OS: KIO 6.9's DBusActivationRunner sends org.freedesktop.Application.Activate
++# with only the options map, but KDBusService's adaptor expects (platformData, options)
++# and rejects the call ("no slot matched"), so the overlay never appears. Launch the
++# binary instead: a cold start shows the window, and KDBusService::Unique forwards a
++# later Alt+Space to the already running instance, which toggles it on.
++DBusActivatable=False
+ X-DBUS-StartupType=Unique
+ X-DBUS-ServiceName=org.kde.krunner
+ StartupNotify=false

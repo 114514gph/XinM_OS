@@ -63,6 +63,7 @@ export LIBGL_ALWAYS_SOFTWARE=1
 export KDE_FULL_SESSION=true
 export KDE_SESSION_VERSION=6
 export XDG_CURRENT_DESKTOP=KDE
+export XDG_SESSION_TYPE=x11
 
 if ! xdpyinfo -display ":$DISPLAY_NUM" >/dev/null 2>&1; then
     Xvfb ":$DISPLAY_NUM" -screen 0 1920x1080x24 -nolisten tcp >/tmp/xvfb-$DISPLAY_NUM.log 2>&1 &
