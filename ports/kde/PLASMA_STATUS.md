@@ -177,3 +177,19 @@ Plasma 桌面本体（面板 + 桌面容器 + 启动器）本轮**尚未出图**
 - 环境备注：本轮宿主被重置为基础镜像，`libwayland-bin`/`libwayland-dev`/`libxcb-*` 等构建依赖已按需重装（apt 源换成 `mirrors.aliyun.com` 直连），并手工用 `wayland-scanner` 重新生成了 `libkworkspace` 的 `kde-output-order-v1` 协议文件（原生成物为 0 字节）。
 
 仍未完成：KWin 未构建；Places 条目不能打开文件；原生 systemtray、kglobalaccel、KRunner、Konsole 原生构建仍缺；Steam 客户端 UI 仍卡在 `steam_client_steamrt64` 解包（且本轮宿主重置后 32 位运行依赖需重装）。
+
+## 2026-12-12 进展：KRunner 接入（原生搜索启动器可用）
+
+- 组件来源：`krunner` 来自本仓已带的 `plasma-workspace` 6.2.91（此前只构建了 `plasmashell` 目标，`bin/krunner` 从未编译过）。`RunCommand.qml` 依赖的 `org.kde.milou` 是独立上游仓库，本仓源码树里没有，因此新增 `third_party/milou`（tag `v6.2.91`）。
+- 构建：`scripts/build-krunner.sh` 一条命令完成——milou（QML 模块 `org.kde.milou`，含 `ResultsModel`/`ResultsView`/`ResultDelegate`）→ `build-persist/milou`，再编 `bin/krunner` 与 5 个 runner 插件（`services`/`shell`/`places`/`bookmarks`/`sessions`），安装到 `kf6-install`：
+  - `bin/krunner`
+  - `lib/x86_64-linux-gnu/plugins/kf6/krunner/*.so`
+  - `share/dbus-1/services/org.kde.krunner.service`（DBus 激活）
+  - `share/kglobalaccel/org.kde.krunner.desktop`（供以后 kglobalaccel 注册 Alt+Space）
+- 版本适配：milou 6.2.91 声明要求 KF6 ≥ 6.10.0，本前缀是 6.9.0；二者使用的 Runner/QML API 相同，构建脚本把下限改成 6.9.0，未升级任何系统库。
+- 修掉一个真实 QML 缺陷：`RunCommand.qml` 的 `visible: runnerWindow.helpEnabled` / `checked: runnerWindow.pinned` 在 `runnerWindow` 尚未就绪时会抛 `TypeError: Cannot read property ... of null`；改为空值保护后 `plasmashell.log` 里 TypeError 归零（补丁 `patches/plasma-workspace-xinm-krunner-qml-guards.patch`）。
+- 边界情况：没有窗口管理器时 KRunner 会被放在 (694,0)，搜索框被屏幕顶边裁切；会话脚本在截图前用 `xdotool windowmove` 把浮层放到 (694,300)，仅影响截图摆位，不改产品行为。KRunner 的窗口尺寸由 QML 内容决定（当前 532×80，一条结果时的高度）。
+- 实拍验证（Xvfb 1920×1080，真实 plasmashell + 软件渲染，`plasmashell.log` 无 QML 报错）：`docs/screenshots/plasma-krunner.png` —— 输入 `chrom` 后显示 `Applications ▸ Chromium Browser ▸ Web Browser`，紫色 Fluent 圆角底、底部 XinM 面板与图标正常；`/tmp/xinm-krunner.txt` 记录窗口几何与 `krunner --list`（Bookmarks / Places / Applications / Desktop Sessions / Command Line / Activities 六个插件均加载）。
+- 尚未做：KRunner 的 Alt+Space 全局快捷键要等 kglobalaccel；`activities` runner 走 DBus 需要 kactivitymanagerd 常驻（本会话里只报 ServiceUnknown，不影响本地 runner）。
+
+仍未完成：KWin 未构建；Places 条目不能打开文件；原生 systemtray、kglobalaccel、Konsole 原生构建仍缺；Steam 客户端 UI 仍卡在 `steam_client_steamrt64` 解包（宿主每轮重置后 32 位依赖需重装）。

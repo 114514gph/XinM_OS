@@ -1,0 +1,24 @@
+diff --git a/plasma-workspace/krunner/qml/RunCommand.qml b/plasma-workspace/krunner/qml/RunCommand.qml
+index 95b3270..1123cee 100644
+--- a/plasma-workspace/krunner/qml/RunCommand.qml
++++ b/plasma-workspace/krunner/qml/RunCommand.qml
+@@ -297,7 +297,7 @@ ColumnLayout {
+         }
+ 
+         PlasmaComponents3.ToolButton {
+-            visible: runnerWindow.helpEnabled
++            visible: runnerWindow !== null && runnerWindow.helpEnabled
+             checkable: true
+             checked: root.query.startsWith("?")
+             // Reset if out quers starts with "?", otherwise set it to "?"
+@@ -311,8 +311,8 @@ ColumnLayout {
+         }
+         PlasmaComponents3.ToolButton {
+             checkable: true
+-            checked: runnerWindow.pinned
+-            onToggled: runnerWindow.pinned = checked
++            checked: runnerWindow !== null && runnerWindow.pinned
++            onToggled: if (runnerWindow !== null) { runnerWindow.pinned = checked }
+             icon.name: "window-pin"
+             Accessible.name: i18n("Pin")
+             Accessible.description: i18n("Pin Search")
