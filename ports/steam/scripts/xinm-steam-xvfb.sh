@@ -11,7 +11,7 @@ PORT_ROOT=$(cd "$SCRIPT_DIR/.." && pwd)
 DISPLAY_NUM=${XINM_STEAM_DISPLAY:-:108}
 SCREEN=${XINM_STEAM_SCREEN:-1920x1080x24}
 OUT_DIR=${XINM_STEAM_OUT:-/tmp}
-WAIT_SECS=${XINM_STEAM_WAIT:-420}
+WAIT_SECS=${XINM_STEAM_WAIT:-900}
 
 export DISPLAY="$DISPLAY_NUM"
 export XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/tmp/xinm-steam-runtime}
@@ -20,6 +20,11 @@ chmod 700 "$XDG_RUNTIME_DIR"
 
 cleanup() {
   [ -n "${STEAM_PID:-}" ] && kill "$STEAM_PID" 2>/dev/null
+  # The RT3 client keeps running behind its supervisor; clear the client,
+  # its CEF children and the pressure-vessel containers.
+  pkill -f "steamrt64/steam" 2>/dev/null || true
+  pkill -f "steamwebhelper" 2>/dev/null || true
+  pkill -f "steam-runtime-tools-0/srt-" 2>/dev/null || true
   [ -n "${WM_PID:-}" ] && kill "$WM_PID" 2>/dev/null
   [ -n "${DBUS_PID:-}" ] && kill "$DBUS_PID" 2>/dev/null
   [ -n "${XVFB_PID:-}" ] && kill "$XVFB_PID" 2>/dev/null
@@ -47,6 +52,10 @@ STEAM_PID=$!
 deadline=$(( $(date +%s) + WAIT_SECS ))
 window=""
 while [ "$(date +%s)" -lt "$deadline" ]; do
+  # The RT3 client's login page names itself "Sign in to Steam"; helper
+  # surfaces (Xvfb test pattern, clipboard) would match a bare class search.
+  window=$(xdotool search --name "Sign in to Steam" 2>/dev/null | head -1 || true)
+  [ -n "$window" ] && break
   window=$(xdotool search --class -i steam 2>/dev/null | head -1 || true)
   [ -n "$window" ] && break
   sleep 3

@@ -169,29 +169,53 @@ fi
 if [ "${XINM_STEAM_TEST:-0}" = "1" ]; then
     STEAM_RUNNER="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../steam/scripts" && pwd)/xinm-steam-run.sh"
     if [ -x "$STEAM_RUNNER" ]; then
+        # A previous aborted run leaves the client and its pressure-vessel
+        # container holding ~/.steam/steam.pipe; the next instance then exits
+        # silently at the re-exec step. Clear the tree first.
+        pkill -f "steamrt64/steam" 2>/dev/null || true
+        pkill -f "steamwebhelper" 2>/dev/null || true
+        pkill -f "steam-runtime-tools-0/srt-" 2>/dev/null || true
+        rm -f "$HOME/.steam/steam.pipe"
+        sleep 2
         XINM_STEAM_LOG=/tmp/xinm-steam-session.log "$STEAM_RUNNER" &
         STEAM_PID=$!
+        # Wait for the client's own login window. The CEF page is named
+        # "Sign in to Steam"; helper surfaces (10x10 and 200x200 "steamwebhelper"
+        # windows) match a bare class search and are worthless as evidence, so
+        # read the window tree instead of trusting the first class match.
         steam_win=""
         for _ in $(seq 1 100); do
-            steam_win=$(xdotool search --class -i steam 2>/dev/null | head -1 || true)
+            steam_win=$(xwininfo -root -tree 2>/dev/null | awk '/"Sign in to Steam"/{print $1; exit}')
             [ -n "$steam_win" ] && break
             sleep 3
         done
+        # No window manager in this session: centre the 700x440 CEF page.
         if [ -n "$steam_win" ]; then
-            xdotool windowactivate --sync "$steam_win" 2>/dev/null || true
+            xdotool windowmove "$steam_win" 610 320 2>/dev/null || true
         fi
-        sleep 12
+        # The page can be closed by the client's 32-bit helper crash (see
+        # console-linux.txt), so grab it soon after it maps instead of idling.
+        sleep 4
+        shot_win=$(xwininfo -root -tree 2>/dev/null | awk '/"Sign in to Steam"/{print $1; exit}')
+        [ -n "$shot_win" ] && steam_win="$shot_win"
         import -window root "$SHOT_DIR/xinm-plasma-steam.png" 2>>/tmp/xinm-import.log || true
         {
             echo "== steam window =="
             echo "id=${steam_win:-none}"
-            echo "name=$(xdotool getwindowname "$steam_win" 2>/dev/null)"
-            echo "geometry=$(xdotool getwindowgeometry --shell "$steam_win" 2>/dev/null | tr '\n' ' ')"
+            echo "tree=$(xwininfo -root -tree 2>/dev/null | grep -c 'Sign in to Steam')"
+            echo "geometry=$(xwininfo -id "$steam_win" 2>/dev/null | grep -E 'Absolute upper-left|Width|Height' | tr '\n' ' ')"
             echo "pid=$(xprop -id "$steam_win" _NET_WM_PID 2>/dev/null | awk '{print $3}')"
             echo "== steam processes =="
-            pgrep -af "steam|qemu-i386" | head -8
+            pgrep -af "steamrt64/steam|steamwebhelper" | head -8
+            echo "== bootstrap tail =="
+            tail -6 "$HOME/.steam/debian-installation/logs/bootstrap_log.txt" 2>/dev/null || true
         } > /tmp/xinm-steam-window.txt 2>&1 || true
         kill "$STEAM_PID" 2>/dev/null || true
+        # The RT3 client does not exit with its supervisor; clear the single
+        # instance pipe and the pressure-vessel containers before the next run.
+        pkill -f "steamrt64/steam" 2>/dev/null || true
+        pkill -f "steamwebhelper" 2>/dev/null || true
+        pkill -f "steam-runtime-tools-0/srt-" 2>/dev/null || true
     else
         echo "steam runner not found at $STEAM_RUNNER" > /tmp/xinm-steam-window.txt
     fi

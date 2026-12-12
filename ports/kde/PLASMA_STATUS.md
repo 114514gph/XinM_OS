@@ -210,3 +210,15 @@ Plasma 桌面本体（面板 + 桌面容器 + 启动器）本轮**尚未出图**
   - `plasmashell.log` 的 `TypeError/ReferenceError` 计数 0，`kglobalacceld.log` 的 `denied` 计数 0。
 
 仍未完成：KWin 未构建（无窗口管理，浮层只能手工摆位）；原生 systemtray、Konsole 原生构建仍缺；Places 条目不能打开文件；Steam 客户端 UI 仍卡在 `steam_client_steamrt64` 解包（宿主每轮重置后 32 位依赖需重装）。
+
+## 2026-12-13 进展：Steam 客户端真实启动（官方 64 位 SteamRT3 + 登录窗）
+
+- 关键转折：Steam 自带的 `steam.sh` 已经支持官方 64 位客户端 opt-in —— `STEAM_FORCE_CLIENT=steamrt64` 时它会 unset `STEAM_RUNTIME` 并直接 exec `steamrt64/steam`。这条路径不需要 32 位 supervisor，也不需要 qemu-i386。此前“32 位 futex 必挂”的判断仍然成立（`__kernel_vsyscall` 路径 ENOSYS），但只影响个别 32 位 helper（日志里还会出现一条 `Aborted`），客户端 UI 本身是 64 位、原生运行。
+- 首次运行真实数据（24 分钟，全部原生）：manifest `steam_client_steamrt64` version 1794536281 → 下载 2.6GB `.zip.vz` 包 → 解包 1.1GB 到 `package/tmp`（13k+ 文件）→ `Installing update...` → `Verifying file sizes only` 通过 → 客户端重启进入 SteamRT3，出现登录窗。
+- 三个真实缺陷（都已修，都是“跑起来却没窗口”的类型）：
+  1. **LD_LIBRARY_PATH 污染压力容器**。Plasma 会话前缀的 `LD_LIBRARY_PATH` 被 pressure-vessel 原样带进容器（`--env-if-host=LD_LIBRARY_PATH=<KDE prefix>`），容器内解析到宿主 Qt/KDE 库，客户端 re-exec 后静默退出。修法：`ports/steam/scripts/xinm-steam-run.sh` 启动前 `unset LD_LIBRARY_PATH QT_PLUGIN_PATH QML2_IMPORT_PATH ...`。
+  2. **FUSE 上的 `.ref` 锁死**。本机 `$HOME` 是 `hpvs_fs` FUSE 挂载；pressure-vessel 对 `steamrt64/pv-runtime/steam-runtime-steamrt/var/.ref` 做 `F_SETLKW`，内核里卡在 `fuse_setlk` 的 D 状态永不返回，容器起不来、客户端看起来“死了”。修法：把 `var/.ref` 换成指向 overlay（`/tmp/xinm-steam-pv-ref`）的符号链接，运行时本体不动。
+  3. **单实例残留**。被杀掉的客户端/容器仍持有 `~/.steam/steam.pipe`，下一次启动在 re-exec 处静默退出。会话脚本在启动前清理 `steamrt64/steam`、`steamwebhelper`、`srt-*` 并删除 pipe。
+- 桌面联调（真实 plasmashell + Xvfb + 软件渲染，`EXIT=0`）：`docs/screenshots/plasma-steam-login.png` —— XinM 紫色壁纸 + 底部 Fluent 圆角面板之上，Steam 700×440 “Sign in to Steam” 居中显示，账号/密码/Sign in 与 Steam Mobile 二维码都在；同一会话里开 kickoff、KRunner、kglobalaccel 的验证也照常通过。另有两张单会话证据：`steam-login-window.png`（纯 Xvfb 登录窗）、`steam-update-window.png`（首次 “Extracting package...”）。
+- 仍未达成（硬边界）：登录、商店购买、下载游戏都需要用户本人的 Steam 账号、Steam Guard 与支付方式，环境里没有这些凭据，无人值守会话内无法完成。进入登录后的 store/library 也依赖账号。游戏运行还需要 i386 的 Vulkan/GL（`mesa-vulkan-drivers:i386` 等），且本机 32 位 futex 限制仍在，需要单独验证。
+- 自查与复验（重要）：紧接着又跑了一轮端到端（run5），登录页出现了（窗口 `0x2200029`）但在 04:07:22 被 32 位 helper 的 `The futex facility returned an unexpected error code. Aborted` 连带关闭，12 秒延后截图落空。结论：客户端 UI 能起，但**稳定性仍受 32 位 helper 影响**（这正是本机 i386 futex 限制的残余影响）。已把会话脚本的截图等待从 12s 缩到 4s 尽早留证；后续要彻底稳定，需要给 pressure-vessel 的 i386 override 补 32 位 mesa，或屏蔽不需要的 32 位 helper。
