@@ -75,9 +75,17 @@ Host bring-up, all under `host-build/` and **not** committed:
 - Host tooling is vendored under `host-build/tools` (CMake 3.31.6, gperf,
   flex 2.6.4, bison 3.8.2) because the guest network cannot reach the Ubuntu
   archive.
-- Target XinM framebuffer/input/threads are **not wired**. Dolphin, Kate,
-  Konsole, KWin and Plasma are **not built or started**. KCharSelect and KCalc
-  are real application renders, not a full P2.
+- Konsole 24.08.3 is built from `third_party/konsole` and installed as
+  `xmterm` (this tree renames the executable; its desktop entry and
+  `Exec=` follow). `scripts/build-konsole.sh` also installs the two runtime
+  libraries and regenerates the icon-theme caches; the Plasma Xvfb session
+  starts it and captures `docs/screenshots/plasma-konsole.png`. Only the
+  `konsole` target is built: `konsolepart`, the SSH/QuickCommands plugins and
+  the KCM are still open.
+- Target XinM framebuffer/input/threads are **not wired**. Dolphin, Kate and
+  KWin are **not built or started**. KCharSelect, KCalc and Konsole are real
+  application renders, and the Plasma shell (panel + kickoff + KRunner) starts
+  under Xvfb with software rendering.
 - Do not describe this as "KDE ported"; the acceptance bar is a running
   Plasma session.
 - The Linux ABI route (running unmodified KDE binaries) is explicitly not used
@@ -86,7 +94,9 @@ Host bring-up, all under `host-build/` and **not** committed:
 Build workarounds are captured in `patches/`. `scripts/build-kf6-desktop.sh`
 builds the framework layer; `scripts/build-kf6-konsole-deps.sh` adds the extra
 frameworks Konsole needs, in four concurrent waves; `scripts/build-kcharselect.sh`,
-`scripts/build-kcalc.sh` and `scripts/build-konsole.sh` build the applications;
+`scripts/build-kcalc.sh` and `scripts/build-konsole.sh` build the applications
+(Konsole installs `xmterm` plus its libraries); `scripts/refresh-icon-cache.sh`
+rebuilds the icon-theme caches that keep KIconLoader off the slow hicolor scan;
 `scripts/run-qpa-app.sh` renders an application frame to PNG through the QPA;
 `scripts/package-kde-stage.sh` assembles a release ZIP.
 

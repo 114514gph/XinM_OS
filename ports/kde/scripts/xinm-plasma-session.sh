@@ -164,6 +164,58 @@ if [ -x "$KGA" ] && [ -x "$PREFIX/bin/krunner" ]; then
     pkill -f "kf6-install/bin/krunner" 2>/dev/null || true
 fi
 
+# Konsole: the prefix's own terminal (installed as `xmterm` after the XinM
+# branding rename). This exercises two things at once - the PATH entry added by
+# run-xinm-plasma-xvfb.sh (a desktop entry with a bare `Exec=xmterm` must
+# resolve to the prefix binary) and KF6 widget rendering on the XinM QPA
+# software surface.
+if [ "${XINM_KONSOLE_TEST:-1}" = "1" ]; then
+    KONSOLE_BIN="$PREFIX/bin/xmterm"
+    [ -x "$KONSOLE_BIN" ] || KONSOLE_BIN="$PREFIX/bin/konsole"
+    : > /tmp/xinm-konsole.txt
+    if [ -x "$KONSOLE_BIN" ]; then
+        (
+            "$KONSOLE_BIN" --separate -e sh -c 'printf "XinM Konsole\n"; uname -srm; printf "PATH: "; command -v xmterm; sleep 600'
+        ) >/tmp/xinm-konsole-run.log 2>&1 &
+        KON_PID=$!
+        KON_WIN=""
+        # The first map can be slow: KIconLoader falls back to walking the
+        # whole hicolor tree on hpvs_fs when an icon is missing from the theme,
+        # and every access is a FUSE round trip. Give it up to two minutes.
+        for _ in $(seq 1 60); do
+            KON_WIN=$(xdotool search --onlyvisible --class "xmterm|konsole" 2>/dev/null | head -1 || true)
+            [ -n "$KON_WIN" ] && break
+            sleep 2
+        done
+        if [ -n "$KON_WIN" ]; then
+            # No window manager in this session yet: place the terminal.
+            xdotool windowsize "$KON_WIN" 900 550 2>/dev/null || true
+            xdotool windowmove "$KON_WIN" 120 120 2>/dev/null || true
+            sleep 4
+        fi
+        import -window root "$SHOT_DIR/xinm-plasma-konsole.png" 2>>/tmp/xinm-import.log || true
+        {
+            echo "== konsole window =="
+            echo "binary=$KONSOLE_BIN"
+            echo "id=${KON_WIN:-none}"
+            if [ -n "$KON_WIN" ]; then
+                echo "name=$(xdotool getwindowname "$KON_WIN" 2>/dev/null)"
+                echo "geometry=$(xdotool getwindowgeometry --shell "$KON_WIN" 2>/dev/null | tr '\n' ' ')"
+            fi
+            echo "== desktop entry =="
+            grep -E '^Exec|^TryExec|^Name=' "$PREFIX/share/applications/org.kde.konsole.desktop" 2>/dev/null || echo "no desktop entry"
+            echo "== PATH resolution =="
+            echo "command -v xmterm: $(command -v xmterm || echo missing)"
+            echo "== child output =="
+            tail -6 /tmp/xinm-konsole-run.log 2>/dev/null || true
+        } > /tmp/xinm-konsole.txt 2>&1 || true
+        kill "$KON_PID" 2>/dev/null || true
+        pkill -x xmterm 2>/dev/null || true
+    else
+        echo "konsole binary missing at $PREFIX/bin/xmterm (build not installed)" > /tmp/xinm-konsole.txt
+    fi
+fi
+
 # Optional: start the Steam client on top of this desktop and prove that it
 # renders inside the real Plasma session (XINM_STEAM_TEST=1).
 if [ "${XINM_STEAM_TEST:-0}" = "1" ]; then

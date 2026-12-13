@@ -36,4 +36,28 @@ fi
   -DENABLE_PLUGIN_SSHMANAGER=ON -DENABLE_PLUGIN_QUICKCOMMANDS=ON
 
 "$CMAKE" --build "$BUILD_DIR" --target konsole -j"${JOBS:-8}"
-echo "konsole binary: $BUILD_DIR/bin/konsole"
+
+# Install the runtime bits. Konsole is branded `xmterm` in this tree
+# (OUTPUT_NAME in src/CMakeLists.txt), so the desktop entry's Exec= matches
+# the installed binary name. Icons go into hicolor; the theme cache step is
+# what keeps KIconLoader from walking the whole fallback tree on hpvs_fs.
+install -Dm755 "$BUILD_DIR/bin/xmterm" "$KF6_PREFIX/bin/xmterm"
+# The binary links two build-tree libraries. Installing just the executable
+# leaves a RUNPATH into /tmp, which disappears across boots; put the libraries
+# into the prefix so $KF6_PREFIX/lib (already first in LD_LIBRARY_PATH) is
+# enough to launch the terminal.
+for lib in libkonsoleapp libkonsoleprivate; do
+    install -Dm644 "$BUILD_DIR/bin/$lib.so.24.08.3" "$KF6_PREFIX/lib/x86_64-linux-gnu/$lib.so.24.08.3"
+    ln -sf "$lib.so.24.08.3" "$KF6_PREFIX/lib/x86_64-linux-gnu/$lib.so"
+done
+install -Dm644 "$SRC/desktop/org.kde.konsole.desktop" "$KF6_PREFIX/share/applications/org.kde.konsole.desktop"
+for size in 16 22 32 48 64 128; do
+    src_icon="$SRC/data/icons/${size}-apps-utilities-terminal.png"
+    [ -f "$src_icon" ] || continue
+    install -Dm644 "$src_icon" "$KF6_PREFIX/share/icons/hicolor/${size}x${size}/apps/utilities-terminal.png"
+done
+if [ ! -f "$KF6_PREFIX/share/icons/hicolor/index.theme" ] && [ -f /usr/share/icons/hicolor/index.theme ]; then
+    install -Dm644 /usr/share/icons/hicolor/index.theme "$KF6_PREFIX/share/icons/hicolor/index.theme"
+fi
+"$ROOT/scripts/refresh-icon-cache.sh"
+echo "konsole binary: $KF6_PREFIX/bin/xmterm"

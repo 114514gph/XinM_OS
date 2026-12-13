@@ -229,3 +229,14 @@ Plasma 桌面本体（面板 + 桌面容器 + 启动器）本轮**尚未出图**
 - 定位（不再靠猜）：把 core 文件设为可用后复现，`file ~/.steam/debian-installation/core` 的 ELF note 明确写着 `from '/home/user/.steam/debian-installation/steamrt64/../ubuntu12_32/vulkandriverquery'`，再配合 `strings` 中的 `/usr/lib/i386-linux-gnu/libc-2.31.so`，可以确定崩溃进程是 **32 位 Vulkan 探测程序**，不是客户端本体，也不是 `steamwebhelper`。
 - 稳定性复测：崩溃后 10:44、10:47、10:52、10:55 四次检查，窗口 id 始终是同一个 `0x1c00015`（700×440 “Sign in to Steam” @ 610,320），页面既没有关闭也没有重建；`/tmp/steam-login-crop.png` 仍能正常截出账号/密码/二维码。也就是说，上一节里“登录页被 32 位 helper 连带关闭”的结论是误判：那次是截图时机与客户端 UI 重建叠加，探测程序 abort 本身不影响登录页。
 - 修法：`ports/steam/scripts/xinm-steam-run.sh` 启动前 `ulimit -c 0`（探测程序仍会 abort，这是本机 i386 futex 限制决定的，无法在不改内核的前提下消除），避免每次启动在 1.2GB 客户端树里写几百 KB 的 core 文件。本轮用独立会话做了四个时间点的复核（10:44 / 10:47 / 10:52 / 10:55，窗口 id 均为 `0x1c00015`），把“页面还在”变成可核对的事实；会话脚本的自动复检留待下一轮接入。
+
+## 2026-12-13 进展：（本轮）Konsole 24.08.3 原生构建完成并在 Plasma 会话出图
+
+- 构建（原生，非替身）：`ports/kde/third_party/konsole`（v24.08.3）在 `/tmp/konsole-build`（overlay，避开 `hpvs_fs` 上 moc 的慢读）用 host Qt 6.8.3 + KF6 6.9 前缀配置（`BUILD_TESTING=OFF`、`WITH_X11=OFF`、`USE_DBUS=OFF`），`ninja konsole` 走完 178/178 个目标，产出 `bin/xmterm`（本树把 Konsole 的 `OUTPUT_NAME` 改成 `xmterm`，桌面项 `Exec=xmterm`）。
+- 安装：`$PREFIX/bin/xmterm`、`libkonsoleapp/private.so.24.08.3` 装入 `$PREFIX/lib/x86_64-linux-gnu`、`org.kde.konsole.desktop` 与 hicolor 图标。库必须随二进制一起装：只拷可执行文件时它会经 RUNPATH 指向 `/tmp/konsole-build`，宿主重启后 `/tmp` 清空就起不来；`scripts/build-konsole.sh` 已把这一步固化。
+- 真机出图：完整 plasmashell 会话（Xvfb :107、软件渲染、`EXIT=0`）里启动 `xmterm`，窗口 `14680077` 900×550 @ (120,120)，标题 `kde : sh — XMTerm`，终端内打印 `XinM Konsole` / `Linux 6.6.95.bck.4-rc5…` / `PATH: …/kf6-install/bin/xmterm`；截图 `docs/screenshots/plasma-konsole.png`。`/tmp/xinm-konsole.txt` 同时记录桌面项 `TryExec/Exec=xmterm`、`command -v xmterm` 命中前缀路径。
+- 顺带修的两个真实缺陷：
+  1. **前缀不在 PATH**：`run-xinm-plasma-xvfb.sh` 现在 `export PATH="$PREFIX/bin:$PATH"`。此前 desktop 项的裸 `Exec=xmterm|krunner` 会落到 `/usr/bin` 找不到而静默失败。
+  2. **图标回退风暴**：首次映射窗口量到 **144 秒**才 `IsViewable`，strace 显示 20 秒内 20,159 次 `access()` 只在找 5 个图标（`edit-clear`、`edit-clear-locationbar`、`edit-clear-locationbar-rtl`、`edit`、`utilities-terminal`），原因是这些名字不在当前主题链里，KIconLoader 退化为遍历整棵 hicolor；`$HOME` 是 hpvs_fs（FUSE），每次 access 都是往返。给 `hicolor`/`XinM`/`breeze` 生成 `icon-theme.cache` 后同一窗口 **2 秒**映射。新增 `scripts/refresh-icon-cache.sh`（缺 `gtk-update-icon-cache` 时安全跳过），`build-konsole.sh` 安装完自动调用。
+- 会话脚本：`xinm-plasma-session.sh` 增加 Konsole 段（`--separate -e sh -c …`，最多等 120 秒首映射，窗口摆到 120,120 后截图）；`run-xinm-plasma-xvfb.sh` 补 `SHELL=${SHELL:-/bin/bash}`，否则 Konsole 每个标签页打印 `Could not find '', starting /bin/bash`。
+- 仍未完成：只构建了 `konsole` 目标，`konsolepart`、SSH/QuickCommands 插件与 KCM 未编；KRunner 段日志仍报 `Ctrl+Alt+T` 在 kglobalshortcutsrc 中重复（不影响 Alt+Space）；无窗口管理器，窗口位置仍靠 `xdotool windowmove` 摆放。

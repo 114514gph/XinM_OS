@@ -52,6 +52,15 @@ export LD_LIBRARY_PATH="$QT/lib:$PREFIX/lib/x86_64-linux-gnu:$PREFIX/lib:$ROOT/b
 export QT_PLUGIN_PATH="$QT/plugins:$PREFIX/lib/x86_64-linux-gnu/plugins"
 export QML2_IMPORT_PATH="$PREFIX/lib/x86_64-linux-gnu/qml:$QT/qml"
 export XDG_DATA_DIRS="$PREFIX/share:/usr/share"
+# Desktop entries installed by this port use bare Exec names (konsole,
+# krunner, kglobalacceld). Without the prefix in PATH the launcher resolves
+# them against /usr/bin, where this port's binaries do not exist, and the
+# entry silently fails to start.
+export PATH="$PREFIX/bin:$PATH"
+# Konsole starts the profile's shell through $SHELL; a session launched by
+# dbus-run-session has no login shell environment, and an empty value makes
+# the terminal print "Could not find '', starting /bin/bash" on every tab.
+export SHELL="${SHELL:-/bin/bash}"
 export XDG_CONFIG_DIRS="$PREFIX/etc/xdg:/etc/xdg"
 export XDG_CONFIG_HOME="$CONFIG"
 export XDG_CACHE_HOME="$CACHE"
