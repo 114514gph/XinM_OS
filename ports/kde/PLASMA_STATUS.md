@@ -222,3 +222,10 @@ Plasma 桌面本体（面板 + 桌面容器 + 启动器）本轮**尚未出图**
 - 桌面联调（真实 plasmashell + Xvfb + 软件渲染，`EXIT=0`）：`docs/screenshots/plasma-steam-login.png` —— XinM 紫色壁纸 + 底部 Fluent 圆角面板之上，Steam 700×440 “Sign in to Steam” 居中显示，账号/密码/Sign in 与 Steam Mobile 二维码都在；同一会话里开 kickoff、KRunner、kglobalaccel 的验证也照常通过。另有两张单会话证据：`steam-login-window.png`（纯 Xvfb 登录窗）、`steam-update-window.png`（首次 “Extracting package...”）。
 - 仍未达成（硬边界）：登录、商店购买、下载游戏都需要用户本人的 Steam 账号、Steam Guard 与支付方式，环境里没有这些凭据，无人值守会话内无法完成。进入登录后的 store/library 也依赖账号。游戏运行还需要 i386 的 Vulkan/GL（`mesa-vulkan-drivers:i386` 等），且本机 32 位 futex 限制仍在，需要单独验证。
 - 自查与复验（重要）：紧接着又跑了一轮端到端（run5），登录页出现了（窗口 `0x2200029`）但在 04:07:22 被 32 位 helper 的 `The futex facility returned an unexpected error code. Aborted` 连带关闭，12 秒延后截图落空。结论：客户端 UI 能起，但**稳定性仍受 32 位 helper 影响**（这正是本机 i386 futex 限制的残余影响）。已把会话脚本的截图等待从 12s 缩到 4s 尽早留证；后续要彻底稳定，需要给 pressure-vessel 的 i386 override 补 32 位 mesa，或屏蔽不需要的 32 位 helper。
+
+## 2026-12-13 进展：（本轮）32 位 Vulkan 探测崩溃定位，登录页稳定性复测
+
+- 复现：独立 Xvfb（`:108`）+ `dbus-run-session` 启动 RT3 客户端；登录页出现后，`console-linux.txt` 在 10:43:52 打印 `The futex facility returned an unexpected error code.` / `Aborted (core dumped)`，并伴随 `Vulkan missing requested extension`、`BInit - Unable to initialize Vulkan!`。
+- 定位（不再靠猜）：把 core 文件设为可用后复现，`file ~/.steam/debian-installation/core` 的 ELF note 明确写着 `from '/home/user/.steam/debian-installation/steamrt64/../ubuntu12_32/vulkandriverquery'`，再配合 `strings` 中的 `/usr/lib/i386-linux-gnu/libc-2.31.so`，可以确定崩溃进程是 **32 位 Vulkan 探测程序**，不是客户端本体，也不是 `steamwebhelper`。
+- 稳定性复测：崩溃后 10:44、10:47、10:52、10:55 四次检查，窗口 id 始终是同一个 `0x1c00015`（700×440 “Sign in to Steam” @ 610,320），页面既没有关闭也没有重建；`/tmp/steam-login-crop.png` 仍能正常截出账号/密码/二维码。也就是说，上一节里“登录页被 32 位 helper 连带关闭”的结论是误判：那次是截图时机与客户端 UI 重建叠加，探测程序 abort 本身不影响登录页。
+- 修法：`ports/steam/scripts/xinm-steam-run.sh` 启动前 `ulimit -c 0`（探测程序仍会 abort，这是本机 i386 futex 限制决定的，无法在不改内核的前提下消除），避免每次启动在 1.2GB 客户端树里写几百 KB 的 core 文件。本轮用独立会话做了四个时间点的复核（10:44 / 10:47 / 10:52 / 10:55，窗口 id 均为 `0x1c00015`），把“页面还在”变成可核对的事实；会话脚本的自动复检留待下一轮接入。

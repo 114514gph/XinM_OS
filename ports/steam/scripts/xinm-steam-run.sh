@@ -36,6 +36,14 @@ export STEAM_DISABLE_CEF_GPU=1
 LOG=${XINM_STEAM_LOG:-/tmp/xinm-steam.log}
 mkdir -p "$(dirname "$LOG")" "$STEAM_DIR"
 
+# Steam probes Vulkan with the 32-bit `ubuntu12_32/vulkandriverquery` helper.
+# That helper aborts on this host for the same reason every other threaded
+# i386 binary does (i386 futex is only reachable through int 0x80, see the
+# header comment), and the kernel then writes a core file into the Steam
+# directory. The client UI is unaffected — the sign-in page stays up before
+# and after the abort — so keep the tree clean instead of collecting dumps.
+ulimit -c 0 2>/dev/null || true
+
 # The client runs inside pressure-vessel. Inheriting the Plasma prefix's
 # LD_LIBRARY_PATH/QT_PLUGIN_PATH makes the container resolve host Qt/KDE
 # libraries instead of its own runtime and the re-exec silently dies, so

@@ -67,6 +67,13 @@ exists.
   `swrast_dri.so`; the 64-bit UI itself renders fine. Games that need a 32-bit
   Vulkan/GL driver still need `mesa-vulkan-drivers:i386` and
   `libgl1-mesa-dri:i386`.
+* Vulkan probe crash is cosmetic: Steam probes Vulkan with the 32-bit
+  `ubuntu12_32/vulkandriverquery`, which aborts like every other threaded
+  i386 binary on this kernel (`futex ... unexpected error code`). The core
+  dump names that helper, and the sign-in page stays mapped through it —
+  measured on a standalone run: the page was still there 3.5 and 10 minutes
+  after the abort. `xinm-steam-run.sh` sets `ulimit -c 0` so the abort cannot
+  drop multi-hundred-KB core files into the 1.2 GB client tree.
 
 ## Platform quirks that break the client
 
