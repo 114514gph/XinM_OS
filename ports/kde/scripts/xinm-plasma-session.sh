@@ -45,6 +45,39 @@ for i in $(seq 1 30); do
 done
 echo "shell_ready=$ready" >/tmp/xinm-shell-ready.log
 
+# StatusNotifierWatcher. kded6 owns org.kde.StatusNotifierWatcher and loads
+# statusnotifierwatcher.so as an autoload module. A bare plasmashell session
+# starts neither, so without this block the native system tray has no watcher
+# to register items with. Order matters: start kded, load the module, then
+# wait for the watcher name, and only after that create the panel and start
+# any StatusNotifierItem client.
+if [ -x "$PREFIX/bin/kded6" ]; then
+    if ! gdbus call --session --dest org.kde.kded6 --object-path /kded \
+            --method org.freedesktop.DBus.Peer.Ping >/dev/null 2>&1; then
+        "$PREFIX/bin/kded6" >/tmp/xinm-kded6.log 2>&1 &
+        KDED_PID=$!
+    fi
+    for i in $(seq 1 20); do
+        if gdbus call --session --dest org.kde.kded6 --object-path /kded \
+                --method org.freedesktop.DBus.Peer.Ping >/dev/null 2>&1; then
+            break
+        fi
+        sleep 1
+    done
+    gdbus call --session --dest org.kde.kded6 --object-path /kded \
+        --method org.kde.kded6.loadModule statusnotifierwatcher \
+        >/tmp/xinm-sni-watcher.log 2>&1 || true
+    for i in $(seq 1 20); do
+        if gdbus call --session --dest org.kde.StatusNotifierWatcher \
+                --object-path /StatusNotifierWatcher \
+                --method org.freedesktop.DBus.Peer.Ping >/dev/null 2>&1; then
+            break
+        fi
+        sleep 1
+    done
+    echo "watcher_pid=${KDED_PID:-already-running}" >>/tmp/xinm-sni-watcher.log
+fi
+
 eval_script() {
     gdbus call --session --dest org.kde.plasmashell --object-path /PlasmaShell \
         --method org.kde.PlasmaShell.evaluateScript "'$1'" >/tmp/xinm-eval.log 2>&1 || true
@@ -56,8 +89,70 @@ sleep 2
 # available in this prefix) and build the single XinM panel instead.
 eval_script "panels().forEach(function(p){ p.remove(); });"
 sleep 2
-eval_script "var p = new Panel(); p.location = \"bottom\"; p.height = 48; p.addWidget(\"org.kde.plasma.kickoff\"); p.addWidget(\"org.kde.plasma.panelspacer\"); p.addWidget(\"org.xinm.status\"); p.addWidget(\"org.xinm.clock\");"
+eval_script "var p = new Panel(); p.location = \"bottom\"; p.height = 48; p.addWidget(\"org.kde.plasma.kickoff\"); p.addWidget(\"org.kde.plasma.panelspacer\"); p.addWidget(\"org.kde.plasma.systemtray\"); p.addWidget(\"org.xinm.clock\");"
 sleep 5
+
+# The native tray is empty until something registers a StatusNotifierItem.
+# xinm-sni-test (built by scripts/build-sni-test.sh) is the upstream
+# KStatusNotifierItem test client; its standalone window would sit in the
+# middle of the desktop, so hide it and keep only its tray icon.
+SNI="$PREFIX/bin/xinm-sni-test"
+if [ -x "$SNI" ]; then
+    "$SNI" --active-icon xinm-sni-probe >/tmp/xinm-sni-test.log 2>&1 &
+    SNI_PID=$!
+    for i in $(seq 1 15); do
+        items=$(gdbus call --session --dest org.kde.StatusNotifierWatcher \
+            --object-path /StatusNotifierWatcher \
+            --method org.freedesktop.DBus.Properties.Get \
+            org.kde.StatusNotifierWatcher RegisteredStatusNotifierItems 2>/dev/null || true)
+        if [ -n "$items" ] && [ "$items" != "(<@as []>,)" ]; then
+            break
+        fi
+        sleep 1
+    done
+    sleep 6
+    for w in $(xdotool search --name "System Tray Main Window" 2>/dev/null); do
+        xdotool windowunmap "$w" 2>/dev/null || true
+    done
+    sleep 2
+    import -window root "$SHOT_DIR/xinm-plasma-systemtray.png" 2>>/tmp/xinm-import.log || true
+    {
+        echo "== watcher =="
+        gdbus call --session --dest org.kde.StatusNotifierWatcher \
+            --object-path /StatusNotifierWatcher \
+            --method org.freedesktop.DBus.Properties.Get \
+            org.kde.StatusNotifierWatcher IsStatusNotifierHostRegistered 2>&1
+        echo "== registered items =="
+        gdbus call --session --dest org.kde.StatusNotifierWatcher \
+            --object-path /StatusNotifierWatcher \
+            --method org.freedesktop.DBus.Properties.Get \
+            org.kde.StatusNotifierWatcher RegisteredStatusNotifierItems 2>&1
+        item=$(gdbus call --session --dest org.kde.StatusNotifierWatcher \
+            --object-path /StatusNotifierWatcher \
+            --method org.freedesktop.DBus.Properties.Get \
+            org.kde.StatusNotifierWatcher RegisteredStatusNotifierItems 2>/dev/null \
+            | grep -o ':[0-9][0-9.]*/StatusNotifierItem' | head -1)
+        if [ -n "$item" ]; then
+            svc=${item%%/*}
+            path=/${item#*/}
+            echo "== item properties ($item) =="
+            for prop in Id Title IconName Status; do
+                echo "$prop=$(gdbus call --session --dest "$svc" --object-path "$path" \
+                    --method org.freedesktop.DBus.Properties.Get \
+                    org.kde.StatusNotifierItem "$prop" 2>&1)"
+            done
+            echo "pid=$(gdbus call --session --dest org.freedesktop.DBus \
+                --object-path /org/freedesktop/DBus \
+                --method org.freedesktop.DBus.GetConnectionUnixProcessID "$svc" 2>&1)"
+        fi
+        echo "== panel geometry =="
+        xwininfo -root -tree | grep -i "plasma" | head -8
+        echo "== sni client =="
+        echo "pid=$SNI_PID"
+        tail -5 /tmp/xinm-sni-test.log
+    } > /tmp/xinm-systemtray.txt 2>&1 || true
+fi
+
 import -window root "$SHOT_DIR/xinm-plasma-xinm.png" 2>/tmp/xinm-import.log || true
 
 # Open the native kickoff menu. It now defaults to the "All Applications" row.
@@ -275,5 +370,7 @@ fi
 
 xwininfo -root -tree > /tmp/xinm-windows.txt 2>&1 || true
 
+kill "${SNI_PID:-}" 2>/dev/null || true
+kill "${KDED_PID:-}" 2>/dev/null || true
 kill "$PS" "$KAM" 2>/dev/null || true
 wait "$PS" 2>/dev/null || true

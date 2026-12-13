@@ -82,10 +82,16 @@ Host bring-up, all under `host-build/` and **not** committed:
   starts it and captures `docs/screenshots/plasma-konsole.png`. Only the
   `konsole` target is built: `konsolepart`, the SSH/QuickCommands plugins and
   the KCM are still open.
+- The native system tray is built: `scripts/build-systemtray.sh` compiles
+  the `org.kde.plasma.systemtray` container, the private tray model, its QML
+  plug-in and the `statusnotifierwatcher` kded module. The panel uses it
+  instead of the earlier `org.xinm.status` placeholder, and
+  `scripts/build-sni-test.sh` provides a real StatusNotifierItem client
+  (`xinm-sni-test`) used to verify item registration during the Xvfb session.
 - Target XinM framebuffer/input/threads are **not wired**. Dolphin, Kate and
   KWin are **not built or started**. KCharSelect, KCalc and Konsole are real
-  application renders, and the Plasma shell (panel + kickoff + KRunner) starts
-  under Xvfb with software rendering.
+  application renders, and the Plasma shell (panel + kickoff + KRunner +
+  system tray) starts under Xvfb with software rendering.
 - Do not describe this as "KDE ported"; the acceptance bar is a running
   Plasma session.
 - The Linux ABI route (running unmodified KDE binaries) is explicitly not used
@@ -97,6 +103,8 @@ frameworks Konsole needs, in four concurrent waves; `scripts/build-kcharselect.s
 `scripts/build-kcalc.sh` and `scripts/build-konsole.sh` build the applications
 (Konsole installs `xmterm` plus its libraries); `scripts/refresh-icon-cache.sh`
 rebuilds the icon-theme caches that keep KIconLoader off the slow hicolor scan;
+`scripts/build-systemtray.sh` builds the tray applets and watcher, and
+`scripts/build-sni-test.sh` builds the StatusNotifierItem test client;
 `scripts/run-qpa-app.sh` renders an application frame to PNG through the QPA;
 `scripts/package-kde-stage.sh` assembles a release ZIP.
 

@@ -1,0 +1,39 @@
+#!/bin/sh
+# Build and install the native Plasma system tray:
+#   - org.kde.plasma.systemtray        (panel container applet)
+#   - org.kde.plasma.private.systemtray (tray model / SNI host)
+#   - org.kde.plasma.private.systemtray QML plug-in
+#   - statusnotifierwatcher             (kded module / StatusNotifierWatcher)
+#
+# The plasma-workspace build tree must already be configured (it is the same
+# tree that builds plasmashell). Usage: ./scripts/build-systemtray.sh
+set -eu
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+QT_PREFIX=${QT_PREFIX:-$ROOT/host-build/qt-official}
+KF6_PREFIX=${KF6_PREFIX:-$ROOT/host-build/kf6-install}
+BUILD_DIR=${BUILD_DIR:-$ROOT/build-persist/plasma-workspace}
+if [ -x "$ROOT/host-build/tools/cmake-3.31.6-linux-x86_64/bin/cmake" ]; then
+  CMAKE=${CMAKE:-$ROOT/host-build/tools/cmake-3.31.6-linux-x86_64/bin/cmake}
+else
+  CMAKE=${CMAKE:-cmake}
+fi
+if [ ! -f "$BUILD_DIR/build.ninja" ]; then
+  echo "missing configured build tree: $BUILD_DIR" >&2
+  exit 1
+fi
+export LD_LIBRARY_PATH="$QT_PREFIX/lib:$KF6_PREFIX/lib/x86_64-linux-gnu:$KF6_PREFIX/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+export PATH="$KF6_PREFIX/bin:$PATH"
+
+ninja -C "$BUILD_DIR" \
+  org.kde.plasma.private.systemtray \
+  org.kde.plasma.systemtray \
+  statusnotifierwatcher \
+  bin/org/kde/plasma/private/systemtray/libsystemtrayplugin.so
+
+# Use each subdirectory's generated install script rather than `ninja install`:
+# the global install target also builds unrelated Wayland helpers that need
+# wayland-scanner, which this host does not carry.
+for d in applets/systemtray applets/systemtray/container statusnotifierwatcher; do
+  "$CMAKE" -DCMAKE_INSTALL_PREFIX="$KF6_PREFIX" -P "$BUILD_DIR/$d/cmake_install.cmake"
+done
+echo "installed systemtray applets + watcher into $KF6_PREFIX"

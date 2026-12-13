@@ -240,3 +240,24 @@ Plasma 桌面本体（面板 + 桌面容器 + 启动器）本轮**尚未出图**
   2. **图标回退风暴**：首次映射窗口量到 **144 秒**才 `IsViewable`，strace 显示 20 秒内 20,159 次 `access()` 只在找 5 个图标（`edit-clear`、`edit-clear-locationbar`、`edit-clear-locationbar-rtl`、`edit`、`utilities-terminal`），原因是这些名字不在当前主题链里，KIconLoader 退化为遍历整棵 hicolor；`$HOME` 是 hpvs_fs（FUSE），每次 access 都是往返。给 `hicolor`/`XinM`/`breeze` 生成 `icon-theme.cache` 后同一窗口 **2 秒**映射。新增 `scripts/refresh-icon-cache.sh`（缺 `gtk-update-icon-cache` 时安全跳过），`build-konsole.sh` 安装完自动调用。
 - 会话脚本：`xinm-plasma-session.sh` 增加 Konsole 段（`--separate -e sh -c …`，最多等 120 秒首映射，窗口摆到 120,120 后截图）；`run-xinm-plasma-xvfb.sh` 补 `SHELL=${SHELL:-/bin/bash}`，否则 Konsole 每个标签页打印 `Could not find '', starting /bin/bash`。
 - 仍未完成：只构建了 `konsole` 目标，`konsolepart`、SSH/QuickCommands 插件与 KCM 未编；KRunner 段日志仍报 `Ctrl+Alt+T` 在 kglobalshortcutsrc 中重复（不影响 Alt+Space）；无窗口管理器，窗口位置仍靠 `xdotool windowmove` 摆放。
+
+## 2026-12-14 进展：（本轮）原生 systemtray 接入，SNI 条目真实上屏
+
+- 缺口定位：面板此前放的是 `org.xinm.status`，它只是一个画着铃铛的占位 plasmoid（compactRepresentation 里一张图标 + 空 MouseArea），既没有宿主注册也没有 SNI 模型。Plasma 6 的系统托盘由两部分组成：`org.kde.plasma.systemtray` 容器 applet（`applets/systemtray/container`）与 `org.kde.plasma.private.systemtray`（`applets/systemtray`，含 `SystemTray`/`StatusNotifierItemHost`/模型）；二者在本前缀里都没编过，`plugins/plasma/applets/` 目录甚至不存在。SNI 的 DBus 服务 `org.kde.StatusNotifierWatcher` 属于 plasma-workspace 的 `statusnotifierwatcher` kded 模块，同样未装。
+- 构建：新增 `scripts/build-systemtray.sh`，在既有的 `build-persist/plasma-workspace` 里编四个目标并逐个执行子目录的 install 脚本（不走全局 `ninja install`：它会连带构建需要 `wayland-scanner` 的 Wayland helper，本机没有该工具）。产物：
+  - `plugins/plasma/applets/org.kde.plasma.systemtray.so`（1,349,296 B，容器 applet）
+  - `plugins/plasma/applets/org.kde.plasma.private.systemtray.so`（12,535,968 B）
+  - `lib/x86_64-linux-gnu/qml/org/kde/plasma/private/systemtray/libsystemtrayplugin.so`（12,022,504 B）
+  - `plugins/kf6/kded/statusnotifierwatcher.so`（2,100,144 B）
+  - `share/plasma/plasmoids/org.kde.plasma.systemtray` 与 `.../org.kde.plasma.private.systemtray` 包
+- 面板接入：`xinm-plasma-session.sh` 的 Panel 构造由 `kickoff + panelspacer + org.xinm.status + org.xinm.clock` 改为 `kickoff + panelspacer + org.kde.plasma.systemtray + org.xinm.clock`。占位铃铛不再出现在产品面板里，plasmoid 目录保留未删。
+- 会话接线（本轮修掉的一个真实缺陷）：
+  - 首轮（run8）watcher 确实起来了，但 `xinm-sni-test` 的 `KStatusNotifierItem` 打印 `env says KDE is running but SNI unavailable -- check KDE_FULL_SESSION and XDG_CURRENT_DESKTOP`，退回 XEmbed；而本前缀没有 `xembedsniproxy`，等于条目不可见。根因是顺序：原代码先等 `org.kde.StatusNotifierWatcher`、后调 `kded6.loadModule`，等待必然空转 15 秒，面板和客户端在 watcher 真正注册前就启动了。
+  - 现在固定为：启动/唤醒 `kded6` → 等 `org.kde.kded6` → `loadModule statusnotifierwatcher` → 等 `org.kde.StatusNotifierWatcher` → 建面板 → 再起 SNI 客户端。run9/run10 里客户端的 SNI 回退警告归零。
+  - 新增 `scripts/build-sni-test.sh`：用上游 `third_party/kstatusnotifieritem/tests/kstatusnotifieritemtest.cpp` 编出 `$PREFIX/bin/xinm-sni-test`，并安装专用图标 `xinm-sni-probe`（64×64 紫色圆角 `>_`，`tools/sni-probe/xinm-sni-probe.png`）。用通用 `utilities-terminal` 时托盘里同时有 klipper/通知/设备等多个条目，无法从截图上区分验证对象；专用图标让“哪个图标是测试条目”变成可核对的事实。
+- 实拍验证（Xvfb 1920×1080、软件渲染、`EXIT=0`）：
+  - `docs/screenshots/plasma-systemtray.png`：整桌面，底部 XinM 面板右侧出现托盘区；
+  - `docs/screenshots/plasma-systemtray-panel.png`：面板局部 4×，从左到右为托盘展开按钮、紫色 `>_` 测试条目、剪贴板、通知、设备等条目，最右为 `03:04` 时钟；
+  - `/tmp/xinm-systemtray.txt`：`IsStatusNotifierHostRegistered=(<true>,)`，`RegisteredStatusNotifierItems=(<[':1.15/StatusNotifierItem']>,)`，条目属性 `Id=xinm-sni-test`、`Title=DBus System tray test`、`IconName=xinm-sni-probe`、`Status=Active`，`GetConnectionUnixProcessID` 返回 3651（与 `xinm-sni-test` 的 pid 一致）；面板窗口 `1920x64+0+1016`。
+- 边界情况：`xinm-sni-test` 自己会建一个 “System Tray Main Window”，截图前用 `xdotool windowunmap` 隐藏，只保留托盘图标；kded6 由 DBus 服务文件按需激活，重复启动会被单例挡住，脚本用 `Peer.Ping` 判断而不是无脑再起一个；会话结束时清掉 `SNI_PID`/`KDED_PID`。
+- 仍未完成：`xembedsniproxy` 未构建，走 XEmbed 协议的老应用托盘图标仍不会显示；托盘里 klipper/通知/设备条目的图标在 XinM 主题下呈深色剪影（主题缺对应图标名，功能不受影响）；系统托盘的配置界面（KCM）未构建；Steam 自身的托盘图标尚未验证。
