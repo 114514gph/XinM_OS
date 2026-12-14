@@ -279,3 +279,22 @@ Plasma 桌面本体（面板 + 桌面容器 + 启动器）本轮**尚未出图**
   - `/tmp/xinm-xembedsniproxy.log`：`starting` → `Manager selection claimed` → `trying to dock window 14680065` → `adding damage watch`，无 warning/error；
   - `/tmp/xinm-plasmashell.log`：`TypeError/ReferenceError` 计数 0；systemtray `sourceModel` 绑定循环 0；仅剩 desktopcontainment 的 `minimumWidth` 循环 1 条，与托盘无关。
 - 仍未完成：系统托盘 KCM 未构建；XEmbed 图标的点击/右键激活链只完成了代理侧 `Activate`/`ContextMenu` 实现验证，未做面板点击回灌测试；托盘里 klipper/通知/设备图标在 XinM 主题下仍是深色剪影；KWin 未构建；Konsole 其余目标与 Steam 账号/支付硬边界不变。
+
+## 2026-12-14 进展：（本轮）XEmbed 图标点击回灌验证，补齐 ProvideXdgActivationToken
+
+- 缺口定位：上一轮只证明了「代理 → 托盘」这一向：XEmbed 图标能被重新发布成 SNI 条目并上屏。反向的「面板点击 → 客户端」没有任何实测，而 xembedsniproxy 的 `Activate` 并不发 XEMBED 消息，它走 `sendClick()`，把按压/释放直接注入被嵌入窗口（Direct 模式）。这一环不验，等于托盘图标能看不能点。
+- 本轮首个会话直接暴露一个真实故障：`xembedsniproxy` 启动即退出，`/tmp/xinm-xembedsniproxy.log` 只有 `error while loading shared libraries: libxcb-damage.so.0: cannot open shared object file`，`_NET_SYSTEM_TRAY_S0` 无拥有人（`owner=0x0`），整个 XEmbed 段被跳过。原因是本机每轮重置 `/usr`，上一轮装的 XCB 运行时库全部消失。会话此前只会记下 `owner=0x0`，看不出根因。
+- 新增 `scripts/check-session-deps.sh`：预检 Xvfb、xdpyinfo、dbus-run-session、xdotool、import、gtk-update-icon-cache、python3+Pillow，并用带前缀 `LD_LIBRARY_PATH` 的 `ldd` 检查 `xembedsniproxy`、`xinm-xembed-probe`、`xinm-sni-test`、`xmterm`、`krunner` 的运行时库，逐条打印 `missing: <lib> -> apt-get install <pkg>` 与 `session-deps=ok|missing`。`run-xinm-plasma-xvfb.sh` 在 `dbus-run-session` 之前调用它，`--strict` 可改成非零退出。
+- `scripts/xinm-plasma-session.sh`：启动代理前先 `ldd` 自查，缺库时写 `status=skipped reason=missing-libs libs=...` 到 `/tmp/xinm-xembed-owner.txt` 并跳过，不再留下含义不明的 `owner=0x0`；托盘截图之后调用点击回灌测试，结果写进 `/tmp/xinm-xembed.txt` 的 `== click test ==` 段。
+- 测试客户端升级（`tools/xembed-probe/xembed-probe.c`，17,488 B）：`XSelectInput` 增加 `ButtonPressMask|ButtonReleaseMask`；第一次左键按下时把图标内场从 `#7C3AED` 改画成 `#A855F7`，并打印 `activated=1 press_count=1 button=1 at=x,y`，其余按键打印 `button_press=`/`button_release=`。这样「点击到达客户端」在日志里和截图里同时可核对。
+- 新增 `scripts/xembed-tray-click-test.sh`：在面板底部条带里扫 `#7C3AED` 像素簇，按右到左的顺序点候选图标（托盘里 SNI 条目排在 XEmbed 桥接条目前面），直到探针记录到新的 `activated=1`；每次失败先按 Escape 关掉可能弹出的窗口，最多试 3 个候选。成功后截 `xinm-plasma-xembed-activated.png`、裁 8× `xinm-plasma-xembed-activated-icon.png`，并对图标中心 11×11 取均值判定是否变成亮紫（`b>=235 && r>=150 && g<=165`）。
+- 第二个真实缺陷：每次激活日志都出现 `QDBusConnection: couldn't handle call to ProvideXdgActivationToken, no slot matched` / `Could not find slot StatusNotifierItemAdaptor::ProvideXdgActivationToken`。Plasma 6.2 的托盘在 `Activate` 之前会调用 SNI 的 `ProvideXdgActivationToken`（`applets/systemtray/statusnotifieritemsource.cpp`），而本树的 `xembed-sni-proxy`（6.2.91）adaptor XML 没有声明该方法。补上 `sniproxy.h/.cpp` 的 `SNIProxy::ProvideXdgActivationToken(const QString &token)`（保存 token 并 debug 输出）与 XML 方法定义，补丁 `patches/plasma-workspace-xinm-xembedsniproxy-activation-token.patch`（54 行），`build-xembedsniproxy.sh` 在 XML 未含该方法时自动 `patch -p1 -d third_party`。
+- 依赖修复：重装 `libxcb-xfixes0-dev libxcb-damage0-dev libxcb-composite0-dev libxcb-randr0-dev libxcb-shm0-dev libxcb-util0-dev libxcb-image0-dev libxtst-dev libx11-xcb-dev` 与运行时 `libxcb-damage0 libxcb-composite0 libxcb-res0`；重编产物 `$PREFIX/bin/xembedsniproxy` 3,898,944 B，`ldd` 无缺失。
+- 实拍验证（Xvfb 1920×1080、软件渲染、本轮最终会话 `EXIT=0`）：
+  - `session-deps=ok`；`owner=0xc0000c waited=2s`；探针 `docked_window=0xe00001`；
+  - 点击测试：`candidate_clusters=3`、`attempt=1 at=1693,1047`、`icon_at=1693,1047 attempts=1`、`probe_activated=yes`、`pixel_at_icon=173,96,247`、`status=activated`（面板局部实际有 3 个紫色簇：展开按钮、`>_` SNI 条目、`X` XEmbed 条目，脚本从右往左取到的是 `X`）；
+  - 探针日志：`activated=1 press_count=1 button=1 at=1693,1047` 与 `button_release=1`，全局坐标与点击位置一致；
+  - 代理日志：`Received xdg activation token ""` → `Received click 1 with passed x*y 1693 1047`，`ProvideXdgActivationToken` 的 3 条 D-Bus 报错归零；
+  - `/tmp/xinm-plasmashell.log`：`TypeError`/`ReferenceError` 0，systemtray `sourceModel` 绑定循环 0，仅剩 desktopcontainment `minimumWidth` 循环 1 条；
+  - 截图：`docs/screenshots/plasma-xembed-tray.png`（点击前）、`plasma-xembed-activated.png`（点击后）、`plasma-xembed-activated-icon.png`（8× 图标）、`plasma-xembed-activate-compare.png`（点击前后上下拼接）。
+- 仍未完成：右键 `ContextMenu` 与中键 `SecondaryActivate` 回灌只走到代理侧实现，未做面板实测（右键会拉起 Plasma 的 SNI 上下文菜单包装，需要单独设计验证方式）；系统托盘 KCM 未构建；KWin 未构建；Konsole 仍只构建 `konsole` 目标；Steam 登录/购买/下载仍受账号与支付凭据硬边界限制。

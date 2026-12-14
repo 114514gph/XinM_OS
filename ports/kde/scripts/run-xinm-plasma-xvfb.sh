@@ -83,4 +83,7 @@ fi
 export DISPLAY=":$DISPLAY_NUM"
 
 export PREFIX XINM_KDE_ROOT="$ROOT" WALLPAPER SHOT_DIR
+# /usr is reset between rounds on this host; report missing tools and
+# libraries up front instead of letting a component vanish silently.
+bash "$ROOT/scripts/check-session-deps.sh" || true
 dbus-run-session -- "$ROOT/scripts/xinm-plasma-session.sh"

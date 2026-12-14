@@ -4,7 +4,11 @@
  * A minimal legacy system-tray client: creates a 32x32 icon window, asks the
  * _NET_SYSTEM_TRAY_S0 owner to dock it with SYSTEM_TRAY_REQUEST_DOCK, and
  * keeps running. Used to verify that xembedsniproxy really republishes legacy
- * XEmbed icons as StatusNotifierItems in the Plasma 6 tray.
+ * XEmbed icons as StatusNotifierItems in the Plasma 6 tray, and that the
+ * reverse path works: a click on the tray icon must reach this window as a
+ * real button event. On the first left-button press the icon switches its
+ * field from #7C3AED to #A855F7, so activation is visible in a screenshot as
+ * well as in the log.
  *
  * SPDX-License-Identifier: MIT
  */
@@ -30,6 +34,12 @@ static Atom xembed_atom;
 static Atom net_wm_name_atom;
 static Atom utf8_string_atom;
 
+/* Set by the first left-button press. xembedsniproxy forwards tray clicks to
+ * the docked window as synthetic button events (Direct inject mode), so
+ * receiving one proves the activate chain is wired end to end. */
+static int activated;
+static int press_count;
+
 static unsigned long named_color(const char *name)
 {
     XColor color;
@@ -46,7 +56,7 @@ static void draw_icon(void)
      * palette: #7C3AED main, #4C1D95 deep. */
     XSetForeground(dpy, gc, named_color("#4C1D95"));
     XFillRectangle(dpy, icon_pixmap, gc, 0, 0, TRAY_ICON_SIZE, TRAY_ICON_SIZE);
-    XSetForeground(dpy, gc, named_color("#7C3AED"));
+    XSetForeground(dpy, gc, named_color(activated ? "#A855F7" : "#7C3AED"));
     XFillRectangle(dpy, icon_pixmap, gc, 4, 4, TRAY_ICON_SIZE - 8, TRAY_ICON_SIZE - 8);
     XSetForeground(dpy, gc, WhitePixel(dpy, DefaultScreen(dpy)));
     XDrawString(dpy, icon_pixmap, gc, 11, 21, "X", 1);
@@ -122,7 +132,7 @@ int main(int argc, char **argv)
 
     win = XCreateSimpleWindow(dpy, root, 0, 0, TRAY_ICON_SIZE, TRAY_ICON_SIZE,
                               0, BlackPixel(dpy, screen), BlackPixel(dpy, screen));
-    XSelectInput(dpy, win, StructureNotifyMask | ExposureMask);
+    XSelectInput(dpy, win, StructureNotifyMask | ExposureMask | ButtonPressMask | ButtonReleaseMask);
     set_window_name();
 
     icon_pixmap = XCreatePixmap(dpy, root, TRAY_ICON_SIZE, TRAY_ICON_SIZE,
@@ -141,6 +151,23 @@ int main(int argc, char **argv)
         XNextEvent(dpy, &ev);
         if (ev.type == Expose) {
             XClearWindow(dpy, win);
+        } else if (ev.type == ButtonPress) {
+            press_count++;
+            if (ev.xbutton.button == Button1 && !activated) {
+                activated = 1;
+                draw_icon();
+                XSetWindowBackgroundPixmap(dpy, win, icon_pixmap);
+                XClearWindow(dpy, win);
+                printf("activated=1 press_count=%d button=%u at=%d,%d\n",
+                       press_count, ev.xbutton.button, ev.xbutton.x_root, ev.xbutton.y_root);
+            } else {
+                printf("button_press=%u press_count=%d\n",
+                       ev.xbutton.button, press_count);
+            }
+            fflush(stdout);
+        } else if (ev.type == ButtonRelease) {
+            printf("button_release=%u\n", ev.xbutton.button);
+            fflush(stdout);
         } else if (ev.type == ClientMessage && ev.xclient.message_type == xembed_atom) {
             printf("xembed_message=%ld\n", ev.xclient.data.l[1]);
             fflush(stdout);

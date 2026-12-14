@@ -94,7 +94,16 @@ Host bring-up, all under `host-build/` and **not** committed:
   `scripts/build-xembed-probe.sh` builds `xinm-xembed-probe`, a minimal
   Xlib tray client with a purple `X` icon; the session starts the proxy two
   seconds before the panel and verifies the resulting SNI item
-  (`Id=XinM XEmbed Probe`). The systemtray QML `KSortFilterProxyModel`
+  (`Id=XinM XEmbed Probe`). The reverse path is verified end to end by
+  `scripts/xembed-tray-click-test.sh`: it finds the icon by pixel scan, clicks
+  it with xdotool, and requires a real button event inside the client
+  (`activated=1 ... at=1693,1047`) plus a republished `IconPixmap` (the probe
+  repaints its field `#7C3AED` -> `#A855F7`). Plasma 6.2 calls
+  `org.kde.StatusNotifierItem.ProvideXdgActivationToken` before every
+  Activate; the 6.2.91 adaptor XML here did not declare it and every click
+  logged a D-Bus error
+  (`patches/plasma-workspace-xinm-xembedsniproxy-activation-token.patch`).
+  The systemtray QML `KSortFilterProxyModel`
   binding loop is fixed by keeping the source model in its own property
   (`patches/plasma-workspace-xinm-systemtray-model.patch`).
 - Target XinM framebuffer/input/threads are **not wired**. Dolphin, Kate and
@@ -116,6 +125,10 @@ rebuilds the icon-theme caches that keep KIconLoader off the slow hicolor scan;
 `scripts/build-sni-test.sh` builds the StatusNotifierItem test client;
 `scripts/build-xembedsniproxy.sh` builds the legacy XEmbed bridge and
 `scripts/build-xembed-probe.sh` builds its Xlib test client;
+`scripts/xembed-tray-click-test.sh` verifies tray-to-client activation;
+`scripts/check-session-deps.sh` reports missing host tools and XCB runtime
+libraries before a session starts (this host resets `/usr` between rounds, and
+a missing `libxcb-damage.so.0` otherwise removes the legacy tray silently);
 `scripts/run-qpa-app.sh` renders an application frame to PNG through the QPA;
 `scripts/package-kde-stage.sh` assembles a release ZIP.
 

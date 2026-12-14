@@ -1,0 +1,54 @@
+--- a/plasma-workspace/xembed-sni-proxy/org.kde.StatusNotifierItem.xml	2026-12-14 18:52:41.898944990 +0800
++++ b/plasma-workspace/xembed-sni-proxy/org.kde.StatusNotifierItem.xml	2026-12-14 18:52:41.958101000 +0800
+@@ -39,6 +39,10 @@
+       <arg name="orientation" type="s" direction="in"/>
+     </method>
+ 
++    <method name="ProvideXdgActivationToken">
++      <arg name="token" type="s" direction="in"/>
++    </method>
++
+     <!-- Signals: the client wants to change something in the status-->
+     <signal name="NewTitle">
+     </signal>
+--- a/plasma-workspace/xembed-sni-proxy/sniproxy.h	2026-12-14 18:52:41.895944980 +0800
++++ b/plasma-workspace/xembed-sni-proxy/sniproxy.h	2026-12-14 18:52:41.963065000 +0800
+@@ -100,6 +100,13 @@
+      */
+     void Scroll(int delta, const QString &orientation);
+ 
++    /**
++     * Plasma 6 passes the xdg-activation token before Activate(). XEmbed
++     * clients are plain X11 and cannot consume it, but the method has to
++     * exist or every activation logs a D-Bus error.
++     */
++    void ProvideXdgActivationToken(const QString &token);
++
+ Q_SIGNALS:
+     /**
+      * Inform the systemtray that the own main icon has been changed,
+@@ -150,4 +157,5 @@
+     static int s_serviceCount;
+     QPixmap m_pixmap;
+     InjectMode m_injectMode;
++    QString m_activationToken;
+ };
+--- a/plasma-workspace/xembed-sni-proxy/sniproxy.cpp	2026-12-14 18:52:41.893944973 +0800
++++ b/plasma-workspace/xembed-sni-proxy/sniproxy.cpp	2026-12-14 18:52:41.967865000 +0800
+@@ -525,6 +525,16 @@
+     }
+ }
+ 
++void SNIProxy::ProvideXdgActivationToken(const QString &token)
++{
++    // XEmbed clients live entirely in the X11 world; they cannot forward a
++    // Wayland activation token. Plasma 6.2 calls this right before Activate
++    // and logs "couldn't handle call to ProvideXdgActivationToken, no slot
++    // matched" when the adaptor lacks it, so accept and remember the token.
++    qCDebug(SNIPROXY) << "Received xdg activation token" << token;
++    m_activationToken = token;
++}
++
+ void SNIProxy::sendClick(uint8_t mouseButton, int x, int y)
+ {
+     // it's best not to look at this code

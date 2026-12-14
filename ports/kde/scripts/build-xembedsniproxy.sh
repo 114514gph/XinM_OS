@@ -24,6 +24,15 @@ if [ ! -f "$BUILD/build.ninja" ]; then
     exit 1
 fi
 
+# Plasma 6.2 sends org.kde.StatusNotifierItem.ProvideXdgActivationToken right
+# before Activate; the 6.2.91 adaptor XML here does not declare it, so every
+# activation logs a D-Bus error. Apply the tracked patch once.
+SNI_XML="$ROOT/third_party/plasma-workspace/xembed-sni-proxy/org.kde.StatusNotifierItem.xml"
+XEMBED_PATCH="$ROOT/patches/plasma-workspace-xinm-xembedsniproxy-activation-token.patch"
+if [ -f "$SNI_XML" ] && ! grep -q "ProvideXdgActivationToken" "$SNI_XML"; then
+    patch -p1 -d "$ROOT/third_party" < "$XEMBED_PATCH"
+fi
+
 export LD_LIBRARY_PATH="$QT/lib:$PREFIX/lib/x86_64-linux-gnu:$PREFIX/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 ninja -C "$BUILD" xembedsniproxy
 

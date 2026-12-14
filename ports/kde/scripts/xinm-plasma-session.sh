@@ -87,6 +87,15 @@ XEMBED_PROXY="$PREFIX/bin/xembedsniproxy"
 XEMBED_CLIENT="$PREFIX/bin/xinm-xembed-probe"
 XEMBED_PID=""
 if [ -x "$XEMBED_PROXY" ]; then
+    # A wiped host loses the XCB runtime libs and the proxy dies with
+    # "error while loading shared libraries". Report that instead of a
+    # confusing owner=0x0, and skip the client so nothing waits 60 s.
+    xembed_missing=$(ldd "$XEMBED_PROXY" 2>/dev/null | awk '/not found/ {print $1}' | tr '\n' ' ')
+    if [ -n "$xembed_missing" ]; then
+        echo "status=skipped reason=missing-libs libs=$xembed_missing" \
+            > /tmp/xinm-xembed-owner.txt
+        tray_owner=""
+    else
     QT_LOGGING_RULES="kde.xembedsniproxy.debug=true" \
         "$XEMBED_PROXY" >/tmp/xinm-xembedsniproxy.log 2>&1 &
     XEMBED_PID=$!
@@ -115,6 +124,7 @@ if [ -x "$XEMBED_PROXY" ]; then
     fi
     echo "pid=$XEMBED_PID owner=${tray_owner:-none} waited=${owner_wait}s" \
         > /tmp/xinm-xembed-owner.txt
+    fi
 fi
 
 eval_script() {
@@ -223,7 +233,14 @@ if [ -x "$XEMBED_CLIENT" ] && [ -n "${tray_owner:-}" ] \
     done
     sleep 5
     import -window root "$SHOT_DIR/xinm-plasma-xembed.png" 2>>/tmp/xinm-import.log || true
+    # Reverse path: clicking the tray icon has to reach the docked XEmbed
+    # client as a synthetic button event, and the client's redraw has to be
+    # republished as a new IconPixmap.
+    click_result=$(bash "$XINM_KDE_ROOT/scripts/xembed-tray-click-test.sh" \
+        "$SHOT_DIR" "$SHOT_DIR/xinm-plasma-xembed.png" 2>&1 || true)
     {
+        echo "== click test =="
+        printf '%s\n' "${click_result:-no-output}"
         echo "== selection owner =="
         cat /tmp/xinm-xembed-owner.txt 2>/dev/null || true
         echo "== registered items =="
