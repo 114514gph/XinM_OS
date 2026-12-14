@@ -298,3 +298,20 @@ Plasma 桌面本体（面板 + 桌面容器 + 启动器）本轮**尚未出图**
   - `/tmp/xinm-plasmashell.log`：`TypeError`/`ReferenceError` 0，systemtray `sourceModel` 绑定循环 0，仅剩 desktopcontainment `minimumWidth` 循环 1 条；
   - 截图：`docs/screenshots/plasma-xembed-tray.png`（点击前）、`plasma-xembed-activated.png`（点击后）、`plasma-xembed-activated-icon.png`（8× 图标）、`plasma-xembed-activate-compare.png`（点击前后上下拼接）。
 - 仍未完成：右键 `ContextMenu` 与中键 `SecondaryActivate` 回灌只走到代理侧实现，未做面板实测（右键会拉起 Plasma 的 SNI 上下文菜单包装，需要单独设计验证方式）；系统托盘 KCM 未构建；KWin 未构建；Konsole 仍只构建 `konsole` 目标；Steam 登录/购买/下载仍受账号与支付凭据硬边界限制。
+
+## 2026-12-15 进展：（本轮）XEmbed 托盘右键/中键/滚轮回灌实测，修掉滚轮方向与 SNI 右键菜单两个真实缺陷
+
+- 缺口定位：上一轮只验到左键 `Activate` 这一条反向路径。托盘把右键翻成 `ContextMenu`、中键翻成 `SecondaryActivate`、滚轮翻成 `Scroll`，这三条同样要经代理注入到被嵌入客户端；不验就等于「图标能点、其余按键不知道去哪」。
+- 探针升级（`tools/xembed-probe/xembed-probe.c`，17,568 B）：按 1..7 分别计数，每次按压后打印 `summary left=.. middle=.. right=.. wheel_up=.. wheel_down=..`，并在图标底部一行画三枚白色标记（中键 / 右键 / 滚轮各一枚）。标记在 `y=23..25`，白色 `X` 字形止于 `y=21`，所以截图能独立于日志判断哪类事件到达。
+- 点击测试脚本改名并扩展为 `scripts/xembed-tray-actions-test.sh`：先按像素簇找到 XEmbed 图标并用左键确认激活（保留原有候选重试与 Escape 兜底），再依次发中键、右键、滚轮上/下，每条都要求探针日志出现对应新行；右键后按 Escape 收起可能弹出的菜单，再测滚轮。结束后截 `xinm-plasma-xembed-actions.png` 与 8× `xinm-plasma-xembed-markers.png`，并对图标下方条带取亮像素数，确认代理重新发布的图标里确实带标记。
+- 第一个真实缺陷：滚轮上/下到达客户端时是 **button 6/7（横向）**，不是 4/5。根因在 `SNIProxy::Scroll`：Plasma 托盘发的是 `"Vertical"`/`"Horizontal"`（首字母大写，见 `StatusNotifierItem.qml`），代理却和全小写 `"vertical"` 比较，判断失败后永远走横向分支。修法是改成大小写不敏感比较；顺带修掉同一函数里的第二个问题——滚轮注入事件的 `root_x/root_y` 一直是调用方传进来的 `0,0`，现在改为 `xcb_query_pointer` 取到的真实指针位置。补丁 `patches/plasma-workspace-xinm-xembedsniproxy-scroll.patch`（两处 hunk），`build-xembedsniproxy.sh` 检测到旧写法时自动应用；用原始文件做过 `patch --dry-run` 与逐字节比对，补丁能完整复现当前树。
+- 第二个真实缺陷：右键 SNI 条目（`>_` 探针）日志报 `TypeError: Property 'showStatusNotifierContextMenu' of object org.kde.plasma.plasmoid/Plasmoid is not a function`，菜单不弹。根因：`SystemTray::showStatusNotifierContextMenu` 的 `Q_INVOKABLE` 首参是 `KJob*`，本移植没有安装注册 `KJob` 的 QML 模块，QML 无法封送该参数，方法对它不可见；同一对象上的 `popupPosition`、`systemTrayModel` 正常，所以左键与托盘内容不受影响。修法：签名改成 `QObject *job`，函数体内 `qobject_cast<Plasma5Support::ServiceJob *>`，补丁 `patches/plasma-workspace-xinm-systemtray-context-menu.patch`，`build-systemtray.sh` 自动应用。
+- 新增 `scripts/tray-context-menu-test.sh`：在面板条带里取右起第二个紫色簇（最右是 XEmbed 图标，左边是 SNI 探针），右键后对 `xwininfo -root -tree` 做前后差分，统计新出现的顶层窗口，并算图标上方 380×280 区域的平均亮度，同时检查 plasmashell 日志里的同名 TypeError；截图 `xinm-plasma-tray-menu.png` 与 2× 局部 `xinm-plasma-tray-menu-crop.png`。会话脚本在托盘动作测试之后调用它，结果写入 `/tmp/xinm-xembed.txt` 的 `== tray context menu test ==` 段。
+- 实拍验证（Xvfb 1920×1080、软件渲染、`EXIT=0`）：
+  - 托盘动作：`candidate_clusters=3`、`attempt=1 at=1693,1047`、`pixel_at_icon=173,96,247`，`secondary=yes`、`context=yes`、`scroll_up=yes`、`scroll_down=yes`、`marker_pixels=24`、`status=actions-ok`；
+  - 探针日志：`secondary_activate=1`、`context_menu=1`、`scroll=up`、`scroll=down` 各一条，滚轮两条的 `at=1693,1047`（坐标修复生效，修前是 `0,0`）；
+  - 代理日志：`Received click 1/2/3` 带 `1693 1047`，`Received click 4/5` 带 `0 0`（代理侧参数本就如此，注入事件已用指针坐标）；
+  - 右键菜单：`target=1663,1047`、`new_windows=1`、`region_brightness=77`、`qml_typeerror=0`、`status=menu-open`；截图里是 SNI 探针的完整菜单（Set needs attention / Set active / Set passive / Quit），说明 DBusMenu → QMenu 这条链通了；
+  - 截图：`docs/screenshots/plasma-xembed-actions.png`、`plasma-xembed-markers.png`（三枚白色标记清晰可见）、`plasma-tray-sni-menu.png`、`plasma-tray-sni-menu-crop.png`，`plasma-xembed-tray.png` / `plasma-xembed-activated.png` / `plasma-xembed-activated-icon.png` 同轮刷新。
+- 新发现、留到下一轮：Chromium 启动后 plasmashell 日志仍出现 1 条同款 `showStatusNotifierContextMenu ... is not a function`，时间戳（03:05:34）在应用启动阶段，晚于两次托盘右键（03:04，测试当时 `qml_typeerror=0`），更像是某个 delegate 被模型重建后迟到的 `job.finished` 回调；两次托盘右键本身均已验证通过，该残留正在定位。
+- 仍未完成：系统托盘 KCM 未构建；KWin 未构建；Konsole 仍只构建 `konsole` 主目标；Steam 登录/购买/下载仍受账号与支付凭据硬边界限制。

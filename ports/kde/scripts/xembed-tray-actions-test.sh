@@ -1,28 +1,36 @@
 #!/bin/bash
-# Verify the reverse path of the legacy XEmbed tray bridge.
+# Verify every reverse path of the legacy XEmbed tray bridge.
 #
-# A click on a tray icon produced by xembedsniproxy has to travel back to the
-# docked XEmbed client: the tray calls org.kde.StatusNotifierItem.Activate, the
-# proxy translates that into a synthetic button press on the embedded window
-# (Direct inject mode), and the client reacts. The same click must also make the
-# proxy republish a new IconPixmap, because the client redraws its icon.
+# A tray icon produced by xembedsniproxy is a StatusNotifierItem, so Plasma
+# translates user input into SNI method calls. All of them have to reach the
+# docked XEmbed client as synthetic X button events (Direct inject mode):
 #
-# The XEmbed probe paints a #7C3AED field and switches to #A855F7 on the first
-# left-button press, so both the log and the pixels prove the round trip.
+#   left button    -> Activate          -> Button1 (click)
+#   middle button  -> SecondaryActivate -> Button2
+#   right button   -> ContextMenu       -> Button3
+#   wheel up/down  -> Scroll            -> Button4/5
+#
+# The XEmbed probe paints a #7C3AED field, switches to #A855F7 on the first
+# left press and draws one white marker in the icon's bottom row for the
+# middle, right and wheel cases, so log lines and pixels prove the round trip
+# independently.
 #
 # The icon is found by scanning the panel band for #7C3AED clusters. Candidate
 # clusters are clicked right to left (the tray orders SNI items before the
 # XEmbed bridge item) until the probe reports an activation, so an unrelated
 # purple item cannot silently become the tested target.
 #
-# usage: xembed-tray-click-test.sh SHOT_DIR [SCREENSHOT]
+# usage: xembed-tray-actions-test.sh SHOT_DIR [SCREENSHOT]
 set -uo pipefail
 
-SHOT_DIR=${1:?usage: xembed-tray-click-test.sh SHOT_DIR [SCREENSHOT]}
+SHOT_DIR=${1:?usage: xembed-tray-actions-test.sh SHOT_DIR [SCREENSHOT]}
 SHOT=${2:-$SHOT_DIR/xinm-plasma-xembed.png}
 PROBE_LOG=${XINM_XEMBED_PROBE_LOG:-/tmp/xinm-xembed-probe.log}
 ACTIVATED_SHOT="$SHOT_DIR/xinm-plasma-xembed-activated.png"
 ACTIVATED_ICON="$SHOT_DIR/xinm-plasma-xembed-activated-icon.png"
+ACTIONS_SHOT="$SHOT_DIR/xinm-plasma-xembed-actions.png"
+ACTIONS_ICON="$SHOT_DIR/xinm-plasma-xembed-markers.png"
+XDOTOOL_LOG=/tmp/xinm-xdotool.log
 
 if ! command -v xdotool >/dev/null 2>&1; then
     echo "status=skipped reason=xdotool-missing"
@@ -40,6 +48,16 @@ if [ ! -r "$SHOT" ]; then
     echo "status=skipped reason=screenshot-missing shot=$SHOT"
     exit 0
 fi
+if [ ! -r "$PROBE_LOG" ]; then
+    echo "status=skipped reason=probe-log-missing log=$PROBE_LOG"
+    exit 0
+fi
+
+count_log() {
+    local n
+    n=$(grep -c "$1" "$PROBE_LOG" 2>/dev/null || true)
+    echo "${n:-0}"
+}
 
 # Candidate centres, rightmost first. Columns left of 120 px are skipped so
 # the kickoff button can never be mistaken for a tray item.
@@ -88,8 +106,7 @@ if [ -z "$CANDIDATES" ] || [ "$CANDIDATES" = "none" ]; then
     exit 1
 fi
 
-baseline=$(grep -c 'activated=1' "$PROBE_LOG" 2>/dev/null || true)
-baseline=${baseline:-0}
+baseline=$(count_log 'activated=1')
 
 icon_at=""
 attempts=0
@@ -98,12 +115,12 @@ for candidate in $CANDIDATES; do
     cx=${candidate%%,*}
     cy=${candidate#*,}
     echo "attempt=${attempts} at=${cx},${cy}"
-    xdotool mousemove "$cx" "$cy" click 1 2>>/tmp/xinm-xdotool.log || true
+    xdotool mousemove "$cx" "$cy" click 1 2>>"$XDOTOOL_LOG" || true
 
     activated=no
     for _ in $(seq 1 6); do
-        now=$(grep -c 'activated=1' "$PROBE_LOG" 2>/dev/null || true)
-        if [ "${now:-0}" -gt "$baseline" ]; then
+        now=$(count_log 'activated=1')
+        if [ "$now" -gt "$baseline" ]; then
             activated=yes
             break
         fi
@@ -114,7 +131,7 @@ for candidate in $CANDIDATES; do
         break
     fi
     # A wrong candidate may have opened a popup; close it before the next try.
-    xdotool key Escape 2>>/tmp/xinm-xdotool.log || true
+    xdotool key Escape 2>>"$XDOTOOL_LOG" || true
     sleep 0.5
     [ "$attempts" -ge 3 ] && break
 done
@@ -167,9 +184,81 @@ fi
 
 echo "probe_activated=yes"
 echo "pixel_at_icon=$pixel"
-if [ "$bright" = "yes" ]; then
-    echo "status=activated"
+if [ "$bright" != "yes" ]; then
+    echo "status=activated-icon-not-republished"
+    exit 1
+fi
+echo "status=activated"
+
+# --- middle / right / wheel --------------------------------------------------
+# Right click goes through StatusNotifierItemSource::contextMenu. The proxy
+# exports no DBusMenu, so Plasma falls back to the SNI ContextMenu method,
+# which is exactly the path real legacy clients take.
+actions_ok=0
+actions_total=0
+
+run_action() {
+    local name=$1 button=$2 pattern=$3
+    local base now ok=no
+    actions_total=$((actions_total + 1))
+    base=$(count_log "$pattern")
+    xdotool mousemove "$ICON_X" "$ICON_Y" click "$button" 2>>"$XDOTOOL_LOG" || true
+    for _ in $(seq 1 8); do
+        now=$(count_log "$pattern")
+        if [ "$now" -gt "$base" ]; then
+            ok=yes
+            break
+        fi
+        sleep 0.5
+    done
+    if [ "$ok" = "yes" ]; then
+        actions_ok=$((actions_ok + 1))
+    fi
+    echo "${name}=${ok}"
+}
+
+run_action secondary 2 'secondary_activate=1'
+sleep 0.5
+run_action context 3 'context_menu=1'
+# A context menu may have popped up on top of the panel; close it so the wheel
+# test below hits the tray icon and not a menu entry.
+sleep 0.5
+xdotool key Escape 2>>"$XDOTOOL_LOG" || true
+sleep 0.5
+run_action scroll_up 4 'scroll=up'
+sleep 0.3
+run_action scroll_down 5 'scroll=down'
+
+sleep 1
+import -window root "$ACTIONS_SHOT" 2>>/tmp/xinm-import.log || true
+convert "$ACTIONS_SHOT" -crop "36x36+${crop_x}+${crop_y}" +repage \
+    -scale 800% "$ACTIONS_ICON" 2>>/tmp/xinm-import.log || true
+
+# The three white markers sit in one row a few pixels below the icon centre.
+# At panel scale a 5x3 pixmap marker covers only a couple of screen pixels and
+# blends with the purple field, so count pixels clearly brighter than the
+# field (168+85+247 = 500) instead of demanding pure white.
+markers=$(python3 - "$ACTIONS_SHOT" "$ICON_X" "$ICON_Y" <<'PY'
+import sys
+from PIL import Image
+
+img = Image.open(sys.argv[1]).convert("RGB")
+cx, cy = int(sys.argv[2]), int(sys.argv[3])
+count = 0
+for y in range(max(0, cy + 4), min(img.size[1], cy + 10)):
+    for x in range(max(0, cx - 10), min(img.size[0], cx + 11)):
+        r, g, b = img.getpixel((x, y))
+        if r + g + b >= 560 and b >= 200:
+            count += 1
+print(count)
+PY
+)
+echo "marker_pixels=$markers"
+echo "probe_events: $(count_log 'secondary_activate=1') secondary, $(count_log 'context_menu=1') context, $(count_log 'scroll=up') scroll-up, $(count_log 'scroll=down') scroll-down"
+
+if [ "$actions_ok" -eq "$actions_total" ] && [ "$markers" -ge 3 ]; then
+    echo "status=actions-ok"
     exit 0
 fi
-echo "status=activated-icon-not-republished"
+echo "status=actions-failed ok=${actions_ok}/${actions_total} marker_pixels=${markers}"
 exit 1

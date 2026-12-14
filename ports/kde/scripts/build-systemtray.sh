@@ -31,6 +31,16 @@ if [ -f "$SYSTEMTRAY_QML" ] && ! grep -q "root.trayModel" "$SYSTEMTRAY_QML"; the
   patch -p1 -d "$ROOT/third_party" < "$SYSTEMTRAY_PATCH"
 fi
 
+# QML cannot marshal a KJob* argument unless KJob is registered as a QML type
+# (this port does not ship that module), which made
+# Plasmoid.showStatusNotifierContextMenu invisible and every right click on an
+# SNI item with a DBusMenu a no-op. Change the parameter to QObject*.
+SYSTEMTRAY_H="$ROOT/third_party/plasma-workspace/applets/systemtray/systemtray.h"
+CONTEXT_PATCH="$ROOT/patches/plasma-workspace-xinm-systemtray-context-menu.patch"
+if [ -f "$SYSTEMTRAY_H" ] && grep -q 'showStatusNotifierContextMenu(KJob \*job' "$SYSTEMTRAY_H"; then
+  patch -p1 -d "$ROOT/third_party" < "$CONTEXT_PATCH"
+fi
+
 export LD_LIBRARY_PATH="$QT_PREFIX/lib:$KF6_PREFIX/lib/x86_64-linux-gnu:$KF6_PREFIX/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 export PATH="$KF6_PREFIX/bin:$PATH"
 

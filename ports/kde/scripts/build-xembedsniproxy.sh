@@ -33,6 +33,17 @@ if [ -f "$SNI_XML" ] && ! grep -q "ProvideXdgActivationToken" "$SNI_XML"; then
     patch -p1 -d "$ROOT/third_party" < "$XEMBED_PATCH"
 fi
 
+# The tray sends Scroll("Vertical"/"Horizontal") with a capital letter, but
+# 6.2.91 compared against a lowercase literal, so every wheel step went to the
+# horizontal branch and legacy clients scrolled sideways. The same patch makes
+# the injected wheel event carry the pointer position instead of 0,0. Apply
+# once.
+SNI_CPP="$ROOT/third_party/plasma-workspace/xembed-sni-proxy/sniproxy.cpp"
+SCROLL_PATCH="$ROOT/patches/plasma-workspace-xinm-xembedsniproxy-scroll.patch"
+if [ -f "$SNI_CPP" ] && grep -q 'orientation == QLatin1String("vertical")' "$SNI_CPP"; then
+    patch -p1 -d "$ROOT/third_party" < "$SCROLL_PATCH"
+fi
+
 export LD_LIBRARY_PATH="$QT/lib:$PREFIX/lib/x86_64-linux-gnu:$PREFIX/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 ninja -C "$BUILD" xembedsniproxy
 

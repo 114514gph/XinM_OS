@@ -235,12 +235,20 @@ if [ -x "$XEMBED_CLIENT" ] && [ -n "${tray_owner:-}" ] \
     import -window root "$SHOT_DIR/xinm-plasma-xembed.png" 2>>/tmp/xinm-import.log || true
     # Reverse path: clicking the tray icon has to reach the docked XEmbed
     # client as a synthetic button event, and the client's redraw has to be
-    # republished as a new IconPixmap.
-    click_result=$(bash "$XINM_KDE_ROOT/scripts/xembed-tray-click-test.sh" \
+    # republished as a new IconPixmap. Middle click, right click and the wheel
+    # go through SecondaryActivate, ContextMenu and Scroll and are checked in
+    # the same pass.
+    click_result=$(bash "$XINM_KDE_ROOT/scripts/xembed-tray-actions-test.sh" \
+        "$SHOT_DIR" "$SHOT_DIR/xinm-plasma-xembed.png" 2>&1 || true)
+    # Native SNI context menu: right click on the KStatusNotifierItem probe has
+    # to open the DBusMenu through Plasma's menu wrapper.
+    menu_result=$(bash "$XINM_KDE_ROOT/scripts/tray-context-menu-test.sh" \
         "$SHOT_DIR" "$SHOT_DIR/xinm-plasma-xembed.png" 2>&1 || true)
     {
-        echo "== click test =="
+        echo "== tray actions test =="
         printf '%s\n' "${click_result:-no-output}"
+        echo "== tray context menu test =="
+        printf '%s\n' "${menu_result:-no-output}"
         echo "== selection owner =="
         cat /tmp/xinm-xembed-owner.txt 2>/dev/null || true
         echo "== registered items =="

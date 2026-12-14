@@ -95,17 +95,34 @@ Host bring-up, all under `host-build/` and **not** committed:
   Xlib tray client with a purple `X` icon; the session starts the proxy two
   seconds before the panel and verifies the resulting SNI item
   (`Id=XinM XEmbed Probe`). The reverse path is verified end to end by
-  `scripts/xembed-tray-click-test.sh`: it finds the icon by pixel scan, clicks
-  it with xdotool, and requires a real button event inside the client
-  (`activated=1 ... at=1693,1047`) plus a republished `IconPixmap` (the probe
-  repaints its field `#7C3AED` -> `#A855F7`). Plasma 6.2 calls
+  `scripts/xembed-tray-actions-test.sh`: it finds the icon by pixel scan and
+  requires a real button event inside the client for every input Plasma turns
+  into an SNI call — Activate (`Button1`, plus a republished `IconPixmap` as
+  the probe repaints `#7C3AED` -> `#A855F7`), SecondaryActivate (`Button2`),
+  ContextMenu (`Button3`) and Scroll (`Button4/5`) — and each of the latter
+  three leaves a white marker in the icon's bottom row, so the republished
+  pixels are checked too. Plasma 6.2 calls
   `org.kde.StatusNotifierItem.ProvideXdgActivationToken` before every
   Activate; the 6.2.91 adaptor XML here did not declare it and every click
   logged a D-Bus error
   (`patches/plasma-workspace-xinm-xembedsniproxy-activation-token.patch`).
+  `SNIProxy::Scroll` compared the orientation against a lowercase
+  `"vertical"` while the tray sends `"Vertical"`, so every wheel step took the
+  horizontal branch and scrolled legacy clients sideways; the comparison is
+  case-insensitive now, and the injected wheel event reports the pointer
+  position instead of `0,0`
+  (`patches/plasma-workspace-xinm-xembedsniproxy-scroll.patch`).
   The systemtray QML `KSortFilterProxyModel`
   binding loop is fixed by keeping the source model in its own property
   (`patches/plasma-workspace-xinm-systemtray-model.patch`).
+  Right clicks on an SNI item with a DBusMenu did not open anything:
+  `SystemTray::showStatusNotifierContextMenu` took a `KJob*`, a type QML cannot
+  marshal here, so QML saw no such method (`TypeError: Property
+  'showStatusNotifierContextMenu' ... is not a function`). The parameter is a
+  `QObject*` now and is cast internally
+  (`patches/plasma-workspace-xinm-systemtray-context-menu.patch`);
+  `scripts/tray-context-menu-test.sh` right-clicks the SNI probe and requires a
+  new popup window.
 - Target XinM framebuffer/input/threads are **not wired**. Dolphin, Kate and
   KWin are **not built or started**. KCharSelect, KCalc and Konsole are real
   application renders, and the Plasma shell (panel + kickoff + KRunner +
@@ -125,7 +142,8 @@ rebuilds the icon-theme caches that keep KIconLoader off the slow hicolor scan;
 `scripts/build-sni-test.sh` builds the StatusNotifierItem test client;
 `scripts/build-xembedsniproxy.sh` builds the legacy XEmbed bridge and
 `scripts/build-xembed-probe.sh` builds its Xlib test client;
-`scripts/xembed-tray-click-test.sh` verifies tray-to-client activation;
+`scripts/xembed-tray-actions-test.sh` verifies tray-to-client activation,
+middle click, context menu and scrolling;
 `scripts/check-session-deps.sh` reports missing host tools and XCB runtime
 libraries before a session starts (this host resets `/usr` between rounds, and
 a missing `libxcb-damage.so.0` otherwise removes the legacy tray silently);

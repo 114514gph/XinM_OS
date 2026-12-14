@@ -1,0 +1,32 @@
+--- a/plasma-workspace/applets/systemtray/systemtray.h
++++ b/plasma-workspace/applets/systemtray/systemtray.h
+@@ -51,9 +51,16 @@
+     Q_INVOKABLE void showPlasmoidMenu(QQuickItem *appletInterface, int x, int y);
+ 
+     /**
+-     * Shows the context menu for a statusnotifieritem
++     * Shows the context menu for a statusnotifieritem.
++     *
++     * The job parameter is typed QObject* on purpose: QML cannot marshal a
++     * KJob* argument unless KJob is registered as a QML type, and this port
++     * does not ship the module that registers it. With KJob* the method was
++     * invisible to QML ("Property 'showStatusNotifierContextMenu' ...
++     * is not a function"), so every right click on a StatusNotifierItem
++     * with a DBusMenu failed to open its menu.
+      */
+-    Q_INVOKABLE void showStatusNotifierContextMenu(KJob *job, QQuickItem *statusNotifierIcon);
++    Q_INVOKABLE void showStatusNotifierContextMenu(QObject *job, QQuickItem *statusNotifierIcon);
+ 
+     /**
+      * Find out global coordinates for a popup given local MouseArea
+--- a/plasma-workspace/applets/systemtray/systemtray.cpp
++++ b/plasma-workspace/applets/systemtray/systemtray.cpp
+@@ -175,7 +175,7 @@
+     desktopMenu->popup(pos.toPoint());
+ }
+ 
+-void SystemTray::showStatusNotifierContextMenu(KJob *job, QQuickItem *statusNotifierIcon)
++void SystemTray::showStatusNotifierContextMenu(QObject *job, QQuickItem *statusNotifierIcon)
+ {
+     if (QCoreApplication::closingDown() || !statusNotifierIcon) {
+         // apparently an edge case can be triggered due to the async nature of all this

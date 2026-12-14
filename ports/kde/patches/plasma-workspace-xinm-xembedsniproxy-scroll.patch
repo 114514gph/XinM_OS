@@ -1,0 +1,64 @@
+--- a/plasma-workspace/xembed-sni-proxy/sniproxy.cpp
++++ b/plasma-workspace/xembed-sni-proxy/sniproxy.cpp
+@@ -518,7 +518,11 @@
+ 
+ void SNIProxy::Scroll(int delta, const QString &orientation)
+ {
+-    if (orientation == QLatin1String("vertical")) {
++    // The Plasma tray sends "Vertical"/"Horizontal" (capitalised, see
++    // StatusNotifierItem.qml) while this proxy compared against a lowercase
++    // literal, so every wheel step fell into the horizontal branch and scrolled
++    // legacy clients sideways. Compare case-insensitively.
++    if (orientation.compare(QLatin1String("vertical"), Qt::CaseInsensitive) == 0) {
+         sendClick(delta > 0 ? XCB_BUTTON_INDEX_4 : XCB_BUTTON_INDEX_5, 0, 0);
+     } else {
+         sendClick(delta > 0 ? 6 : 7, 0, 0);
+@@ -562,14 +566,24 @@
+ 
+     // move our window so the mouse is within its geometry
+     uint32_t configVals[2] = {0, 0};
++    // Scroll() passes 0,0 because a wheel step has no pointer position
++    // argument; the client still expects the event where the pointer is, so
++    // fill both the container position and the event root coordinates from
++    // xcb_query_pointer below.
++    int eventRootX = x;
++    int eventRootY = y;
+     const QPoint clickPoint = calculateClickPoint();
+ 
+     if (mouseButton >= XCB_BUTTON_INDEX_4) {
+         // scroll event, take pointer position
+         auto cookie = xcb_query_pointer(c, m_windowId);
+         UniqueCPointer<xcb_query_pointer_reply_t> pointer(xcb_query_pointer_reply(c, cookie, nullptr));
+-        configVals[0] = pointer->root_x;
+-        configVals[1] = pointer->root_y;
++        if (pointer) {
++            configVals[0] = pointer->root_x;
++            configVals[1] = pointer->root_y;
++            eventRootX = pointer->root_x;
++            eventRootY = pointer->root_y;
++        }
+     } else {
+         configVals[0] = static_cast<uint32_t>(x - clickPoint.x());
+         configVals[1] = static_cast<uint32_t>(y - clickPoint.y());
+@@ -591,8 +605,8 @@
+         event->time = XCB_CURRENT_TIME;
+         event->same_screen = 1;
+         event->root = DefaultRootWindow(m_x11Interface->display());
+-        event->root_x = x;
+-        event->root_y = y;
++        event->root_x = eventRootX;
++        event->root_y = eventRootY;
+         event->event_x = static_cast<int16_t>(clickPoint.x());
+         event->event_y = static_cast<int16_t>(clickPoint.y());
+         event->child = 0;
+@@ -614,8 +628,8 @@
+         event->time = XCB_CURRENT_TIME;
+         event->same_screen = 1;
+         event->root = DefaultRootWindow(m_x11Interface->display());
+-        event->root_x = x;
+-        event->root_y = y;
++        event->root_x = eventRootX;
++        event->root_y = eventRootY;
+         event->event_x = static_cast<int16_t>(clickPoint.x());
+         event->event_y = static_cast<int16_t>(clickPoint.y());
+         event->child = 0;

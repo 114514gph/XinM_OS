@@ -8,7 +8,10 @@
  * reverse path works: a click on the tray icon must reach this window as a
  * real button event. On the first left-button press the icon switches its
  * field from #7C3AED to #A855F7, so activation is visible in a screenshot as
- * well as in the log.
+ * well as in the log. Middle, right and wheel events get their own counter
+ * and a white marker in the bottom row of the icon, because Plasma maps them
+ * to SecondaryActivate, ContextMenu and Scroll and all three have to survive
+ * the SNI -> XEmbed translation.
  *
  * SPDX-License-Identifier: MIT
  */
@@ -40,6 +43,11 @@ static Atom utf8_string_atom;
 static int activated;
 static int press_count;
 
+/* Per-button counters. Index 1..7, 0 unused. Plasma's tray turns a middle
+ * click into SecondaryActivate, a right click into ContextMenu and a wheel
+ * step into Scroll; the proxy replays each of them as these button numbers. */
+static int button_seen[8];
+
 static unsigned long named_color(const char *name)
 {
     XColor color;
@@ -60,6 +68,15 @@ static void draw_icon(void)
     XFillRectangle(dpy, icon_pixmap, gc, 4, 4, TRAY_ICON_SIZE - 8, TRAY_ICON_SIZE - 8);
     XSetForeground(dpy, gc, WhitePixel(dpy, DefaultScreen(dpy)));
     XDrawString(dpy, icon_pixmap, gc, 11, 21, "X", 1);
+    /* Bottom row markers, left to right: middle click, right click, wheel.
+     * The white "X" glyph ends at y=21, so this band stays free of it and a
+     * screenshot can tell which event kinds arrived. */
+    if (button_seen[2])
+        XFillRectangle(dpy, icon_pixmap, gc, 6, 23, 5, 3);
+    if (button_seen[3])
+        XFillRectangle(dpy, icon_pixmap, gc, 13, 23, 5, 3);
+    if (button_seen[4] || button_seen[5])
+        XFillRectangle(dpy, icon_pixmap, gc, 20, 23, 5, 3);
     XFreeGC(dpy, gc);
 }
 
@@ -84,6 +101,25 @@ static void send_dock_request(Window owner)
     ev.xclient.data.l[2] = (long)win;
     XSendEvent(dpy, owner, False, NoEventMask, &ev);
     XFlush(dpy);
+}
+
+/* Repaint from the current counters. Called after every press so the panel
+ * icon shows the accumulated state. */
+static void repaint_icon(void)
+{
+    draw_icon();
+    XSetWindowBackgroundPixmap(dpy, win, icon_pixmap);
+    XClearWindow(dpy, win);
+    XFlush(dpy);
+}
+
+static void print_summary(void)
+{
+    printf("summary left=%d middle=%d right=%d wheel_up=%d wheel_down=%d "
+           "wheel_right=%d wheel_left=%d total=%d\n",
+           button_seen[1], button_seen[2], button_seen[3], button_seen[4],
+           button_seen[5], button_seen[6], button_seen[7], press_count);
+    fflush(stdout);
 }
 
 int main(int argc, char **argv)
@@ -143,6 +179,7 @@ int main(int argc, char **argv)
 
     send_dock_request(owner);
     printf("docked_window=0x%lx\n", (unsigned long)win);
+    print_summary();
     fflush(stdout);
 
     /* xembedsniproxy reparents and maps us. Just serve Expose and stay alive. */
@@ -152,19 +189,52 @@ int main(int argc, char **argv)
         if (ev.type == Expose) {
             XClearWindow(dpy, win);
         } else if (ev.type == ButtonPress) {
+            unsigned int b = ev.xbutton.button;
             press_count++;
-            if (ev.xbutton.button == Button1 && !activated) {
-                activated = 1;
-                draw_icon();
-                XSetWindowBackgroundPixmap(dpy, win, icon_pixmap);
-                XClearWindow(dpy, win);
+            if (b < 8)
+                button_seen[b]++;
+            switch (b) {
+            case Button1:
+                /* First left press flips the field colour; later ones just
+                 * count, so a stray double click cannot hide the state. */
+                if (!activated)
+                    activated = 1;
                 printf("activated=1 press_count=%d button=%u at=%d,%d\n",
-                       press_count, ev.xbutton.button, ev.xbutton.x_root, ev.xbutton.y_root);
-            } else {
-                printf("button_press=%u press_count=%d\n",
-                       ev.xbutton.button, press_count);
+                       press_count, b, ev.xbutton.x_root, ev.xbutton.y_root);
+                break;
+            case Button2:
+                printf("secondary_activate=1 press_count=%d at=%d,%d\n",
+                       press_count, ev.xbutton.x_root, ev.xbutton.y_root);
+                break;
+            case Button3:
+                printf("context_menu=1 press_count=%d at=%d,%d\n",
+                       press_count, ev.xbutton.x_root, ev.xbutton.y_root);
+                break;
+            case Button4:
+                printf("scroll=up press_count=%d at=%d,%d\n",
+                       press_count, ev.xbutton.x_root, ev.xbutton.y_root);
+                break;
+            case Button5:
+                printf("scroll=down press_count=%d at=%d,%d\n",
+                       press_count, ev.xbutton.x_root, ev.xbutton.y_root);
+                break;
+            /* Xlib only names Button1..Button5; 6/7 are the horizontal
+             * wheel steps xembedsniproxy sends for Scroll("horizontal"). */
+            case 6:
+                printf("scroll=right press_count=%d at=%d,%d\n",
+                       press_count, ev.xbutton.x_root, ev.xbutton.y_root);
+                break;
+            case 7:
+                printf("scroll=left press_count=%d at=%d,%d\n",
+                       press_count, ev.xbutton.x_root, ev.xbutton.y_root);
+                break;
+            default:
+                printf("button_press=%u press_count=%d at=%d,%d\n",
+                       b, press_count, ev.xbutton.x_root, ev.xbutton.y_root);
+                break;
             }
-            fflush(stdout);
+            repaint_icon();
+            print_summary();
         } else if (ev.type == ButtonRelease) {
             printf("button_release=%u\n", ev.xbutton.button);
             fflush(stdout);
