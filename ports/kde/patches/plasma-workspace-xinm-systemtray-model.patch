@@ -1,0 +1,39 @@
+--- a/plasma-workspace/applets/systemtray/package/contents/ui/main.qml
++++ b/plasma-workspace/applets/systemtray/package/contents/ui/main.qml
+@@ -20,6 +20,11 @@
+ ContainmentItem {
+     id: root
+ 
++    /* Keep the source model in its own property. Reading the proxy's
++     * sourceModel property from inside filterRowCallback creates a binding
++     * loop in KSortFilterProxyModel (Qt 6.8 / Plasma 6.2). */
++    readonly property var trayModel: Plasmoid.systemTrayModel
++
+     readonly property bool vertical: Plasmoid.formFactor === PlasmaCore.Types.Vertical
+ 
+     Layout.minimumWidth: vertical ? Kirigami.Units.iconSizes.small : mainLayout.implicitWidth + Kirigami.Units.smallSpacing
+@@ -47,20 +52,20 @@
+ 
+     KItemModels.KSortFilterProxyModel {
+         id: activeModel
+-        sourceModel: Plasmoid.systemTrayModel
++        sourceModel: root.trayModel
+         filterRoleName: "effectiveStatus"
+         filterRowCallback: (sourceRow, sourceParent) => {
+-            let value = sourceModel.data(sourceModel.index(sourceRow, 0, sourceParent), filterRole);
++            let value = root.trayModel.data(root.trayModel.index(sourceRow, 0, sourceParent), filterRole);
+             return value === PlasmaCore.Types.ActiveStatus;
+         }
+     }
+ 
+     KItemModels.KSortFilterProxyModel {
+         id: hiddenModel
+-        sourceModel: Plasmoid.systemTrayModel
++        sourceModel: root.trayModel
+         filterRoleName: "effectiveStatus"
+         filterRowCallback: (sourceRow, sourceParent) => {
+-            let value = sourceModel.data(sourceModel.index(sourceRow, 0, sourceParent), filterRole);
++            let value = root.trayModel.data(root.trayModel.index(sourceRow, 0, sourceParent), filterRole);
+             return value === PlasmaCore.Types.PassiveStatus
+         }
+     }

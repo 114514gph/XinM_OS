@@ -78,6 +78,45 @@ if [ -x "$PREFIX/bin/kded6" ]; then
     echo "watcher_pid=${KDED_PID:-already-running}" >>/tmp/xinm-sni-watcher.log
 fi
 
+# Legacy XEmbed tray icons. The Plasma 6 tray only speaks SNI, so apps that
+# still dock into _NET_SYSTEM_TRAY_S0 need xembedsniproxy to republish their
+# windows as StatusNotifierItems. It must claim the selection before any
+# legacy client sends SYSTEM_TRAY_REQUEST_DOCK, hence it starts before the
+# panel and before the probes below.
+XEMBED_PROXY="$PREFIX/bin/xembedsniproxy"
+XEMBED_CLIENT="$PREFIX/bin/xinm-xembed-probe"
+XEMBED_PID=""
+if [ -x "$XEMBED_PROXY" ]; then
+    QT_LOGGING_RULES="kde.xembedsniproxy.debug=true" \
+        "$XEMBED_PROXY" >/tmp/xinm-xembedsniproxy.log 2>&1 &
+    XEMBED_PID=$!
+    tray_owner=""
+    owner_wait=0
+    # KSelectionOwner claims _NET_SYSTEM_TRAY_S0 through XSetSelectionOwner;
+    # it does not create a root-window property, so xprop is the wrong probe.
+    # Ask the same Xlib call the tray client uses. Without the probe client
+    # there is nothing meaningful to wait for; do not stall the session.
+    if [ -x "$XEMBED_CLIENT" ]; then
+        for i in $(seq 1 60); do
+            check=$("$XEMBED_CLIENT" --check 2>/dev/null || true)
+            tray_owner=$(printf '%s' "$check" | sed -n 's/.*tray_owner=//p')
+            if [ -n "$tray_owner" ] && [ "$tray_owner" != "0x0" ]; then
+                owner_wait=$i
+                break
+            fi
+            if ! kill -0 "$XEMBED_PID" 2>/dev/null; then
+                break
+            fi
+            sleep 1
+        done
+    else
+        sleep 2
+        tray_owner="unchecked"
+    fi
+    echo "pid=$XEMBED_PID owner=${tray_owner:-none} waited=${owner_wait}s" \
+        > /tmp/xinm-xembed-owner.txt
+fi
+
 eval_script() {
     gdbus call --session --dest org.kde.plasmashell --object-path /PlasmaShell \
         --method org.kde.PlasmaShell.evaluateScript "'$1'" >/tmp/xinm-eval.log 2>&1 || true
@@ -151,6 +190,67 @@ if [ -x "$SNI" ]; then
         echo "pid=$SNI_PID"
         tail -5 /tmp/xinm-sni-test.log
     } > /tmp/xinm-systemtray.txt 2>&1 || true
+fi
+
+# Legacy XEmbed client. It docks into the xembedsniproxy selection owner; the
+# proxy must republish it as an SNI item with the same window title.
+XEMBED_CLIENT_PID=""
+# Start the probe only when a selection owner was actually found. If the
+# proxy died before claiming, the probe would otherwise wait 60 s for
+# nothing and delay the rest of the session.
+if [ -x "$XEMBED_CLIENT" ] && [ -n "${tray_owner:-}" ] \
+        && [ "$tray_owner" != "none" ] && [ "$tray_owner" != "0x0" ]; then
+    "$XEMBED_CLIENT" >/tmp/xinm-xembed-probe.log 2>&1 &
+    XEMBED_CLIENT_PID=$!
+    xembed_item=""
+    for i in $(seq 1 20); do
+        items=$(gdbus call --session --dest org.kde.StatusNotifierWatcher \
+            --object-path /StatusNotifierWatcher \
+            --method org.freedesktop.DBus.Properties.Get \
+            org.kde.StatusNotifierWatcher RegisteredStatusNotifierItems 2>/dev/null || true)
+        for candidate in $(printf '%s' "$items" \
+                | grep -oE ':[0-9][0-9.]*/StatusNotifierItem' || true); do
+            svc=${candidate%%/*}
+            path=/${candidate#*/}
+            title=$(gdbus call --session --dest "$svc" --object-path "$path" \
+                --method org.freedesktop.DBus.Properties.Get \
+                org.kde.StatusNotifierItem Title 2>/dev/null || true)
+            case "$title" in
+                *"XinM XEmbed Probe"*) xembed_item=$candidate; break 2 ;;
+            esac
+        done
+        sleep 1
+    done
+    sleep 5
+    import -window root "$SHOT_DIR/xinm-plasma-xembed.png" 2>>/tmp/xinm-import.log || true
+    {
+        echo "== selection owner =="
+        cat /tmp/xinm-xembed-owner.txt 2>/dev/null || true
+        echo "== registered items =="
+        gdbus call --session --dest org.kde.StatusNotifierWatcher \
+            --object-path /StatusNotifierWatcher \
+            --method org.freedesktop.DBus.Properties.Get \
+            org.kde.StatusNotifierWatcher RegisteredStatusNotifierItems 2>&1
+        echo "== xembed item =="
+        echo "item=${xembed_item:-not-found}"
+        if [ -n "$xembed_item" ]; then
+            svc=${xembed_item%%/*}
+            path=/${xembed_item#*/}
+            for prop in Id Title Category Status WindowId IconName; do
+                echo "$prop=$(gdbus call --session --dest "$svc" --object-path "$path" \
+                    --method org.freedesktop.DBus.Properties.Get \
+                    org.kde.StatusNotifierItem "$prop" 2>&1)"
+            done
+            echo "pid=$(gdbus call --session --dest org.freedesktop.DBus \
+                --object-path /org/freedesktop/DBus \
+                --method org.freedesktop.DBus.GetConnectionUnixProcessID "$svc" 2>&1)"
+        fi
+        echo "== probe log =="
+        cat /tmp/xinm-xembed-probe.log 2>/dev/null || true
+        echo "== proxy log tail =="
+        tail -10 /tmp/xinm-xembedsniproxy.log 2>/dev/null || true
+        echo "client_pid=$XEMBED_CLIENT_PID"
+    } > /tmp/xinm-xembed.txt 2>&1 || true
 fi
 
 import -window root "$SHOT_DIR/xinm-plasma-xinm.png" 2>/tmp/xinm-import.log || true
@@ -371,6 +471,8 @@ fi
 xwininfo -root -tree > /tmp/xinm-windows.txt 2>&1 || true
 
 kill "${SNI_PID:-}" 2>/dev/null || true
+kill "${XEMBED_CLIENT_PID:-}" 2>/dev/null || true
+kill "${XEMBED_PID:-}" 2>/dev/null || true
 kill "${KDED_PID:-}" 2>/dev/null || true
 kill "$PS" "$KAM" 2>/dev/null || true
 wait "$PS" 2>/dev/null || true

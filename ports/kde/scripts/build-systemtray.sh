@@ -21,6 +21,16 @@ if [ ! -f "$BUILD_DIR/build.ninja" ]; then
   echo "missing configured build tree: $BUILD_DIR" >&2
   exit 1
 fi
+
+# KSortFilterProxyModel in this version binds loop when filterRowCallback
+# reads the proxy's own sourceModel property. Apply the tracked patch once;
+# the session and the installed plasmoid both use this source tree.
+SYSTEMTRAY_QML="$ROOT/third_party/plasma-workspace/applets/systemtray/package/contents/ui/main.qml"
+SYSTEMTRAY_PATCH="$ROOT/patches/plasma-workspace-xinm-systemtray-model.patch"
+if [ -f "$SYSTEMTRAY_QML" ] && ! grep -q "root.trayModel" "$SYSTEMTRAY_QML"; then
+  patch -p1 -d "$ROOT/third_party" < "$SYSTEMTRAY_PATCH"
+fi
+
 export LD_LIBRARY_PATH="$QT_PREFIX/lib:$KF6_PREFIX/lib/x86_64-linux-gnu:$KF6_PREFIX/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 export PATH="$KF6_PREFIX/bin:$PATH"
 

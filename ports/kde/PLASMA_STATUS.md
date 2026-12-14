@@ -261,3 +261,21 @@ Plasma 桌面本体（面板 + 桌面容器 + 启动器）本轮**尚未出图**
   - `/tmp/xinm-systemtray.txt`：`IsStatusNotifierHostRegistered=(<true>,)`，`RegisteredStatusNotifierItems=(<[':1.15/StatusNotifierItem']>,)`，条目属性 `Id=xinm-sni-test`、`Title=DBus System tray test`、`IconName=xinm-sni-probe`、`Status=Active`，`GetConnectionUnixProcessID` 返回 3651（与 `xinm-sni-test` 的 pid 一致）；面板窗口 `1920x64+0+1016`。
 - 边界情况：`xinm-sni-test` 自己会建一个 “System Tray Main Window”，截图前用 `xdotool windowunmap` 隐藏，只保留托盘图标；kded6 由 DBus 服务文件按需激活，重复启动会被单例挡住，脚本用 `Peer.Ping` 判断而不是无脑再起一个；会话结束时清掉 `SNI_PID`/`KDED_PID`。
 - 仍未完成：`xembedsniproxy` 未构建，走 XEmbed 协议的老应用托盘图标仍不会显示；托盘里 klipper/通知/设备条目的图标在 XinM 主题下呈深色剪影（主题缺对应图标名，功能不受影响）；系统托盘的配置界面（KCM）未构建；Steam 自身的托盘图标尚未验证。
+
+## 2026-12-14 进展：（本轮）xembedsniproxy 接入，旧式 XEmbed 托盘图标真实上屏
+
+- 缺口定位：原生 systemtray 只实现 StatusNotifierItem；旧式应用（Qt5 XEmbed 托盘、GTK2、xchat/pidgin/tuxguitar 等）仍通过 `_NET_SYSTEM_TRAY_S0` + `SYSTEM_TRAY_REQUEST_DOCK` 注册。上一轮明确记录 `xembedsniproxy` 未构建，这类图标完全不可见。本轮把它作为独立桥接层接入，不改动 tray 容器和 SNI watcher。
+- 构建：新增 `scripts/build-xembedsniproxy.sh`，在既有 `build-persist/plasma-workspace` 里编译 `xembedsniproxy` 目标并只执行 `xembed-sni-proxy/cmake_install.cmake`。产物 `$PREFIX/bin/xembedsniproxy`（3,897,904 B）与 `etc/xdg/autostart/xembedsniproxy.desktop`、`lib/systemd/user/plasma-xembedsniproxy.service`。依赖：`libxcb-xfixes0-dev`、`damage`、`composite`、`randr`、`shm`、`util`、`image`、`libxtst-dev`、`libx11-xcb-dev`，运行时还要 `libxcb-res0`；脚本在 `ldd` 发现缺失库时直接列出包名并非零退出。
+- 测试客户端：新增 `tools/xembed-probe/xembed-probe.c` 与 `scripts/build-xembed-probe.sh`，编译 `$PREFIX/bin/xinm-xembed-probe`（17,296 B）。它是一个最小 Xlib 托盘客户端：`XGetSelectionOwner(_NET_SYSTEM_TRAY_S0)` → 创建 32×32 窗口 → 发送 `SYSTEM_TRAY_REQUEST_DOCK` → 等待 `XEMBED_EMBEDDED_NOTIFY`；带 `--check` 模式时只查询选择拥有人并立即退出，供会话脚本做真实就绪判断。
+- 会话接线：`scripts/xinm-plasma-session.sh` 在 watcher 就绪后、创建面板之前启动 `xembedsniproxy`。就绪判断不能用 `xprop -root _NET_SYSTEM_TRAY_S0`：`KSelectionOwner` 只调用 `XSetSelectionOwner`，不会在根窗口写属性，首轮因此空等 60 秒并记录 `owner=none`（实际代理已可用）。改为循环调用 `xinm-xembed-probe --check`，用与真实客户端相同的 `XGetSelectionOwner` 判断；本轮最终会话记录 `owner=0xc0000c waited=2s`。
+- 两个真实缺陷（均本轮修复）：
+  1. **错误的就绪探针**：见上。`xprop` 永远返回空，导致每轮会话固定浪费 60 秒；探测客户端找到的 owner 却是 `0xa0000c`。现在会话用 `XGetSelectionOwner`，代理启动约 2 秒后即建面板。
+  2. **纯色 XEmbed 图标被启发式蒙版吃掉**：代理的 `convertFromNative()` 对 24 位窗口做 `createHeuristicMask()`，首版探针整块 `#7C3AED` 背景被当成透明，托盘里只剩一个白色 `X`。改为 `#4C1D95` 外框 + `#7C3AED` 内场 + 白色 `X`，让外框被蒙版剔除、内场保留；截图里变成可辨认的紫色方块 `X`。
+- QML 自查：systemtray 的 `main.qml` 在 `filterRowCallback` 里读取代理自身的 `sourceModel`，Qt 6.8 / Plasma 6.2 报 4 次 `KSortFilterProxyModel: Binding loop detected for property "sourceModel"`。改为根对象上的独立 `readonly property var trayModel: Plasmoid.systemTrayModel`，两个代理和回调都通过 `root.trayModel` 访问；补丁 `patches/plasma-workspace-xinm-systemtray-model.patch`，`build-systemtray.sh` 在源码未打补丁时自动应用。本轮最终会话该条警告计数从 4 降为 0。
+- 实拍验证（Xvfb 1920×1080、软件渲染、`EXIT=0`，本轮最终会话）：
+  - `docs/screenshots/plasma-xembed-tray.png`：整桌面，面板右侧同时有 SNI 测试条目和 XEmbed 桥接条目；
+  - `docs/screenshots/plasma-xembed-tray-panel.png`：面板局部 4×，从左到右为展开按钮、`>_` SNI 测试条目、紫色 `X` XEmbed 条目、剪贴板、通知、设备、`11:25` 时钟；
+  - `/tmp/xinm-xembed.txt`：`RegisteredStatusNotifierItems=(<[':1.16/StatusNotifierItem', ':1.26/StatusNotifierItem']>,)`，其中 `:1.26` 为 `Id/Title=XinM XEmbed Probe`、`Category=ApplicationStatus`、`Status=Active`、`WindowId=14680065`、`pid=uint32 5040`（与探针进程一致）；代理只提供 `IconPixmap`，没有 `IconName`，查询 `IconName` 返回 `UnknownProperty` 属预期；
+  - `/tmp/xinm-xembedsniproxy.log`：`starting` → `Manager selection claimed` → `trying to dock window 14680065` → `adding damage watch`，无 warning/error；
+  - `/tmp/xinm-plasmashell.log`：`TypeError/ReferenceError` 计数 0；systemtray `sourceModel` 绑定循环 0；仅剩 desktopcontainment 的 `minimumWidth` 循环 1 条，与托盘无关。
+- 仍未完成：系统托盘 KCM 未构建；XEmbed 图标的点击/右键激活链只完成了代理侧 `Activate`/`ContextMenu` 实现验证，未做面板点击回灌测试；托盘里 klipper/通知/设备图标在 XinM 主题下仍是深色剪影；KWin 未构建；Konsole 其余目标与 Steam 账号/支付硬边界不变。

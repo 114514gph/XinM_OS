@@ -88,6 +88,15 @@ Host bring-up, all under `host-build/` and **not** committed:
   instead of the earlier `org.xinm.status` placeholder, and
   `scripts/build-sni-test.sh` provides a real StatusNotifierItem client
   (`xinm-sni-test`) used to verify item registration during the Xvfb session.
+- Legacy XEmbed icons are bridged too: `scripts/build-xembedsniproxy.sh`
+  builds and installs the plasma-workspace `xembedsniproxy`, which claims
+  `_NET_SYSTEM_TRAY_S0` and republishes docked windows as SNI items.
+  `scripts/build-xembed-probe.sh` builds `xinm-xembed-probe`, a minimal
+  Xlib tray client with a purple `X` icon; the session starts the proxy two
+  seconds before the panel and verifies the resulting SNI item
+  (`Id=XinM XEmbed Probe`). The systemtray QML `KSortFilterProxyModel`
+  binding loop is fixed by keeping the source model in its own property
+  (`patches/plasma-workspace-xinm-systemtray-model.patch`).
 - Target XinM framebuffer/input/threads are **not wired**. Dolphin, Kate and
   KWin are **not built or started**. KCharSelect, KCalc and Konsole are real
   application renders, and the Plasma shell (panel + kickoff + KRunner +
@@ -105,6 +114,8 @@ frameworks Konsole needs, in four concurrent waves; `scripts/build-kcharselect.s
 rebuilds the icon-theme caches that keep KIconLoader off the slow hicolor scan;
 `scripts/build-systemtray.sh` builds the tray applets and watcher, and
 `scripts/build-sni-test.sh` builds the StatusNotifierItem test client;
+`scripts/build-xembedsniproxy.sh` builds the legacy XEmbed bridge and
+`scripts/build-xembed-probe.sh` builds its Xlib test client;
 `scripts/run-qpa-app.sh` renders an application frame to PNG through the QPA;
 `scripts/package-kde-stage.sh` assembles a release ZIP.
 
