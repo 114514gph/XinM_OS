@@ -88,6 +88,15 @@ Host bring-up, all under `host-build/` and **not** committed:
   instead of the earlier `org.xinm.status` placeholder, and
   `scripts/build-sni-test.sh` provides a real StatusNotifierItem client
   (`xinm-sni-test`) used to verify item registration during the Xvfb session.
+- Notifications are hosted by the tray again: `scripts/build-notifications.sh`
+  builds the `org.kde.plasma.notifications` applet plug-in, which is what
+  registers the `org.kde.plasma.private.notifications` QML module at load time
+  (without it the tray item only showed
+  `module "org.kde.plasma.private.notifications" is not installed` and
+  plasmashell never became the `org.freedesktop.Notifications` server). The
+  script also applies two QML patches: null guards in `global/Globals.qml` and
+  a non-looping toast body width in `delegates/DelegatePopup.qml`, and it
+  refuses to finish when a dependency of the installed plug-in is unresolved.
 - Legacy XEmbed icons are bridged too: `scripts/build-xembedsniproxy.sh`
   builds and installs the plasma-workspace `xembedsniproxy`, which claims
   `_NET_SYSTEM_TRAY_S0` and republishes docked windows as SNI items.
@@ -160,6 +169,13 @@ included, into a silent no-op;
 `scripts/build-xembed-probe.sh` builds its Xlib test client;
 `scripts/xembed-tray-actions-test.sh` verifies tray-to-client activation,
 middle click, context menu and scrolling;
+`scripts/tray-expander-test.sh` clicks the tray expander (located from the clock
+glyphs, since the chevron is drawn in the panel foreground colour) and requires
+a real popup to appear above the panel and to close again on a second click;
+`scripts/notifications-test.sh` checks that `org.freedesktop.Notifications` is
+answered by Plasma, then sends a toast with `notify-send` and verifies it by
+pixel bounding box, because the applet can be present yet fail to host the
+server;
 `scripts/check-session-deps.sh` reports missing host tools and XCB runtime
 libraries before a session starts (this host resets `/usr` between rounds, and
 a missing `libxcb-damage.so.0` otherwise removes the legacy tray silently);

@@ -335,3 +335,21 @@ Plasma 桌面本体（面板 + 桌面容器 + 启动器）本轮**尚未出图**
   - KRunner：`visible=20971544 name=KRunner geometry=WINDOW=20971544 X=694 Y=300 WIDTH=532 HEIGHT=80`，键入 `chrom` 后结果里出现 `Applications ▸ Chromium Browser`；`/tmp/run-final2.log` 里 `Could not find any platform plugin` 为 0 条；
   - 截图：`docs/screenshots/plasma-xembed-tray.png`、`plasma-xembed-activated.png`、`plasma-xembed-activated-icon.png`、`plasma-xembed-actions.png`、`plasma-xembed-markers.png`、`plasma-tray-sni-menu.png`、`plasma-tray-sni-menu-crop.png`、`plasma-krunner.png`、`plasma-krunner-query.png`。
 - 仍未完成：系统托盘 KCM 未构建；KWin 未构建；Konsole 仍只构建 `konsole` 主目标；klipper/通知/设备条目图标在 XinM 主题下仍是深色剪影；Steam 登录/购买/下载仍受账号与支付凭据硬边界限制。
+
+## 2026-12-15 进展（第二轮）：补上通知 applet，顺带验证托盘展开弹窗
+
+- 起点：上一轮清理完托盘右键 TypeError 后，托盘里那枚「深色铃铛」其实不是图标，而是加载失败留下的错误通知。整桌截图里能看到 `Sorry! There was an error loading Notifications … module "org.kde.plasma.private.notifications" is not installed`。
+- 真因：`org.kde.plasma.private.notifications` 不是独立的 QML 模块目录，而是 C++ applet 插件 `org.kde.plasma.notifications` 在构造时用 `qmlRegisterType` 注册的（`notificationapplet.cpp:51-66`）。这个前缀从来没编过该插件，`lib/x86_64-linux-gnu/plasma/applets/` 整个目录都不存在，所以 QML 包在、模块却永远找不到；plasmashell 也因此没能成为 `org.freedesktop.Notifications` 服务端，`notify-send` 直接没有接收方。
+- 构建：该 applet 用 `qt_generate_wayland_protocol_client_sources`，构建树里 `Wayland_DATADIR` 当时为空，ninja 的依赖写成绝对路径 `/wayland.xml`。装 `libwayland-dev` `wayland-protocols`（补回 `wayland-scanner` 与 `/usr/share/wayland/wayland.xml`）后重跑 cmake 配置，`org.kde.plasma.notifications.so` 68 步链接完成。新增 `scripts/build-notifications.sh`：打补丁 → `ninja` → 用 `applets/notifications/cmake_install.cmake` 安装（不用全局 install，避免再拉进需要 wayland-scanner 的无关目标）→ 同步 `libnotificationmanager.so.6.2.91` → 校验 `ldd` 无 `not found` 且安装副本带两处 QML 修补。
+- 顺带修的两个真实缺陷（都在 `patches/plasma-workspace-xinm-notifications-globals-guards.patch`、`…-toast-width.patch`）：
+  - `Globals.qml:130` 只判了 `!plasmoid`，`:260` 直接把 `newPlasmoidItems[0].plasmoid` 解引用。单例在第一个 plasmoid 注册前就存在、托盘重建时又会短暂清空，于是每场都会抛 `Cannot read property 'screenGeometry' of null` 与 `Cannot read property 'plasmoid' of undefined`。补 `!plasmoid.containment` 判空、`plasmoid.containment &&` 短路，以及空列表返回 null。另外 `ratePlasmoids()` 里 `if (!plasmoidItem || plasmoidItem.plasmoid) return 0;` 是反的条件（下面立刻要用 `plasmoidItem.plasmoid`），改成 `!plasmoidItem.plasmoid`。
+  - 吐司正文 `DelegatePopup.qml` 把宽度绑到 `scroll.contentItem.width`，而 ScrollView 的视口宽度又随滚动条可见性变化，滚动条可见性取决于正文高度，正文高度取决于宽度——每条通知都刷一条 `QML Body: Binding loop detected for property "width"`。改绑 `scroll.width`（由布局决定，不依赖内容），绑定循环消失且正文换行正常。
+- 新增两个自检脚本，避免「看着正常」蒙混：
+  - `scripts/notifications-test.sh`：先查 `org.freedesktop.Notifications.GetServerInformation` 是否由 Plasma 应答，再 `notify-send` 一条，按亮像素包围盒判断吐司真的画出来了（Plasma 默认把吐司放右下角，不再假设右上角），并统计 plasmashell 日志里模块缺失报错的条数。
+  - `scripts/tray-expander-test.sh`：展开按钮从来没有被点过。它画在托盘最右、时钟左侧，是个前景色 chevron（紫色扫描扫不到），所以先按右半屏亮像素簇定位时钟，再左移 13px 得到箭头中心；点击后用「面板以上区域的像素差」判断弹窗是否打开（Plasma 的 AppletPopup 窗口在启动时就已存在，按窗口 id 差值会漏判），打开后再次点击同一位置确认能收起。
+- 实拍验证（Xvfb 1920×1080、软件渲染、`EXIT=0`）：
+  - 通知：`server_information=('Plasma', 'KDE', '6.2.91', '1.2')`、`module_missing_errors=0`、`toast_light_pixels=542`、`toast_bbox=1555,936..1868,967`、`status=notification-shown`；
+  - 展开弹窗：`chevron_candidate=1851,1048`、`changed_pixels=2127 bbox=(1468,564,1912,1016)`、`popup_light_pixels=106`、再次点击后 `changed_pixels_after_toggle=780`、`status=popup-open-and-closes`；
+  - 整场 QML 审计：`typeerror=0`、`referenceerror=0`、`bindingloop=1`（只剩 desktopcontainment 的 `minimumWidth`，与本轮无关）；修前同一流程是 2 条 TypeError + 2 条绑定循环；
+  - 截图：`docs/screenshots/plasma-notifications.png`、`plasma-notifications-crop.png`、`plasma-tray-expander.png`、`plasma-tray-expander-crop.png`，并刷新 `plasma-systemtray.png`。
+- 仍未完成：展开弹窗沿用上游 `Layout.minimumHeight: gridUnit * 24`，只有一个隐藏条目时也是一块 444×452 的空板，需要按行列数收窄；面板里的 symbolic 图标（铃铛、展开箭头、设备）仍是深色剪影，在深紫面板上几乎看不清；系统托盘 KCM、KWin、Konsole 其余目标、Steam 登录/购买仍未动。

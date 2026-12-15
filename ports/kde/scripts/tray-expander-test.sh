@@ -1,0 +1,299 @@
+#!/bin/bash
+# Verify the system tray expander ("show hidden icons") popup.
+#
+# The tray items themselves are covered by xembed-tray-actions-test.sh and
+# tray-context-menu-test.sh. The expander is a different code path: it toggles
+# systemTrayState.expanded, which maps Plasma's own AppletPopup with a second,
+# hidden-items view of every item. A broken popup still leaves a perfectly
+# normal looking button.
+#
+# Window bookkeeping is useless here: Plasma creates the popup window lazily but
+# keeps it in the tree, so a mapped popup does not necessarily show up as a new
+# window id. The check is therefore pixel based: the desktop is captured before
+# and after the click and the popup has to produce a large changed region above
+# the panel together with icon-shaped light glyphs on the popup surface.
+#
+# The expander is rendered before the StatusNotifierItems, so the leftmost
+# purple cluster in the panel band is tried first; the next candidate is only
+# used when the first click changes nothing.
+#
+# usage: tray-expander-test.sh SHOT_DIR [SCREENSHOT]
+set -uo pipefail
+
+SHOT_DIR=${1:?usage: tray-expander-test.sh SHOT_DIR [SCREENSHOT]}
+SHOT=${2:-$SHOT_DIR/xinm-plasma-xinm.png}
+BEFORE_SHOT=/tmp/xinm-expander-before.png
+AFTER_SHOT=/tmp/xinm-expander-after.png
+POPUP_SHOT="$SHOT_DIR/xinm-plasma-tray-expander.png"
+POPUP_CROP="$SHOT_DIR/xinm-plasma-tray-expander-crop.png"
+XDOTOOL_LOG=/tmp/xinm-xdotool.log
+
+if ! command -v xdotool >/dev/null 2>&1; then
+    echo "status=skipped reason=xdotool-missing"
+    exit 0
+fi
+if ! command -v import >/dev/null 2>&1; then
+    echo "status=skipped reason=imagemagick-missing"
+    exit 0
+fi
+if ! python3 -c 'import PIL' >/dev/null 2>&1; then
+    echo "status=skipped reason=pillow-missing"
+    exit 0
+fi
+if [ ! -r "$SHOT" ]; then
+    echo "status=skipped reason=screenshot-missing shot=$SHOT"
+    exit 0
+fi
+
+# Candidate centres, leftmost first.
+CANDIDATES=$(python3 - "$SHOT" <<'PY'
+import sys
+from PIL import Image
+
+img = Image.open(sys.argv[1]).convert("RGB")
+w, h = img.size
+x0 = 120
+y0 = max(0, h - 80)
+by_x = {}
+for y in range(y0, h):
+    for x in range(x0, w):
+        r, g, b = img.getpixel((x, y))
+        if 100 <= r <= 150 and 35 <= g <= 85 and b >= 200:
+            by_x.setdefault(x, []).append(y)
+if not by_x:
+    print("none")
+    sys.exit(0)
+
+clusters, run = [], []
+for x in sorted(by_x):
+    if run and x - run[-1] > 4:
+        clusters.append(run)
+        run = []
+    run.append(x)
+if run:
+    clusters.append(run)
+
+valid = []
+for cols in clusters:
+    pixels = sum(len(by_x[x]) for x in cols)
+    width = cols[-1] - cols[0]
+    if pixels >= 40 and 8 <= width <= 48:
+        ys = [y for x in cols for y in by_x[x]]
+        valid.append(((cols[0] + cols[-1]) // 2, int(sum(ys) / len(ys))))
+print(" ".join(f"{cx},{cy}" for cx, cy in sorted(valid)) or "none")
+PY
+)
+
+if [ -z "$CANDIDATES" ] || [ "$CANDIDATES" = "none" ]; then
+    echo "status=failed reason=no-tray-cluster shot=$SHOT"
+    exit 1
+fi
+echo "candidates=$(printf '%s' "$CANDIDATES" | tr ' ' '/')"
+
+# Any leftover popup or menu from the earlier tray tests would swallow the first
+# click and turn this into a false negative.
+xdotool mousemove 900 400 click 1 2>>"$XDOTOOL_LOG" || true
+sleep 1
+xdotool key Escape 2>>"$XDOTOOL_LOG" || true
+sleep 1
+
+geometry_info=$(python3 - <<'PY'
+import re
+import subprocess
+
+# The panel is the full-width strip glued to the bottom edge. Ask X for the
+# real window geometry instead of guessing from wallpaper colours: an earlier
+# attempt locked onto the wallpaper gradient and cropped the popup away.
+try:
+    tree = subprocess.run(["xwininfo", "-root", "-tree"], capture_output=True,
+                          text=True, timeout=20).stdout
+    screen = subprocess.run(["xdotool", "getdisplaygeometry"], capture_output=True,
+                            text=True, timeout=10).stdout.split()
+    screen_w, screen_h = int(screen[0]), int(screen[1])
+except Exception:
+    print("0 0 0")
+    raise SystemExit(0)
+
+pattern = re.compile(r"\s(\d+)x(\d+)\+(-?\d+)\+(-?\d+)\s+\+(-?\d+)\+(-?\d+)")
+top = height = 0
+for line in tree.splitlines():
+    m = pattern.search(line)
+    if not m:
+        continue
+    w, h, x, y = (int(m.group(i)) for i in range(1, 5))
+    if x == 0 and w >= screen_w - 4 and 20 <= h <= 200 and abs((y + h) - screen_h) <= 2:
+        if y >= top:
+            top, height = y, h
+print(top, height, screen_w)
+PY
+)
+read -r panel_top panel_height screen_w <<<"$geometry_info"
+panel_top=${panel_top:-0}
+panel_height=${panel_height:-0}
+screen_w=${screen_w:-0}
+echo "panel_top=$panel_top panel_height=$panel_height screen_w=$screen_w"
+
+# The expander itself draws the panel foreground (an arrow-up chevron), which
+# the purple scan above cannot see. It always sits immediately left of the
+# rightmost widget (our clock), so derive its centre from the clock glyphs.
+clock_left=$(python3 - "$SHOT" "$panel_top" "$panel_height" <<'PY'
+import sys
+from PIL import Image
+
+shot, top, height = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
+img = Image.open(shot).convert("RGB")
+w, h = img.size
+if top <= 0 or height <= 0:
+    print(0)
+    raise SystemExit(0)
+cols = {}
+for y in range(top, min(h, top + height)):
+    for x in range(w // 2, w):
+        r, g, b = img.getpixel((x, y))
+        if r + g + b >= 560 and b >= 180:
+            cols.setdefault(x, []).append(y)
+xs = sorted(cols)
+clusters, run = [], []
+for x in xs:
+    if run and x - run[-1] > 6:
+        clusters.append(run)
+        run = []
+    run.append(x)
+if run:
+    clusters.append(run)
+candidates = [c for c in clusters if c[-1] - c[0] >= 30]
+print(candidates[-1][0] if candidates else 0)
+PY
+)
+if [ "${clock_left:-0}" -gt 0 ]; then
+    chevron_x=$(( clock_left - 13 ))
+    chevron_y=$(( panel_top + panel_height / 2 ))
+    echo "chevron_candidate=${chevron_x},${chevron_y}"
+    CANDIDATES="${chevron_x},${chevron_y} $CANDIDATES"
+fi
+
+expander_at=""
+diff_pixels=0
+attempts=0
+for candidate in $CANDIDATES; do
+    attempts=$((attempts + 1))
+    [ "$attempts" -gt 3 ] && break
+    cx=${candidate%%,*}
+    cy=${candidate#*,}
+    echo "attempt=${attempts} at=${cx},${cy}"
+
+    import -window root "$BEFORE_SHOT" 2>>/tmp/xinm-import.log || true
+    xdotool mousemove "$cx" "$cy" click 1 2>>"$XDOTOOL_LOG" || true
+    sleep 2
+    import -window root "$AFTER_SHOT" 2>>/tmp/xinm-import.log || true
+
+    diff_info=$(python3 - "$BEFORE_SHOT" "$AFTER_SHOT" "$panel_top" <<'PY'
+import sys
+from PIL import Image, ImageChops
+
+before = Image.open(sys.argv[1]).convert("RGB")
+after = Image.open(sys.argv[2]).convert("RGB")
+panel_top = int(sys.argv[3])
+# Only the desktop area counts: the panel redraws itself whenever an item is
+# hovered, which would otherwise mask a popup that never opened.
+w, h = before.size
+area_before = before.crop((0, 0, w, min(panel_top, h)))
+area_after = after.crop((0, 0, w, min(panel_top, h)))
+diff = ImageChops.difference(area_before, area_after).convert("L")
+mask = diff.point(lambda v: 255 if v > 24 else 0)
+pixels = sum(1 for v in mask.getdata() if v)
+box = mask.getbbox()
+print(pixels, box or "-")
+PY
+)
+    read -r diff_pixels bbox <<<"$diff_info"
+    echo "changed_pixels=${diff_pixels:-0} bbox=${bbox:--}"
+    if [ "${diff_pixels:-0}" -ge 2000 ]; then
+        expander_at="$cx,$cy"
+        break
+    fi
+    xdotool key Escape 2>>"$XDOTOOL_LOG" || true
+    sleep 1
+done
+
+if [ -z "$expander_at" ]; then
+    echo "status=failed reason=no-popup-pixels attempts=$attempts"
+    exit 1
+fi
+
+echo "expander_at=$expander_at"
+cp "$AFTER_SHOT" "$POPUP_SHOT" 2>/dev/null || true
+
+# Crop the changed region (plus a small margin) for eyeballing.
+crop=$(python3 - "$AFTER_SHOT" "$bbox" <<'PY'
+import sys
+from PIL import Image
+
+img = Image.open(sys.argv[1])
+raw = sys.argv[2]
+try:
+    x0, y0, x1, y1 = [int(v) for v in raw.strip("()").split(",")]
+except Exception:
+    print("0 0 %d %d" % img.size)
+    raise SystemExit(0)
+pad = 8
+print(max(0, x0 - pad), max(0, y0 - pad),
+      min(img.size[0], x1 + pad) - max(0, x0 - pad),
+      min(img.size[1], y1 + pad) - max(0, y0 - pad))
+PY
+)
+set -- $crop
+convert "$AFTER_SHOT" -crop "${3}x${4}+${1}+${2}" +repage -scale 200% \
+    "$POPUP_CROP" 2>>/tmp/xinm-import.log || true
+
+# The popup must draw its own surface and glyphs, not just re-expose wallpaper.
+counts=$(python3 - "$AFTER_SHOT" "$crop" <<'PY'
+import sys
+from PIL import Image
+
+img = Image.open(sys.argv[1]).convert("RGB")
+x, y, w, h = [int(v) for v in sys.argv[2].split()]
+img_w, img_h = img.size
+light = purple = 0
+for py in range(max(0, y), min(img_h, y + h)):
+    for px in range(max(0, x), min(img_w, x + w)):
+        r, g, b = img.getpixel((px, py))
+        if r + g + b >= 560 and b >= 180:
+            light += 1
+        if 90 <= r <= 190 and 35 <= g <= 120 and b >= 185:
+            purple += 1
+print(light, purple)
+PY
+)
+read -r light purple <<<"$counts"
+echo "popup_light_pixels=${light:-0} popup_purple_pixels=${purple:-0}"
+
+if [ "${light:-0}" -lt 60 ]; then
+    xdotool key Escape 2>>"$XDOTOOL_LOG" || true
+    echo "status=failed reason=popup-has-no-glyphs light=${light:-0}"
+    exit 1
+fi
+
+# Escape is not delivered to a Plasma popup that never got keyboard focus in
+# this session, so close it the way a user would: click the same chevron again.
+ex=${expander_at%%,*}
+ey=${expander_at#*,}
+xdotool mousemove "$ex" "$ey" click 1 2>>"$XDOTOOL_LOG" || true
+sleep 2
+import -window root /tmp/xinm-expander-closed.png 2>>/tmp/xinm-import.log || true
+closed_diff=$(python3 - /tmp/xinm-expander-closed.png "$BEFORE_SHOT" <<'PY'
+import sys
+from PIL import Image, ImageChops
+
+a = Image.open(sys.argv[1]).convert("RGB")
+b = Image.open(sys.argv[2]).convert("RGB")
+diff = ImageChops.difference(a, b).convert("L").point(lambda v: 255 if v > 24 else 0)
+print(sum(1 for v in diff.getdata() if v))
+PY
+)
+echo "changed_pixels_after_toggle=${closed_diff:-unknown}"
+if [ "${closed_diff:-99999}" -ge 1200 ]; then
+    echo "status=failed reason=popup-wont-close changed=${closed_diff:-unknown}"
+    exit 1
+fi
+echo "status=popup-open-and-closes"

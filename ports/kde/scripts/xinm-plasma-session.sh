@@ -244,11 +244,18 @@ if [ -x "$XEMBED_CLIENT" ] && [ -n "${tray_owner:-}" ] \
     # to open the DBusMenu through Plasma's menu wrapper.
     menu_result=$(bash "$XINM_KDE_ROOT/scripts/tray-context-menu-test.sh" \
         "$SHOT_DIR" "$SHOT_DIR/xinm-plasma-xembed.png" 2>&1 || true)
+    # The expander ("…") opens Plasma's own popup with a second view of the
+    # items. It is a different code path from the items in the panel and had
+    # never been exercised.
+    expander_result=$(bash "$XINM_KDE_ROOT/scripts/tray-expander-test.sh" \
+        "$SHOT_DIR" "$SHOT_DIR/xinm-plasma-xembed.png" 2>&1 || true)
     {
         echo "== tray actions test =="
         printf '%s\n' "${click_result:-no-output}"
         echo "== tray context menu test =="
         printf '%s\n' "${menu_result:-no-output}"
+        echo "== tray expander test =="
+        printf '%s\n' "${expander_result:-no-output}"
         echo "== selection owner =="
         cat /tmp/xinm-xembed-owner.txt 2>/dev/null || true
         echo "== registered items =="
@@ -277,6 +284,15 @@ if [ -x "$XEMBED_CLIENT" ] && [ -n "${tray_owner:-}" ] \
         echo "client_pid=$XEMBED_CLIENT_PID"
     } > /tmp/xinm-xembed.txt 2>&1 || true
 fi
+
+# The notification applet is hosted by the tray and it is what makes
+# plasmashell the org.freedesktop.Notifications server, so it gets a real
+# notify-send round trip instead of just a screenshot.
+notify_result=$(bash "$XINM_KDE_ROOT/scripts/notifications-test.sh" "$SHOT_DIR" 2>&1 || true)
+{
+    echo "== notifications test =="
+    printf '%s\n' "${notify_result:-no-output}"
+} > /tmp/xinm-notifications.txt 2>&1 || true
 
 import -window root "$SHOT_DIR/xinm-plasma-xinm.png" 2>/tmp/xinm-import.log || true
 

@@ -1,0 +1,48 @@
+--- a/plasma-workspace/applets/notifications/package/contents/ui/global/Globals.qml
++++ b/plasma-workspace/applets/notifications/package/contents/ui/global/Globals.qml
+@@ -121,7 +121,10 @@
+     }
+ 
+     readonly property rect screenRect: {
+-        if (!plasmoid) {
++        // The singleton is created before the first plasmoid registers with
++        // it, and `plasmoid.containment` stays null for a moment after that.
++        // Both cases used to hit containment.screenGeometry on null.
++        if (!plasmoid || !plasmoid.containment) {
+             return Qt.rect(0, 0, -1, -1);
+         }
+ 
+@@ -203,7 +206,10 @@
+     // Sorts plasmoids based on a heuristic to find a suitable plasmoid to follow when placing popups
+     function ratePlasmoids() {
+         var plasmoidScore = function(plasmoidItem) {
+-            if (!plasmoidItem || plasmoidItem.plasmoid) {
++            // Items are registered before Plasma attaches a Plasmoid, and the
++            // attachment can disappear again on teardown; skip those, they
++            // cannot contribute a score and `plasmoid` below would be null.
++            if (!plasmoidItem || !plasmoidItem.plasmoid) {
+                 return 0;
+             }
+ 
+@@ -235,7 +241,7 @@
+             }
+ 
+             // Prefer plasmoids on primary screen
+-            if (plasmoid && plasmoid.containment.screen === 0) {
++            if (plasmoid && plasmoid.containment && plasmoid.containment.screen === 0) {
+                 ++score;
+             }
+ 
+@@ -256,8 +262,10 @@
+             }
+         });
+         globals.plasmoidItems = newPlasmoidItems;
+-        globals.plasmoidItem = newPlasmoidItems[0];
+-        globals.plasmoid = globals.plasmoidItem.plasmoid;
++        // With no candidates left (all plasmoids torn down) the element does
++        // not exist and reading .plasmoid threw once per unload.
++        globals.plasmoidItem = newPlasmoidItems.length > 0 ? newPlasmoidItems[0] : null;
++        globals.plasmoid = globals.plasmoidItem ? globals.plasmoidItem.plasmoid : null;
+     }
+ 
+     function checkInhibition() {

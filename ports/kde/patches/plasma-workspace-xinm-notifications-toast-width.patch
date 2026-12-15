@@ -1,0 +1,17 @@
+--- a/plasma-workspace/applets/notifications/package/contents/ui/delegates/DelegatePopup.qml
++++ b/plasma-workspace/applets/notifications/package/contents/ui/delegates/DelegatePopup.qml
+@@ -133,7 +133,13 @@
+ 
+             Components.Body {
+                 id: bodyLabel
+-                width: scroll.contentItem.width
++                // contentItem.width comes from the item it contains and
++                // availableWidth comes from the viewport, but the viewport
++                // width of a ScrollView shrinks with the scrollbar, whose
++                // visibility depends on this label's height: both bindings
++                // closed a loop. The ScrollView itself is sized by the layout
++                // and does not depend on its content.
++                width: scroll.width
+                 modelInterface: delegateRoot.modelInterface
+             }
+         }
