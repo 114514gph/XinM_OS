@@ -27,16 +27,11 @@ install -Dm644 "$COLORSCHEME" "$PREFIX/share/color-schemes/XinMPurple.colors"
 if [ -d "$PREFIX/share/plasma/desktoptheme/XinM" ]; then
     install -Dm644 "$ROOT/assets/desktoptheme/XinM/colors" "$PREFIX/share/plasma/desktoptheme/XinM/colors"
 fi
-cat > "$CONFIG/kdeglobals" <<'EOF'
-[General]
-ColorScheme=XinMPurple
-
-[Icons]
-Theme=XinM
-
-[KDE]
-SingleClick=true
-EOF
+# kdeglobals must carry the [Colors:*] sections, not just ColorScheme=<name>:
+# Qt's built-in KDE theme (QKdeTheme) cannot resolve a scheme name against
+# share/color-schemes and silently falls back to a light palette, which paints
+# black headings and black symbolic icons on the dark purple surfaces.
+bash "$ROOT/scripts/xinm-write-kdeglobals.sh" "$COLORSCHEME" "$CONFIG/kdeglobals" XinM
 
 cat > "$CONFIG/plasmarc" <<'EOF'
 [Theme]

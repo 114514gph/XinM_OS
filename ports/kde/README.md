@@ -143,6 +143,24 @@ Host bring-up, all under `host-build/` and **not** committed:
   (`patches/plasma-workspace-xinm-systemtray-stale-job.patch`). The session
   script audits the whole `plasmashell` log at the end and writes
   `/tmp/xinm-qml-audit.txt` instead of only grepping inside a test window.
+- The dark purple palette reaches every toolkit layer through
+  `scripts/xinm-write-kdeglobals.sh`, which expands the chosen `.colors` file
+  into the session `kdeglobals`. Two different readers need two different
+  things: Qt's built-in `QKdeTheme` (the plasma-integration platform theme
+  plug-in is not installed here) and `KColorScheme` read explicit
+  `[Colors:*]` sections, while `KColorSchemeManager` - which KColorScheme, the
+  Breeze QStyle and KIconThemes' symbolic recolouring all consult - only reads
+  `[UiSettings] ColorScheme=<[General] Name of the .colors file>` and from
+  that activates `share/color-schemes/<file>.colors` via
+  `KDE_COLOR_SCHEME_PATH`. With only `ColorScheme=<id>` in `[General]` every
+  one of them fell back to BreezeLight: black headings and icons on `#2B1450`,
+  white QMenu surfaces. `assets/icons/XinM/index.theme` also carries
+  `FollowsColorScheme=true` (like breeze/breeze-dark) so
+  `KDE::icon(name, KIconColors)` re-tints `-symbolic` icons; without it the
+  tray and heading icons stay `#232629`. `tray-expander-test.sh` now fails on
+  `popup_dark_ink_pixels` (ink on the popup surface) and
+  `tray-context-menu-test.sh` fails on `menu_light_pixels`
+  (`status=menu-open-but-light-surface`).
 - Target XinM framebuffer/input/threads are **not wired**. Dolphin, Kate and
   KWin are **not built or started**. KCharSelect, KCalc and Konsole are real
   application renders, and the Plasma shell (panel + kickoff + KRunner +

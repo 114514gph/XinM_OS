@@ -297,9 +297,34 @@ notify_result=$(bash "$XINM_KDE_ROOT/scripts/notifications-test.sh" "$SHOT_DIR" 
 import -window root "$SHOT_DIR/xinm-plasma-xinm.png" 2>/tmp/xinm-import.log || true
 
 # Open the native kickoff menu. It now defaults to the "All Applications" row.
+# The first open builds the QML tree and scans the .desktop files, which can
+# take longer than a fixed sleep on a loaded host (a missed shot then looks
+# like kickoff never opened), so wait for its surface colour to cover the
+# menu rectangle (8,504)-(633,1008) instead: #2B1450 fills ~284k pixels there
+# while the wallpaper behind it has none of that colour.
 xdotool mousemove 34 1054 click 1 2>/tmp/xinm-xdotool.log || true
-sleep 8
-import -window root "$SHOT_DIR/xinm-plasma-kickoff.png" 2>>/tmp/xinm-import.log || true
+kickoff_surface=no
+for _ in $(seq 1 30); do
+    sleep 1
+    import -window root "$SHOT_DIR/xinm-plasma-kickoff.png" 2>>/tmp/xinm-import.log || true
+    if python3 - "$SHOT_DIR/xinm-plasma-kickoff.png" <<'PY'
+import sys
+from PIL import Image
+
+try:
+    img = Image.open(sys.argv[1]).convert("RGB")
+except Exception:
+    raise SystemExit(1)
+region = img.crop((8, 504, 633, 1008))
+surface = sum(1 for r, g, b in region.getdata() if abs(r - 43) <= 3 and abs(g - 20) <= 3 and abs(b - 80) <= 3)
+raise SystemExit(0 if surface > 50000 else 1)
+PY
+    then
+        kickoff_surface=yes
+        break
+    fi
+done
+echo "kickoff_menu_surface=${kickoff_surface}" > /tmp/xinm-kickoff.txt
 # Category rows (1920x1080): Games ~ y=660, Favorites ~ y=580.
 xdotool mousemove 110 660 click 1 2>>/tmp/xinm-xdotool.log || true
 sleep 3

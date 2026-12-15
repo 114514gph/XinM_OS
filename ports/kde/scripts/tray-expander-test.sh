@@ -247,26 +247,44 @@ convert "$AFTER_SHOT" -crop "${3}x${4}+${1}+${2}" +repage -scale 200% \
     "$POPUP_CROP" 2>>/tmp/xinm-import.log || true
 
 # The popup must draw its own surface and glyphs, not just re-expose wallpaper.
-counts=$(python3 - "$AFTER_SHOT" "$crop" <<'PY'
+# - dark-ink counting stops at panel_top: the padded crop reaches 8 px into the
+#   panel band, whose darker top rows would otherwise count as "black ink";
+# - it is also inset 8 px: the rounded popup corners and their shadow sit
+#   inside the diff bbox and are nearly black too.
+counts=$(python3 - "$AFTER_SHOT" "$crop" "$panel_top" <<'PY'
 import sys
 from PIL import Image
 
 img = Image.open(sys.argv[1]).convert("RGB")
 x, y, w, h = [int(v) for v in sys.argv[2].split()]
+panel_top = int(sys.argv[3])
 img_w, img_h = img.size
-light = purple = 0
-for py in range(max(0, y), min(img_h, y + h)):
-    for px in range(max(0, x), min(img_w, x + w)):
+inset = 8
+ix0, ix1 = min(x + inset, x + w // 2), max(x + w - inset, x + w // 2)
+iy1 = max(y + h - inset, y + h // 2)
+light = purple = darkink = 0
+for py in range(max(0, y + inset), min(img_h, iy1, panel_top)):
+    for px in range(max(0, ix0), min(img_w, ix1)):
         r, g, b = img.getpixel((px, py))
         if r + g + b >= 560 and b >= 180:
             light += 1
         if 90 <= r <= 190 and 35 <= g <= 120 and b >= 185:
             purple += 1
-print(light, purple)
+        # Black ink (headings, symbolic icons) on the dark purple surface is
+        # what the light-palette fallback produced: ~560 px at 1x.
+        if r + g + b < 96:
+            darkink += 1
+print(light, purple, darkink)
 PY
 )
-read -r light purple <<<"$counts"
-echo "popup_light_pixels=${light:-0} popup_purple_pixels=${purple:-0}"
+read -r light purple darkink <<<"$counts"
+echo "popup_light_pixels=${light:-0} popup_purple_pixels=${purple:-0} popup_dark_ink_pixels=${darkink:-0}"
+# Palette regression guard: the popup must use light ink on its dark surface.
+if [ "${darkink:-0}" -gt 150 ]; then
+    xdotool key Escape 2>>"$XDOTOOL_LOG" || true
+    echo "status=failed reason=popup-uses-dark-ink dark_ink_pixels=${darkink:-0}"
+    exit 1
+fi
 
 if [ "${light:-0}" -lt 60 ]; then
     xdotool key Escape 2>>"$XDOTOOL_LOG" || true

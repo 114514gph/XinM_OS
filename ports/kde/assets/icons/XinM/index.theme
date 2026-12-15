@@ -2,6 +2,7 @@
 Name=XinM
 Comment=XinM Fluent icon theme
 Inherits=breeze
+FollowsColorScheme=true
 Directories=scalable/apps,scalable/actions,scalable/status,scalable/places
 
 [scalable/apps]

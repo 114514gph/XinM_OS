@@ -104,16 +104,23 @@ x0, x1 = max(0, cx - 190), min(img.size[0], cx + 190)
 y0, y1 = max(0, cy - 300), max(0, cy - 20)
 s = 0
 n = 0
+whitepx = 0
 for y in range(y0, y1):
     for x in range(x0, x1):
         r, g, b = img.getpixel((x, y))
         s += (r + g + b) // 3
         n += 1
-print(s // max(1, n))
+        # A Breeze-Light QMenu surface (244,245,245) lights up thousands of
+        # pixels here; a XinM purple menu only has its text/icons near white.
+        if r + g + b >= 645:
+            whitepx += 1
+print(s // max(1, n), whitepx)
 PY
 )
+read -r light whitepx <<<"$light"
 echo "new_windows=$popup"
 echo "region_brightness=$light"
+echo "menu_light_pixels=${whitepx:-0}"
 
 crop_y=$((cy - 300))
 [ "$crop_y" -lt 0 ] && crop_y=0
@@ -129,6 +136,10 @@ echo "qml_typeerror=${typeerror:-0}"
 xdotool key Escape 2>>"$XDOTOOL_LOG" || true
 
 if [ "${popup:-0}" -ge 1 ] || [ "$light" -ge 45 ]; then
+    if [ "${whitepx:-0}" -ge 2500 ]; then
+        echo "status=menu-open-but-light-surface light_pixels=${whitepx:-0}"
+        exit 1
+    fi
     if [ "${typeerror:-0}" -eq 0 ]; then
         echo "status=menu-open"
         exit 0
