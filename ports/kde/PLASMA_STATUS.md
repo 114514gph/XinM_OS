@@ -315,3 +315,23 @@ Plasma 桌面本体（面板 + 桌面容器 + 启动器）本轮**尚未出图**
   - 截图：`docs/screenshots/plasma-xembed-actions.png`、`plasma-xembed-markers.png`（三枚白色标记清晰可见）、`plasma-tray-sni-menu.png`、`plasma-tray-sni-menu-crop.png`，`plasma-xembed-tray.png` / `plasma-xembed-activated.png` / `plasma-xembed-activated-icon.png` 同轮刷新。
 - 新发现、留到下一轮：Chromium 启动后 plasmashell 日志仍出现 1 条同款 `showStatusNotifierContextMenu ... is not a function`，时间戳（03:05:34）在应用启动阶段，晚于两次托盘右键（03:04，测试当时 `qml_typeerror=0`），更像是某个 delegate 被模型重建后迟到的 `job.finished` 回调；两次托盘右键本身均已验证通过，该残留正在定位。
 - 仍未完成：系统托盘 KCM 未构建；KWin 未构建；Konsole 仍只构建 `konsole` 主目标；Steam 登录/购买/下载仍受账号与支付凭据硬边界限制。
+
+## 2026-12-15 进展：（本轮）托盘右键迟到回调 TypeError 定位修复；顺带修掉让 Alt+Space 失效的平台插件
+
+- 缺口定位：上一轮结尾记录「Chromium 启动后 plasmashell 仍出现 1 条 `showStatusNotifierContextMenu ... is not a function`，疑似 delegate 被模型重建后迟到的 `job.finished`」。本轮把它当作必须定位的可复现 bug，而不是留作观察项。
+- 取证：在**已安装**的 `StatusNotifierItem.qml` 里临时插 4 处日志（`openContextMenu` 入口、`ContextMenu` 的 finished 回调、`Activate` 的 finished、`Component.onDestruction`），只改安装副本、不提交，跑一整场 Xvfb 会话。日志给出完整证据链：
+  - `qml: XINMDBG destroy itemId=XinM XEmbed Probe` / `destroy itemId=xinm-sni-test`：托盘模型重建，两个 delegate 被销毁；
+  - `qml: XINMDBG ctxmenu-finished itemId=undefined handler=undefined applet=org.kde.plasma.plasmoid/Plasmoid plugin=undefined icon=null`：销毁之后回调仍然执行，此时 attached property `Plasmoid` 已解析不到 SystemTray containment，求值成裸类型对象（`module/type` 正是错误信息里那个对象），`taskIcon` 为 null；
+  - `StatusNotifierItem.qml:100: TypeError: Property 'showStatusNotifierContextMenu' of object org.kde.plasma.plasmoid/Plasmoid is not a function`；
+  - 对照：同一场里 delegate 活着时打印的是 `applet=SystemTray(0x...) plugin=org.kde.plasma.private.systemtray`，说明对象本来是对的。
+- 真因：`openContextMenu()` 里 `job.finished.connect(() => Plasmoid.showStatusNotifierContextMenu(job, taskIcon))` 的闭包生命周期长于它所属的 delegate。SNI 条目增删（启动应用、探针退出）都会让托盘重建 delegate，迟到的 `finished` 在已销毁的 QML 上下文里重新求值 attached property，于是拿到类型对象而不是 containment。
+- 修法（不是把报错静音）：delegate 活着时先把 containment 解析成 `readonly property var trayPlasmoid: Plasmoid`；迟到回调先判 `!taskIcon || !trayPlasmoid` 直接返回——图标已经不存在，本来就没有可锚定的位置（C++ `showStatusNotifierContextMenu` 开头有同样的 `!statusNotifierIcon` 保护，这里只是让 QML 侧先走到同一个判断）。`onActivated` 的 libappindicator 回退同样加了 `taskIcon` 判空，避免在已销毁的 delegate 上再取 `model.Service`。补丁 `patches/plasma-workspace-xinm-systemtray-stale-job.patch`（3 hunk），`build-systemtray.sh` 以 `grep -q trayPlasmoid` 判据自动应用；用原始文件做过 `patch -p1 --dry-run` 与逐字节比对，补丁能完整复现当前树。
+- 会话脚本新增整场 QML 审计：此前只在各测试自己的时间窗里 grep，迟到报错落不进窗口。现在 `xinm-plasma-session.sh` 结尾统计整份 `/tmp/xinm-plasmashell.log` 的 `TypeError` / `ReferenceError` / `Binding loop` 并写 `/tmp/xinm-qml-audit.txt`，把「这一场到底有没有 QML 报错」变成可核对的数字。
+- 自查发现的第二个真实缺陷（与托盘无关，但会让上一轮的 KRunner 静默失效）：整桌复测里 `== krunner window == visible=none`，`kglobalacceld` 启动即报 `Could not find any platform plugin`。隔离复现（只起 Xvfb + kglobalacceld）后定位到：已安装的 `org.kde.kglobalacceld.platforms/KGlobalAccelDXcb.so` 与构建树产物 md5 不同，且内部没有 `{"platforms":["xcb"]}` 元数据——`KPluginMetaData::findPlugins()` 找到候选后 `checkPlatform()` 必然失败，daemon 拿不到任何抓键后端，所有全局快捷键变成空操作。把构建树里带元数据的 `KGlobalAccelDXcb.so` 装回去后，同一隔离脚本里 Alt+Space 立刻拉起 KRunner（窗口 `KRunner`）。修法：`scripts/build-kglobalaccel.sh` 安装后强制用构建树产物覆盖该插件，并 `grep -qa platforms` 校验元数据，缺失就以非零退出，不再让「装了但没后端」的状态静默通过。
+- 实拍验证（Xvfb 1920×1080、软件渲染、`EXIT=0`，Chromium 真实启动 `window=20971523 pid=6561` 后继续跑完整场）：
+  - 整场 QML 审计 `/tmp/xinm-qml-audit.txt`：`typeerror=0`、`referenceerror=0`、`bindingloop=1`（仅剩 desktopcontainment 的 `minimumWidth`，与托盘无关）；修前同一流程是 1 条 TypeError；
+  - 托盘四种输入仍全过：`candidate_clusters=3`、`attempt=1 at=1693,1047`、`secondary=yes context=yes scroll_up=yes scroll_down=yes`、`marker_pixels=24`、`status=actions-ok`；
+  - 右键菜单仍正常：`target=1663,1047`、`new_windows=1`、`region_brightness=77`、`qml_typeerror=0`、`status=menu-open`；
+  - KRunner：`visible=20971544 name=KRunner geometry=WINDOW=20971544 X=694 Y=300 WIDTH=532 HEIGHT=80`，键入 `chrom` 后结果里出现 `Applications ▸ Chromium Browser`；`/tmp/run-final2.log` 里 `Could not find any platform plugin` 为 0 条；
+  - 截图：`docs/screenshots/plasma-xembed-tray.png`、`plasma-xembed-activated.png`、`plasma-xembed-activated-icon.png`、`plasma-xembed-actions.png`、`plasma-xembed-markers.png`、`plasma-tray-sni-menu.png`、`plasma-tray-sni-menu-crop.png`、`plasma-krunner.png`、`plasma-krunner-query.png`。
+- 仍未完成：系统托盘 KCM 未构建；KWin 未构建；Konsole 仍只构建 `konsole` 主目标；klipper/通知/设备条目图标在 XinM 主题下仍是深色剪影；Steam 登录/购买/下载仍受账号与支付凭据硬边界限制。

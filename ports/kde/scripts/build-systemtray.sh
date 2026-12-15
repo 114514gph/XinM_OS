@@ -41,6 +41,19 @@ if [ -f "$SYSTEMTRAY_H" ] && grep -q 'showStatusNotifierContextMenu(KJob \*job' 
   patch -p1 -d "$ROOT/third_party" < "$CONTEXT_PATCH"
 fi
 
+# A ContextMenu job can outlive the tray delegate that started it: the model
+# rebuilds its items whenever a StatusNotifierItem comes or goes, and the late
+# job.finished callback then resolved the attached Plasmoid property to the
+# bare type object, which surfaced as
+# "TypeError: Property 'showStatusNotifierContextMenu' ... is not a function".
+# Resolve the containment once per delegate and drop callbacks whose icon is
+# already gone (the C++ side has the same guard).
+SYSTEMTRAY_SNI_QML="$ROOT/third_party/plasma-workspace/applets/systemtray/package/contents/ui/items/StatusNotifierItem.qml"
+STALE_JOB_PATCH="$ROOT/patches/plasma-workspace-xinm-systemtray-stale-job.patch"
+if [ -f "$SYSTEMTRAY_SNI_QML" ] && ! grep -q "trayPlasmoid" "$SYSTEMTRAY_SNI_QML"; then
+  patch -p1 -d "$ROOT/third_party" < "$STALE_JOB_PATCH"
+fi
+
 export LD_LIBRARY_PATH="$QT_PREFIX/lib:$KF6_PREFIX/lib/x86_64-linux-gnu:$KF6_PREFIX/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 export PATH="$KF6_PREFIX/bin:$PATH"
 

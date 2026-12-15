@@ -48,5 +48,25 @@ EOF
 # ("Access to ... denied, not owned by root and executable flag not set").
 chmod +x "$PREFIX"/share/kglobalaccel/*.desktop 2>/dev/null || true
 
+# `ninja install` does not always refresh the platform plug-in: a build tree
+# whose KGlobalAccelDXcb.so was produced before src/plugins/xcb/xcb.json
+# existed leaves a copy without the {"platforms":["xcb"]} metadata installed.
+# findPlugins() then finds no candidate, loadPlugin() warns
+#
+#   kf.globalaccel.kglobalacceld: Could not find any platform plugin
+#
+# and every global shortcut becomes a silent no-op (Alt+Space never starts
+# KRunner). Copy the built plug-in over the installed one and refuse to finish
+# if its metadata is still missing.
+PLUGIN_BUILT="$ROOT/build-persist/kglobalacceld/bin/KGlobalAccelDXcb.so"
+PLUGIN_INSTALLED="$PREFIX/lib/x86_64-linux-gnu/plugins/org.kde.kglobalacceld.platforms/KGlobalAccelDXcb.so"
+if [ -f "$PLUGIN_BUILT" ]; then
+    install -Dm755 "$PLUGIN_BUILT" "$PLUGIN_INSTALLED"
+fi
+if ! grep -qa 'platforms' "$PLUGIN_INSTALLED" 2>/dev/null; then
+    echo "KGlobalAccelDXcb.so carries no platform metadata: $PLUGIN_INSTALLED" >&2
+    exit 1
+fi
+
 echo "kglobalacceld installed to $PREFIX/lib/x86_64-linux-gnu/libexec/kglobalacceld"
 "$PREFIX/lib/x86_64-linux-gnu/libexec/kglobalacceld" --version 2>&1 | head -2 || true

@@ -495,6 +495,21 @@ fi
 
 xwininfo -root -tree > /tmp/xinm-windows.txt 2>&1 || true
 
+# Whole-session QML audit. The per-test greps only look at their own window,
+# and the stale-context menu job used to throw its TypeError long after the
+# tray test, when an application launch rebuilt the tray model. Count every
+# QML error the shell wrote from start to finish instead.
+{
+    echo "== qml audit =="
+    echo "typeerror=$(grep -c 'TypeError' /tmp/xinm-plasmashell.log 2>/dev/null || true)"
+    echo "referenceerror=$(grep -c 'ReferenceError' /tmp/xinm-plasmashell.log 2>/dev/null || true)"
+    echo "bindingloop=$(grep -c 'Binding loop detected' /tmp/xinm-plasmashell.log 2>/dev/null || true)"
+    echo "== typeerror lines =="
+    grep -n 'TypeError' /tmp/xinm-plasmashell.log 2>/dev/null || true
+    echo "== referenceerror lines =="
+    grep -n 'ReferenceError' /tmp/xinm-plasmashell.log 2>/dev/null || true
+} > /tmp/xinm-qml-audit.txt 2>&1
+
 kill "${SNI_PID:-}" 2>/dev/null || true
 kill "${XEMBED_CLIENT_PID:-}" 2>/dev/null || true
 kill "${XEMBED_PID:-}" 2>/dev/null || true

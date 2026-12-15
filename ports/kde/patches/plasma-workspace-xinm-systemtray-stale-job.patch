@@ -1,0 +1,43 @@
+--- a/plasma-workspace/applets/systemtray/package/contents/ui/items/StatusNotifierItem.qml
++++ b/plasma-workspace/applets/systemtray/package/contents/ui/items/StatusNotifierItem.qml
+@@ -15,6 +15,15 @@
+ AbstractItem {
+     id: taskIcon
+ 
++    // Resolve the containment while the delegate is still alive. The tray
++    // model rebuilds its items whenever a StatusNotifierItem comes or goes,
++    // and a ContextMenu job can outlive the delegate that started it. Once the
++    // delegate is destroyed the attached Plasmoid property no longer resolves
++    // to the SystemTray containment (it evaluates to the bare type object), so
++    // a late job.finished callback used to fail with
++    // "TypeError: Property 'showStatusNotifierContextMenu' ... is not a function".
++    readonly property var trayPlasmoid: Plasmoid
++
+     itemId: model.Id
+     text: model.Title || model.ToolTipTitle
+     mainText: inVisibleLayout || (model.ToolTipTitle !== "" && model.ToolTipTitle !== text) ? model.ToolTipTitle : ""
+@@ -48,7 +57,9 @@
+         operation.y = pos.y; //mouseY
+         const job = service.startOperationCall(operation);
+         job.finished.connect(() => {
+-            if (!job.result) {
++            // Same lifetime problem as in openContextMenu(): a rebuilt delegate
++            // has no model.Service left to build the fallback menu from.
++            if (!job.result && taskIcon) {
+                 // On error try to invoke the context menu.
+                 // Workaround primarily for apps using libappindicator.
+                 openContextMenu(pos);
+@@ -92,7 +103,12 @@
+ 
+         const job = service.startOperationCall(operation);
+         job.finished.connect(() => {
+-            Plasmoid.showStatusNotifierContextMenu(job, taskIcon);
++            // The icon is gone: this callback was queued for a delegate the
++            // model has already replaced. Nothing to anchor a menu to.
++            if (!taskIcon || !trayPlasmoid) {
++                return;
++            }
++            trayPlasmoid.showStatusNotifierContextMenu(job, taskIcon);
+         });
+     }
+ 

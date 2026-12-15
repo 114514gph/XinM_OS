@@ -123,6 +123,17 @@ Host bring-up, all under `host-build/` and **not** committed:
   (`patches/plasma-workspace-xinm-systemtray-context-menu.patch`);
   `scripts/tray-context-menu-test.sh` right-clicks the SNI probe and requires a
   new popup window.
+  A `ContextMenu` job can outlive the tray delegate that started it: the model
+  rebuilds its items whenever a StatusNotifierItem comes or goes, and the late
+  `job.finished` callback then resolved the attached `Plasmoid` property to the
+  bare type object, logging `TypeError: Property
+  'showStatusNotifierContextMenu' ... is not a function` long after the tray
+  test. The delegate now resolves its containment once (`trayPlasmoid`) and
+  drops callbacks whose icon is gone; the `Activate` libappindicator fallback
+  got the same null check
+  (`patches/plasma-workspace-xinm-systemtray-stale-job.patch`). The session
+  script audits the whole `plasmashell` log at the end and writes
+  `/tmp/xinm-qml-audit.txt` instead of only grepping inside a test window.
 - Target XinM framebuffer/input/threads are **not wired**. Dolphin, Kate and
   KWin are **not built or started**. KCharSelect, KCalc and Konsole are real
   application renders, and the Plasma shell (panel + kickoff + KRunner +
@@ -140,6 +151,11 @@ frameworks Konsole needs, in four concurrent waves; `scripts/build-kcharselect.s
 rebuilds the icon-theme caches that keep KIconLoader off the slow hicolor scan;
 `scripts/build-systemtray.sh` builds the tray applets and watcher, and
 `scripts/build-sni-test.sh` builds the StatusNotifierItem test client;
+`scripts/build-kglobalaccel.sh` builds the global-shortcut daemon and now
+verifies that the installed `KGlobalAccelDXcb.so` still carries its
+`{"platforms":["xcb"]}` metadata: a plug-in without it makes the daemon log
+`Could not find any platform plugin` and turns every shortcut, Alt+Space
+included, into a silent no-op;
 `scripts/build-xembedsniproxy.sh` builds the legacy XEmbed bridge and
 `scripts/build-xembed-probe.sh` builds its Xlib test client;
 `scripts/xembed-tray-actions-test.sh` verifies tray-to-client activation,
