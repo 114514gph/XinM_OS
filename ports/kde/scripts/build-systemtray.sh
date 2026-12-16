@@ -54,6 +54,17 @@ if [ -f "$SYSTEMTRAY_SNI_QML" ] && ! grep -q "trayPlasmoid" "$SYSTEMTRAY_SNI_QML
   patch -p1 -d "$ROOT/third_party" < "$STALE_JOB_PATCH"
 fi
 
+# The expander popup ("Status and Notifications") was a fixed 24x24 gridUnit
+# square: with one hidden entry (cellWidth = availableWidth / columns) that
+# is a 444x452 dark board holding a single row. Size the hidden-items page
+# from the real grid (one column for a single entry, two otherwise) and keep
+# the upstream square only while an applet page is shown.
+EXPANDER_QML="$ROOT/third_party/plasma-workspace/applets/systemtray/package/contents/ui/ExpandedRepresentation.qml"
+COMPACT_EXPANDER_PATCH="$ROOT/patches/plasma-workspace-xinm-systemtray-compact-expander.patch"
+if [ -f "$EXPANDER_QML" ] && ! grep -q "hiddenWantedWidth" "$EXPANDER_QML"; then
+  patch -p1 -d "$ROOT/third_party" < "$COMPACT_EXPANDER_PATCH"
+fi
+
 export LD_LIBRARY_PATH="$QT_PREFIX/lib:$KF6_PREFIX/lib/x86_64-linux-gnu:$KF6_PREFIX/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 export PATH="$KF6_PREFIX/bin:$PATH"
 

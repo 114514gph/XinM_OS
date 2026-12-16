@@ -208,7 +208,11 @@ PY
 )
     read -r diff_pixels bbox <<<"$diff_info"
     echo "changed_pixels=${diff_pixels:-0} bbox=${bbox:--}"
-    if [ "${diff_pixels:-0}" -ge 2000 ]; then
+    # The compact popup (one hidden entry) is ~286x128 and its surface is
+    # close to the wallpaper colour (#261742 vs #2B1450), so the diff above
+    # threshold only counts glyphs, the heading and the rounded border:
+    # ~2.4k pixels. A click that opens nothing changes 0 desktop pixels.
+    if [ "${diff_pixels:-0}" -ge 1200 ]; then
         expander_at="$cx,$cy"
         break
     fi
@@ -223,6 +227,22 @@ fi
 
 echo "expander_at=$expander_at"
 cp "$AFTER_SHOT" "$POPUP_SHOT" 2>/dev/null || true
+
+# Size of the popup bbox (the diff region above the panel). Used below for
+# the compactness guard: upstream's fixed 24x24 gridUnit square gave a
+# 444x452 board even when a single hidden entry was all the grid held.
+bbox_dims=$(python3 - "$bbox" <<'PY'
+import sys
+raw = sys.argv[1].strip("()")
+try:
+    x0, y0, x1, y1 = [int(v) for v in raw.split(",")]
+    print(x1 - x0, y1 - y0)
+except Exception:
+    print(0, 0)
+PY
+)
+read -r popup_w popup_h <<<"$bbox_dims"
+echo "popup_size=${popup_w:-0}x${popup_h:-0}"
 
 # Crop the changed region (plus a small margin) for eyeballing.
 crop=$(python3 - "$AFTER_SHOT" "$bbox" <<'PY'
@@ -289,6 +309,22 @@ fi
 if [ "${light:-0}" -lt 60 ]; then
     xdotool key Escape 2>>"$XDOTOOL_LOG" || true
     echo "status=failed reason=popup-has-no-glyphs light=${light:-0}"
+    exit 1
+fi
+
+# Compactness guard: the hidden-items page must hug its grid instead of the
+# upstream fixed 24x24 gridUnit square (444x452 for any number of entries).
+# One hidden entry is a single full-width row: stay within 400x240. The lower
+# bound catches a collapsed popup that would hide the row instead of sizing to
+# it (heading + one delegate row is still well above 60px).
+if [ "${popup_w:-0}" -lt 60 ] || [ "${popup_h:-0}" -lt 60 ]; then
+    xdotool key Escape 2>>"$XDOTOOL_LOG" || true
+    echo "status=failed reason=popup-too-small size=${popup_w:-0}x${popup_h:-0}"
+    exit 1
+fi
+if [ "${popup_w:-9999}" -gt 400 ] || [ "${popup_h:-9999}" -gt 240 ]; then
+    xdotool key Escape 2>>"$XDOTOOL_LOG" || true
+    echo "status=failed reason=popup-not-compact size=${popup_w:-0}x${popup_h:-0}"
     exit 1
 fi
 

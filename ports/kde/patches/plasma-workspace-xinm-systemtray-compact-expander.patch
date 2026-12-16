@@ -1,0 +1,65 @@
+diff --git a/plasma-workspace/applets/systemtray/package/contents/ui/ExpandedRepresentation.qml b/plasma-workspace/applets/systemtray/package/contents/ui/ExpandedRepresentation.qml
+index 7a7df9b..e3dcccb 100644
+--- a/plasma-workspace/applets/systemtray/package/contents/ui/ExpandedRepresentation.qml
++++ b/plasma-workspace/applets/systemtray/package/contents/ui/ExpandedRepresentation.qml
+@@ -17,8 +17,41 @@ import org.kde.plasma.plasmoid
+ Item {
+     id: popup
+ 
+-    Layout.minimumWidth: Kirigami.Units.gridUnit * 24
+-    Layout.minimumHeight: Kirigami.Units.gridUnit * 24
++    // Upstream keeps this popup a fixed 24x24 gridUnit square. That is a
++    // 444x452 dark board when only one entry is hidden (cellWidth is
++    // availableWidth/columns, so the grid alone can never shrink the popup).
++    // Size the hidden-items page from the real grid instead: one column for
++    // a single entry, two columns otherwise, rows = ceil(count / columns).
++    // Applet pages keep the upstream square.
++    readonly property bool showingHiddenItems: !systemTrayState.activeApplet
++    readonly property int hiddenColumns: hiddenLayout.columns
++    readonly property int hiddenRows: Math.max(1, Math.ceil(hiddenLayout.itemCount / Math.max(1, hiddenColumns)))
++    readonly property real hiddenGridHeight: hiddenRows * hiddenLayout.delegateHeight
++    // trayHeading's implicit width is what keeps the heading from eliding;
++    // two columns get gridUnit*9 each so icon + label still fit.
++    readonly property real hiddenWantedWidth: Math.max(
++        trayHeading.implicitWidth + Kirigami.Units.smallSpacing,
++        hiddenColumns * Kirigami.Units.gridUnit * 9)
++    readonly property real hiddenWantedHeight: trayHeading.implicitHeight
++        + expandedRepresentation.spacing
++        + hiddenItemsView.Layout.topMargin
++        + hiddenGridHeight
++    readonly property real popupMaxSize: Kirigami.Units.gridUnit * 24
++    readonly property real contentMinWidth: showingHiddenItems
++        ? Math.min(popupMaxSize, Math.max(Kirigami.Units.gridUnit * 8, hiddenWantedWidth))
++        : popupMaxSize
++    readonly property real contentMinHeight: showingHiddenItems
++        ? Math.min(popupMaxSize, Math.max(Kirigami.Units.gridUnit * 6, hiddenWantedHeight))
++        : popupMaxSize
++
++    Layout.minimumWidth: contentMinWidth
++    Layout.minimumHeight: contentMinHeight
++    // LayoutChangedProxy clamps the popup's wanted size between the minimum
++    // and the implicit size: minimum keeps the grid from ever being clipped
++    // (also for a popup whose size was restored from the applet config),
++    // implicit lets it shrink again when items go away.
++    implicitWidth: contentMinWidth
++    implicitHeight: contentMinHeight
+ 
+     property alias hiddenLayout: hiddenItemsView.layout
+     property alias plasmoidContainer: container
+diff --git a/plasma-workspace/applets/systemtray/package/contents/ui/HiddenItemsView.qml b/plasma-workspace/applets/systemtray/package/contents/ui/HiddenItemsView.qml
+index bad3192..c8cd642 100644
+--- a/plasma-workspace/applets/systemtray/package/contents/ui/HiddenItemsView.qml
++++ b/plasma-workspace/applets/systemtray/package/contents/ui/HiddenItemsView.qml
+@@ -29,7 +29,11 @@ PlasmaComponents3.ScrollView {
+     GridView {
+         id: hiddenTasks
+ 
+-        readonly property int columns: 2
++        // A single hidden entry reads as one full-width list row, not as the
++        // left half of a two-column grid. ExpandedRepresentation sizes the
++        // popup from this (1 column -> popup only as wide as the header), so
++        // the value has to follow the real item count.
++        readonly property int columns: count > 1 ? 2 : 1
+         readonly property int minimumColumns: 4
+ 
+         // Keep these in sync with ItemLoader.qml

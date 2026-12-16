@@ -143,6 +143,26 @@ Host bring-up, all under `host-build/` and **not** committed:
   (`patches/plasma-workspace-xinm-systemtray-stale-job.patch`). The session
   script audits the whole `plasmashell` log at the end and writes
   `/tmp/xinm-qml-audit.txt` instead of only grepping inside a test window.
+- The expander popup no longer sits in a fixed 24x24 gridUnit square. Upstream
+  pins `ExpandedRepresentation.qml` to `gridUnit * 24` in both directions and
+  `HiddenItemsView` always splits its width in two, so a single hidden entry
+  (the Notifications applet is the common case) was a 444x452 board with one
+  row in it. The hidden-items page is now sized from the grid: one column and
+  a full-width row when a single entry is hidden, two columns otherwise
+  (`rows = ceil(count / columns)`), width `max(trayHeading.implicitWidth,
+  columns * gridUnit * 9)`, height `trayHeading.implicitHeight + spacing +
+  topMargin + rows * delegateHeight`, clamped to the 24 gridUnit ceiling.
+  Both `Layout.minimum*` and the root `implicit*` carry that size: the minimum
+  keeps the grid from ever being clipped (also when `AppletPopup` restores a
+  saved `popupWidth`/`popupHeight` from the applet config), the implicit size
+  lets `updateSize()` shrink the popup again when items go away. Applet pages
+  (`systemTrayState.activeApplet`) keep the upstream square
+  (`patches/plasma-workspace-xinm-systemtray-compact-expander.patch`). The
+  session measurement is 286x128 instead of 444x452; `tray-expander-test.sh`
+  fails on `popup-not-compact` when the popup exceeds 400x240 or is smaller
+  than 60x60, and its open-detection threshold dropped from 2000 to 1200
+  changed pixels because the compact popup's surface is close to the
+  wallpaper colour.
 - The dark purple palette reaches every toolkit layer through
   `scripts/xinm-write-kdeglobals.sh`, which expands the chosen `.colors` file
   into the session `kdeglobals`. Two different readers need two different
