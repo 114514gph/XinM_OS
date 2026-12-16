@@ -351,3 +351,257 @@ if [ "${closed_diff:-99999}" -ge 1200 ]; then
     exit 1
 fi
 echo "status=popup-open-and-closes"
+
+# ---------------------------------------------------------------------------
+# Multi-entry pass ("Status and Notifications" with more than one hidden item).
+# The compact single-item case above exercises columns=1. With two or more
+# entries the grid switches to two columns and ceil(count / columns) rows, so
+# the popup has to grow by the extra row(s) while staying inside the compact
+# bounds instead of falling back to the upstream 24 gridUnit square.
+#
+# Fixture: xinm-sni-passive-probe registers three real StatusNotifierItems in
+# the Passive state. Passive items are what the expander lists (the tray's
+# effectiveStatus puts them into hiddenModel), unlike the Active SNI tests that
+# live in the panel; with the Notifications plasmoid that makes four entries,
+# a 2x2 grid.
+SCRIPT_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+PROBE="${PREFIX:-$SCRIPT_ROOT/host-build/kf6-install}/bin/xinm-sni-passive-probe"
+MULTI_SHOT="$SHOT_DIR/xinm-plasma-tray-expander-multi.png"
+MULTI_CROP="$SHOT_DIR/xinm-plasma-tray-expander-multi-crop.png"
+MULTI_BEFORE=/tmp/xinm-expander-multi-before.png
+MULTI_AFTER=/tmp/xinm-expander-multi-after.png
+
+if [ ! -x "$PROBE" ]; then
+    echo "multi_status=skipped reason=probe-missing probe=$PROBE"
+    exit 0
+fi
+
+"$PROBE" --count 3 --id-prefix xinm-sni-passive --title-prefix "Hidden Probe" \
+    --icon xinm-sni-probe --status passive >/tmp/xinm-sni-passive-probe.log 2>&1 &
+PROBE_PID=$!
+trap '[ -n "${PROBE_PID:-}" ] && kill "$PROBE_PID" 2>/dev/null || true' EXIT
+
+# Wait until the watcher lists all three probe items and reports them Passive.
+passive_seen=0
+for _ in $(seq 1 20); do
+    passive_seen=0
+    items=$(gdbus call --session --dest org.kde.StatusNotifierWatcher \
+        --object-path /StatusNotifierWatcher \
+        --method org.freedesktop.DBus.Properties.Get \
+        org.kde.StatusNotifierWatcher RegisteredStatusNotifierItems 2>/dev/null || true)
+    for candidate in $(printf '%s' "$items" | grep -oE ':[0-9][0-9.]*/StatusNotifierItem' || true); do
+        svc=${candidate%%/*}
+        path=/${candidate#*/}
+        id=$(gdbus call --session --dest "$svc" --object-path "$path" \
+            --method org.freedesktop.DBus.Properties.Get \
+            org.kde.StatusNotifierItem Id 2>/dev/null || true)
+        case "$id" in
+            *xinm-sni-passive-*)
+                status=$(gdbus call --session --dest "$svc" --object-path "$path" \
+                    --method org.freedesktop.DBus.Properties.Get \
+                    org.kde.StatusNotifierItem Status 2>/dev/null || true)
+                case "$status" in
+                    *Passive*) passive_seen=$((passive_seen + 1)) ;;
+                esac
+                ;;
+        esac
+    done
+    [ "$passive_seen" -ge 3 ] && break
+    sleep 1
+done
+echo "multi_passive_registered=${passive_seen:-0}"
+if [ "$passive_seen" -lt 3 ]; then
+    echo "probe_log=$(tail -2 /tmp/xinm-sni-passive-probe.log 2>/dev/null | tr '\n' ' ')"
+    echo "status=failed reason=multi-probe-not-registered registered=${passive_seen:-0}"
+    exit 1
+fi
+# Give the tray model a moment to repopulate hiddenModel and the popup to
+# settle its new implicit size.
+sleep 5
+import -window root "$MULTI_BEFORE" 2>>/tmp/xinm-import.log || true
+xdotool mousemove "$ex" "$ey" click 1 2>>"$XDOTOOL_LOG" || true
+sleep 3
+import -window root "$MULTI_AFTER" 2>>/tmp/xinm-import.log || true
+
+multi_diff_info=$(python3 - "$MULTI_BEFORE" "$MULTI_AFTER" "$panel_top" <<'PY'
+import sys
+from PIL import Image, ImageChops
+
+before = Image.open(sys.argv[1]).convert("RGB")
+after = Image.open(sys.argv[2]).convert("RGB")
+panel_top = int(sys.argv[3])
+w, h = before.size
+area_before = before.crop((0, 0, w, min(panel_top, h)))
+area_after = after.crop((0, 0, w, min(panel_top, h)))
+diff = ImageChops.difference(area_before, area_after).convert("L")
+mask = diff.point(lambda v: 255 if v > 24 else 0)
+pixels = sum(1 for v in mask.getdata() if v)
+box = mask.getbbox()
+print(pixels, box or "-")
+PY
+)
+read -r multi_diff_pixels multi_bbox <<<"$multi_diff_info"
+echo "multi_changed_pixels=${multi_diff_pixels:-0} multi_bbox=${multi_bbox:--}"
+if [ "${multi_diff_pixels:-0}" -lt 1200 ]; then
+    echo "status=failed reason=multi-popup-not-opened changed=${multi_diff_pixels:-0}"
+    exit 1
+fi
+cp "$MULTI_AFTER" "$MULTI_SHOT" 2>/dev/null || true
+
+multi_dims=$(python3 - "$multi_bbox" <<'PY'
+import sys
+raw = sys.argv[1].strip("()")
+try:
+    x0, y0, x1, y1 = [int(v) for v in raw.split(",")]
+    print(x1 - x0, y1 - y0)
+except Exception:
+    print(0, 0)
+PY
+)
+read -r multi_w multi_h <<<"$multi_dims"
+echo "multi_popup_size=${multi_w:-0}x${multi_h:-0} single_popup_size=${popup_w:-0}x${popup_h:-0}"
+
+multi_crop=$(python3 - "$MULTI_AFTER" "$multi_bbox" <<'PY'
+import sys
+from PIL import Image
+
+img = Image.open(sys.argv[1])
+raw = sys.argv[2]
+try:
+    x0, y0, x1, y1 = [int(v) for v in raw.strip("()").split(",")]
+except Exception:
+    print("0 0 %d %d" % img.size)
+    raise SystemExit(0)
+pad = 8
+print(max(0, x0 - pad), max(0, y0 - pad),
+      min(img.size[0], x1 + pad) - max(0, x0 - pad),
+      min(img.size[1], y1 + pad) - max(0, y0 - pad))
+PY
+)
+set -- $multi_crop
+convert "$MULTI_AFTER" -crop "${3}x${4}+${1}+${2}" +repage -scale 200% \
+    "$MULTI_CROP" 2>>/tmp/xinm-import.log || true
+
+multi_counts=$(python3 - "$MULTI_AFTER" "$multi_crop" "$panel_top" <<'PY'
+import sys
+from PIL import Image
+
+img = Image.open(sys.argv[1]).convert("RGB")
+x, y, w, h = [int(v) for v in sys.argv[2].split()]
+panel_top = int(sys.argv[3])
+img_w, img_h = img.size
+inset = 8
+ix0, ix1 = min(x + inset, x + w // 2), max(x + w - inset, x + w // 2)
+iy1 = max(y + h - inset, y + h // 2)
+light = purple = darkink = 0
+for py in range(max(0, y + inset), min(img_h, iy1, panel_top)):
+    for px in range(max(0, ix0), min(img_w, ix1)):
+        r, g, b = img.getpixel((px, py))
+        if r + g + b >= 560 and b >= 180:
+            light += 1
+        if 90 <= r <= 190 and 35 <= g <= 120 and b >= 185:
+            purple += 1
+        if r + g + b < 96:
+            darkink += 1
+print(light, purple, darkink)
+PY
+)
+read -r multi_light multi_purple multi_darkink <<<"$multi_counts"
+echo "multi_popup_light_pixels=${multi_light:-0} multi_popup_purple_pixels=${multi_purple:-0} multi_popup_dark_ink_pixels=${multi_darkink:-0}"
+
+# Count visible text rows (horizontal bands of light glyphs) inside the popup
+# bbox and how much space is left below the last one. A 2x2 grid is heading +
+# two item rows = three bands; if the popup failed to grow, the second row is
+# clipped or scrolled out and the bottom margin collapses.
+bands_info=$(python3 - "$MULTI_AFTER" "$multi_bbox" "$panel_top" <<'PY'
+import sys
+from PIL import Image
+
+img = Image.open(sys.argv[1]).convert("RGB")
+raw = sys.argv[2].strip("()")
+try:
+    x0, y0, x1, y1 = [int(v) for v in raw.split(",")]
+except Exception:
+    print("0 - 0")
+    raise SystemExit(0)
+y1 = min(y1, int(sys.argv[3]))
+rows = []
+for y in range(y0, y1):
+    n = 0
+    for x in range(x0, x1):
+        r, g, b = img.getpixel((x, y))
+        if r + g + b >= 560 and b >= 180:
+            n += 1
+    rows.append((y, n))
+
+bands = []
+run = None
+gap = 0
+for y, n in rows:
+    if n >= 3:
+        if run is None:
+            run = [y, y, n]
+        else:
+            run[1] = y
+            run[2] += n
+        gap = 0
+    elif run is not None:
+        gap += 1
+        if gap > 3:
+            bands.append(tuple(run))
+            run = None
+            gap = 0
+if run is not None:
+    bands.append(tuple(run))
+kept = [b for b in bands if (b[1] - b[0] + 1) >= 6 and b[2] >= 40]
+margin = (y1 - kept[-1][1]) if kept else 0
+print(len(kept), ",".join("%d-%d" % (b[0], b[1]) for b in kept) or "-", margin)
+PY
+)
+read -r multi_bands multi_band_ys multi_bottom_margin <<<"$bands_info"
+echo "multi_popup_bands=${multi_bands:-0} multi_popup_band_ys=${multi_band_ys:--} multi_popup_bottom_margin=${multi_bottom_margin:-0}"
+
+multi_fail=""
+if [ "${multi_darkink:-0}" -gt 150 ]; then
+    multi_fail="multi-popup-uses-dark-ink"
+elif [ "${multi_light:-0}" -lt 60 ]; then
+    multi_fail="multi-popup-has-no-glyphs"
+elif [ "${multi_w:-0}" -le "${popup_w:-0}" ] || [ "${multi_h:-0}" -le "${popup_h:-0}" ]; then
+    multi_fail="multi-popup-did-not-grow size=${multi_w:-0}x${multi_h:-0} single=${popup_w:-0}x${popup_h:-0}"
+elif [ "${multi_w:-9999}" -gt 400 ] || [ "${multi_h:-9999}" -gt 240 ]; then
+    multi_fail="multi-popup-not-compact size=${multi_w:-0}x${multi_h:-0}"
+elif [ "${multi_bands:-0}" -lt 3 ]; then
+    multi_fail="multi-popup-missing-rows bands=${multi_bands:-0} ys=${multi_band_ys:--}"
+elif [ "${multi_bottom_margin:-0}" -lt 3 ]; then
+    multi_fail="multi-popup-row-clipped margin=${multi_bottom_margin:-0}"
+fi
+if [ -n "$multi_fail" ]; then
+    xdotool mousemove "$ex" "$ey" click 1 2>>"$XDOTOOL_LOG" || true
+    echo "status=failed reason=$multi_fail"
+    exit 1
+fi
+
+# Close it the same way (click the chevron again) and require the desktop to
+# return to the pre-click state.
+xdotool mousemove "$ex" "$ey" click 1 2>>"$XDOTOOL_LOG" || true
+sleep 2
+import -window root /tmp/xinm-expander-multi-closed.png 2>>/tmp/xinm-import.log || true
+multi_closed_diff=$(python3 - /tmp/xinm-expander-multi-closed.png "$MULTI_BEFORE" <<'PY'
+import sys
+from PIL import Image, ImageChops
+
+a = Image.open(sys.argv[1]).convert("RGB")
+b = Image.open(sys.argv[2]).convert("RGB")
+diff = ImageChops.difference(a, b).convert("L").point(lambda v: 255 if v > 24 else 0)
+print(sum(1 for v in diff.getdata() if v))
+PY
+)
+echo "multi_changed_pixels_after_toggle=${multi_closed_diff:-unknown}"
+if [ "${multi_closed_diff:-99999}" -ge 1200 ]; then
+    echo "status=failed reason=multi-popup-wont-close changed=${multi_closed_diff:-unknown}"
+    exit 1
+fi
+kill "$PROBE_PID" 2>/dev/null || true
+wait "$PROBE_PID" 2>/dev/null || true
+PROBE_PID=""
+echo "multi_status=popup-multi-ok rows=${multi_bands:-0} size=${multi_w:-0}x${multi_h:-0}"

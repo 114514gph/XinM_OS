@@ -47,7 +47,7 @@ index 7a7df9b..e3dcccb 100644
      property alias hiddenLayout: hiddenItemsView.layout
      property alias plasmoidContainer: container
 diff --git a/plasma-workspace/applets/systemtray/package/contents/ui/HiddenItemsView.qml b/plasma-workspace/applets/systemtray/package/contents/ui/HiddenItemsView.qml
-index bad3192..c8cd642 100644
+index bad3192..bb6ee04 100644
 --- a/plasma-workspace/applets/systemtray/package/contents/ui/HiddenItemsView.qml
 +++ b/plasma-workspace/applets/systemtray/package/contents/ui/HiddenItemsView.qml
 @@ -29,7 +29,11 @@ PlasmaComponents3.ScrollView {
@@ -63,3 +63,17 @@ index bad3192..c8cd642 100644
          readonly property int minimumColumns: 4
  
          // Keep these in sync with ItemLoader.qml
+@@ -52,7 +56,12 @@ PlasmaComponents3.ScrollView {
+ 
+         pixelAligned: true
+ 
+-        readonly property int itemCount: model.count
++        // The GridView's own count, not model.count: KItemModels'
++        // KSortFilterProxyModel can leave its count property stale when rows
++        // are inserted (seen: stuck at 1 while the grid already held 4), so
++        // ExpandedRepresentation kept sizing the popup for a single row and
++        // the second row was clipped behind a scroll bar.
++        readonly property int itemCount: hiddenTasks.count
+ 
+         model: root.hiddenModel
+         delegate: Items.ItemLoader {

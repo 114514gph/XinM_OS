@@ -162,7 +162,20 @@ Host bring-up, all under `host-build/` and **not** committed:
   fails on `popup-not-compact` when the popup exceeds 400x240 or is smaller
   than 60x60, and its open-detection threshold dropped from 2000 to 1200
   changed pixels because the compact popup's surface is close to the
-  wallpaper colour.
+  wallpaper colour. The same test then runs a multi-entry pass with three
+  Passive StatusNotifierItems from `xinm-sni-passive-probe` (plus the
+  Notifications applet = 4 entries, a 2x2 grid): the popup has to grow past
+  the single-entry 286x128 (`multi-popup-did-not-grow`), stay inside
+  400x240, show the heading plus two light-glyph rows (`multi-popup-missing-rows`)
+  and leave bottom margin below the last row (`multi-popup-row-clipped`).
+  That pass caught a real bug: `HiddenItemsView.qml` took its `itemCount`
+  from `model.count` (KItemModels `KSortFilterProxyModel.count`), which stayed
+  at 1 while the GridView already held four delegates, so
+  `ExpandedRepresentation.hiddenRows` kept sizing the popup for one row and
+  the second row was clipped behind a scroll bar. `itemCount` now reads the
+  GridView's own `hiddenTasks.count` (1->2->3->4 in lockstep with the model);
+  the multi pass measures 338x136 with three light bands instead of 338x128
+  clipped (`patches/plasma-workspace-xinm-systemtray-compact-expander.patch`).
 - The dark purple palette reaches every toolkit layer through
   `scripts/xinm-write-kdeglobals.sh`, which expands the chosen `.colors` file
   into the session `kdeglobals`. Two different readers need two different
@@ -198,6 +211,11 @@ frameworks Konsole needs, in four concurrent waves; `scripts/build-kcharselect.s
 rebuilds the icon-theme caches that keep KIconLoader off the slow hicolor scan;
 `scripts/build-systemtray.sh` builds the tray applets and watcher, and
 `scripts/build-sni-test.sh` builds the StatusNotifierItem test client;
+`scripts/build-sni-passive-probe.sh` builds `xinm-sni-passive-probe`, the
+same idea but with a selectable `--status passive` (KStatusNotifierItem's
+D-Bus `Status` is read-only, so a Passive item has to set the state in its
+own process) and `--count`/`--id-prefix`/`--title-prefix`, used by the
+expander test's multi-entry pass;
 `scripts/build-kglobalaccel.sh` builds the global-shortcut daemon and now
 verifies that the installed `KGlobalAccelDXcb.so` still carries its
 `{"platforms":["xcb"]}` metadata: a plug-in without it makes the daemon log
@@ -210,6 +228,8 @@ middle click, context menu and scrolling;
 `scripts/tray-expander-test.sh` clicks the tray expander (located from the clock
 glyphs, since the chevron is drawn in the panel foreground colour) and requires
 a real popup to appear above the panel and to close again on a second click;
+it then repeats the check with three Passive SNI probes registered so the
+expander shows a 2x2 hidden-items grid and has to grow vertically;
 `scripts/notifications-test.sh` checks that `org.freedesktop.Notifications` is
 answered by Plasma, then sends a toast with `notify-send` and verifies it by
 pixel bounding box, because the applet can be present yet fail to host the
