@@ -192,6 +192,31 @@ Host bring-up, all under `host-build/` and **not** committed:
   sliver of the chevron's hover tooltip; the popup border itself is 263x120,
   which is also the returned size (`applet_back_popup_size`), so a popup that
   failed to shrink would fail `applet-back-not-compact`.
+  A fourth pass (notify during applet page) delivers a real notification over
+  `org.freedesktop.Notifications` while the Notifications page is open. Two
+  libnotificationmanager facts shape it: the shipped `plasmanotifyrc`
+  blacklists `@other` from history (`ShowInHistory=false`), and
+  `NotificationFilterProxyModel` maps every non-configurable notification (no
+  `desktop-entry` hint) to that fake category - such a toast never enters
+  `historyModel` and `unreadNotificationsCount` stays 0, so the pass sends
+  `desktop-entry=org.kde.konsole`. With it the toast takes keyboard focus and
+  the tray's AppletPopup (`hideOnWindowDeactivate: !pin`) closes itself; the
+  Notifications applet collapses, its `onExpandedChanged(false)` resets
+  `historyModel.lastRead` to now and `activeApplet` is cleared, so the page
+  never outlives its hidden-list row in the default, unpinned tray. The pass
+  asserts: toast visible with the applet page gone (heading clusters < 4),
+  desktop back at the pre-open baseline once the 4 s toast expires (pointer
+  parked away first - hovering marks the notification read and stops its
+  timer), and the expander opening the compact 286x128-bbox popup again and
+  closing it (`notify-not-showing`, `applet-page-still-open-on-toast`,
+  `notify-desktop-not-restored`, `notify-page-still-visible`,
+  `expander-dead-after-toast`, `expander-not-compact-after-toast`,
+  `notify-expander-wont-close-again`). For the case the toast path does not
+  reach (hidden list empties while an applet page stays open, e.g. pinned
+  popup or a hidden SNI item turning Active), `ExpandedRepresentation.qml` no
+  longer requires `hiddenLayout.itemCount > 0` for `backButton.visible` and
+  makes the button close the popup (`systemTrayState.expanded = false`) when
+  the hidden list is empty instead of showing an empty board.
 - The dark purple palette reaches every toolkit layer through
   `scripts/xinm-write-kdeglobals.sh`, which expands the chosen `.colors` file
   into the session `kdeglobals`. Two different readers need two different
@@ -247,6 +272,11 @@ a real popup to appear above the panel and to close again on a second click;
 it then clicks the Notifications row to open the applet page (444x444 with
 back/title/configure/pin heading, light ink) and clicks the back button to
 return to the compact hidden list (263x120, first row focus-highlighted);
+a notify pass then re-opens that page, sends a real notification over
+`org.freedesktop.Notifications` (with a `desktop-entry` hint so it is not
+filtered as `@other`), requires the toast to dismiss the tray popup, the toast
+to expire back to the clean baseline, and the expander to open and close the
+compact popup again afterwards;
 it then repeats the check with three Passive SNI probes registered so the
 expander shows a 2x2 hidden-items grid and has to grow vertically;
 `scripts/notifications-test.sh` checks that `org.freedesktop.Notifications` is

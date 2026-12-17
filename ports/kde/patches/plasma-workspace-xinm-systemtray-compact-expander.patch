@@ -1,5 +1,5 @@
 diff --git a/plasma-workspace/applets/systemtray/package/contents/ui/ExpandedRepresentation.qml b/plasma-workspace/applets/systemtray/package/contents/ui/ExpandedRepresentation.qml
-index 7a7df9b..e3dcccb 100644
+index 7a7df9b..da91877 100644
 --- a/plasma-workspace/applets/systemtray/package/contents/ui/ExpandedRepresentation.qml
 +++ b/plasma-workspace/applets/systemtray/package/contents/ui/ExpandedRepresentation.qml
 @@ -17,8 +17,41 @@ import org.kde.plasma.plasmoid
@@ -46,6 +46,42 @@ index 7a7df9b..e3dcccb 100644
  
      property alias hiddenLayout: hiddenItemsView.layout
      property alias plasmoidContainer: container
+@@ -52,7 +85,14 @@ Item {
+ 
+             PlasmaComponents.ToolButton {
+                 id: backButton
+-                visible: systemTrayState.activeApplet && systemTrayState.activeApplet.expanded && (hiddenLayout.itemCount > 0)
++                // XinM: do not require hiddenLayout.itemCount > 0 here. The
++                // hidden list can empty out while an applet page is open:
++                // expanding Notifications and then receiving a notification
++                // turns that applet Active, so it leaves hiddenModel and
++                // itemCount drops to 0 (the panel's expander chevron hides
++                // with it). Upstream's condition then removed the back button
++                // too, stranding the page with no way back.
++                visible: systemTrayState.activeApplet && systemTrayState.activeApplet.expanded
+                 icon.name: mirrored ? "go-previous-symbolic-rtl" : "go-previous-symbolic"
+ 
+                 display: PlasmaComponents.AbstractButton.IconOnly
+@@ -60,7 +100,18 @@ Item {
+ 
+                 KeyNavigation.down: hiddenItemsView.visible ? hiddenLayout : container
+ 
+-                onClicked: systemTrayState.setActiveApplet(null)
++                onClicked: {
++                    if (hiddenLayout.itemCount > 0) {
++                        systemTrayState.setActiveApplet(null)
++                    } else {
++                        // Nothing left to go back to: close the popup instead
++                        // of showing an empty "Status and Notifications"
++                        // board. Closing collapses the applet, which resets
++                        // the Notifications applet's lastRead marker and puts
++                        // it back into hiddenModel (Passive) by itself.
++                        systemTrayState.expanded = false
++                    }
++                }
+             }
+ 
+             Kirigami.Heading {
 diff --git a/plasma-workspace/applets/systemtray/package/contents/ui/HiddenItemsView.qml b/plasma-workspace/applets/systemtray/package/contents/ui/HiddenItemsView.qml
 index bad3192..bb6ee04 100644
 --- a/plasma-workspace/applets/systemtray/package/contents/ui/HiddenItemsView.qml

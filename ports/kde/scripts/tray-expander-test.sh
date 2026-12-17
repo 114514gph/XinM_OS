@@ -764,6 +764,415 @@ fi
 echo "applet_status=popup-applet-page-ok size=${applet_w}x${applet_h} clusters=${applet_hclusters} back_icon=${applet_back_icon_w} title=${applet_title_w} back_size=${back_w}x${back_h} highlight=${back_highlight}"
 
 # ---------------------------------------------------------------------------
+# Notify-during-applet-page pass: what a real incoming notification does to
+# an open Notifications applet page.
+#
+# Facts established by instrumenting plasmashell's notifications applet and
+# system tray in the Xvfb session (details in docs/verification.txt):
+#  * libnotificationmanager ships plasmanotifyrc with
+#    [Applications][@other] ShowInHistory=false. NotificationFilterProxyModel
+#    maps every non-configurable notification (no desktop-entry hint) to the
+#    fake "@other" category, so such a notification only toasts and then
+#    vanishes: it never enters historyModel, unreadNotificationsCount stays 0
+#    and the applet's effectiveStatus stays Passive. Real applications pass
+#    desktop-entry; this pass does the same (org.kde.konsole.desktop, which
+#    the port installs).
+#  * The toast takes keyboard focus when it appears. The tray's AppletPopup
+#    has hideOnWindowDeactivate: !Plasmoid.configuration.pin, so it closes
+#    itself; the Notifications applet collapses (expanded=false), its
+#    onExpandedChanged resets historyModel.lastRead to now and activeApplet
+#    is cleared. The page therefore never survives the toast in the default,
+#    unpinned tray: the upstream back-button condition
+#    (hiddenLayout.itemCount > 0) is not reachable through this path.
+#    ExpandedRepresentation.qml still keeps the back button visible without
+#    that condition and makes it close the popup when the hidden list is
+#    empty, so an applet page whose row disappears (pinned popup, a hidden
+#    SNI item turning Active) cannot strand the popup on an empty grid.
+#
+# The pass asserts the user-visible contract:
+#   1. with the Notifications page open, a new notification shows a toast and
+#      the tray popup dismisses itself (the page heading is gone),
+#   2. after the toast expires the desktop is back to the pre-open baseline
+#      (no phantom popup, no leftover toast),
+#   3. the expander still opens the compact hidden-items popup afterwards and
+#      closes again: the tray was left fully usable.
+# The helper functions below only read pixels; all coordinates come from the
+# real screenshots.
+# ---------------------------------------------------------------------------
+NOTIFY_BEFORE=/tmp/xinm-expander-notify-before.png
+NOTIFY_BASE=/tmp/xinm-expander-notify-base.png
+NOTIFY_PAGE=/tmp/xinm-expander-notify-page.png
+NOTIFY_TOAST_SHOT="$SHOT_DIR/xinm-plasma-tray-applet-notify.png"
+NOTIFY_SETTLED_SHOT="$SHOT_DIR/xinm-plasma-tray-applet-notify-settled.png"
+NOTIFY_REOPEN_SHOT="$SHOT_DIR/xinm-plasma-tray-applet-notify-reopen.png"
+
+# Difference pixels above the panel, plus the changed bounding box:
+# prints "pixels x0,y0,x1,y1 w h" ("0 - 0 0" when nothing changed).
+xinm_diff_bbox() {
+    python3 - "$1" "$2" "$3" <<'PY'
+import sys
+from PIL import Image, ImageChops
+
+a = Image.open(sys.argv[1]).convert("RGB")
+b = Image.open(sys.argv[2]).convert("RGB")
+panel_top = int(sys.argv[3])
+w, h = a.size
+mask = ImageChops.difference(a.crop((0, 0, w, min(panel_top, h))),
+                             b.crop((0, 0, w, min(panel_top, h)))).convert("L")
+mask = mask.point(lambda v: 255 if v > 24 else 0)
+pixels = sum(1 for v in mask.getdata() if v)
+box = mask.getbbox()
+if not box:
+    print("0 - 0 0")
+else:
+    x0, y0, x1, y1 = box
+    print(pixels, "%d,%d,%d,%d" % (x0, y0, x1, y1), x1 - x0, y1 - y0)
+PY
+}
+
+# Heading-band glyph metrics inside the given box: prints "bands clusters w0 w1".
+# The first kept band is the heading row. The applet page heading is
+# [back arrow][Notifications][configure][pin]: the leftmost cluster is the
+# ~7 px arrow and the next one is the ~85 px title. When the back button is
+# gone the title becomes the leftmost cluster (w0 ~85, clusters 3).
+xinm_heading_metrics() {
+    python3 - "$1" "$2" <<'PY'
+import sys
+from PIL import Image
+
+img = Image.open(sys.argv[1]).convert("RGB")
+raw = sys.argv[2]
+if raw == "-" or not raw:
+    print("0 0 0 0")
+    raise SystemExit(0)
+x0, y0, x1, y1 = [int(v) for v in raw.split(",")]
+
+
+def is_light(p):
+    r, g, b = p
+    return r + g + b >= 560 and b >= 180
+
+
+rows = []
+for y in range(y0, y1):
+    n = 0
+    for x in range(x0, x1):
+        if is_light(img.getpixel((x, y))):
+            n += 1
+    rows.append((y, n))
+bands = []
+run = None
+gap = 0
+for y, n in rows:
+    if n >= 3:
+        if run is None:
+            run = [y, y, n]
+        else:
+            run[1] = y
+            run[2] += n
+        gap = 0
+    elif run is not None:
+        gap += 1
+        if gap > 3:
+            bands.append(tuple(run))
+            run = None
+            gap = 0
+if run is not None:
+    bands.append(tuple(run))
+kept = [b for b in bands if (b[1] - b[0] + 1) >= 6 and b[2] >= 40]
+clusters = []
+if kept:
+    hy0, hy1 = kept[0][0], kept[0][1]
+    cols = set()
+    for y in range(hy0, hy1 + 1):
+        for x in range(x0, x1):
+            if is_light(img.getpixel((x, y))):
+                cols.add(x)
+    xs = sorted(cols)
+    cur = []
+    for x in xs:
+        if cur and x - cur[-1] > 6:
+            clusters.append(cur)
+            cur = []
+        cur.append(x)
+    if cur:
+        clusters.append(cur)
+h = len(clusters)
+w0 = (clusters[0][-1] - clusters[0][0] + 1) if h >= 1 else 0
+w1 = (clusters[1][-1] - clusters[1][0] + 1) if h >= 2 else 0
+print(len(kept), h, w0, w1)
+PY
+}
+
+# Centre of the leftmost light cluster in the heading band: the back arrow.
+xinm_back_point() {
+    python3 - "$1" "$2" <<'PY'
+import sys
+from PIL import Image
+
+img = Image.open(sys.argv[1]).convert("RGB")
+raw = sys.argv[2]
+if raw == "-" or not raw:
+    print("none")
+    raise SystemExit(0)
+x0, y0, x1, y1 = [int(v) for v in raw.split(",")]
+
+
+def is_light(p):
+    r, g, b = p
+    return r + g + b >= 560 and b >= 180
+
+
+rows = []
+for y in range(y0, y1):
+    xs = [x for x in range(x0, x1) if is_light(img.getpixel((x, y)))]
+    rows.append((y, xs))
+bands = []
+run = None
+gap = 0
+for y, xs in rows:
+    if len(xs) >= 3:
+        if run is None:
+            run = [y, y]
+        else:
+            run[1] = y
+        gap = 0
+    elif run is not None:
+        gap += 1
+        if gap > 3:
+            bands.append(tuple(run))
+            run = None
+            gap = 0
+if run is not None:
+    bands.append(tuple(run))
+kept = [b for b in bands if (b[1] - b[0] + 1) >= 6]
+if not kept:
+    print("none")
+    raise SystemExit(0)
+hy0, hy1 = kept[0]
+cols = set()
+for y in range(hy0, hy1 + 1):
+    for x in range(x0, x1):
+        if is_light(img.getpixel((x, y))):
+            cols.add(x)
+xs = sorted(cols)
+clusters = []
+cur = []
+for x in xs:
+    if cur and x - cur[-1] > 6:
+        clusters.append(cur)
+        cur = []
+    cur.append(x)
+if cur:
+    clusters.append(cur)
+if not clusters:
+    print("none")
+else:
+    c = clusters[0]
+    print("%d %d" % ((c[0] + c[-1]) // 2, (hy0 + hy1) // 2))
+PY
+}
+
+notify_cleanup() {
+    if [ -n "${notify_id:-}" ]; then
+        gdbus call --session --dest org.freedesktop.Notifications \
+            --object-path /org/freedesktop/Notifications \
+            --method org.freedesktop.Notifications.CloseNotification "$notify_id" \
+            >/dev/null 2>&1 || true
+    fi
+    # Park the pointer away from the tray: a toast that appears under the
+    # cursor is marked read on hover and its timer is suspended, so it would
+    # sit there forever instead of expiring.
+    xdotool mousemove 900 400 2>>"$XDOTOOL_LOG" || true
+}
+
+# Clean baseline: park the pointer first so the chevron's hover tooltip
+# (left over from the click that closed the applet pass) fades out before
+# the baseline screenshot is taken.
+xdotool mousemove 900 400 2>>"$XDOTOOL_LOG" || true
+sleep 1
+import -window root "$NOTIFY_BEFORE" 2>>/tmp/xinm-import.log || true
+xdotool mousemove "$ex" "$ey" click 1 2>>"$XDOTOOL_LOG" || true
+sleep 2
+import -window root "$NOTIFY_BASE" 2>>/tmp/xinm-import.log || true
+notify_row=$(python3 - "$NOTIFY_BASE" "$bbox" <<'PY'
+import sys
+from PIL import Image
+
+img = Image.open(sys.argv[1]).convert("RGB")
+x0, y0, x1, y1 = [int(v) for v in sys.argv[2].strip("()").split(",")]
+
+
+def is_light(p):
+    r, g, b = p
+    return r + g + b >= 560 and b >= 180
+
+
+rows = []
+for y in range(y0, y1):
+    n = 0
+    for x in range(x0, x1):
+        if is_light(img.getpixel((x, y))):
+            n += 1
+    rows.append((y, n))
+bands = []
+run = None
+gap = 0
+for y, n in rows:
+    if n >= 3:
+        if run is None:
+            run = [y, y, n]
+        else:
+            run[1] = y
+            run[2] += n
+        gap = 0
+    elif run is not None:
+        gap += 1
+        if gap > 3:
+            bands.append(tuple(run))
+            run = None
+            gap = 0
+if run is not None:
+    bands.append(tuple(run))
+kept = [b for b in bands if (b[1] - b[0] + 1) >= 6 and b[2] >= 40]
+if len(kept) < 2:
+    print("none")
+else:
+    row = kept[1]
+    print("%d %d" % ((x0 + x1) // 2, (row[0] + row[1]) // 2))
+PY
+)
+echo "notify_row_point=${notify_row:-none}"
+if [ "$notify_row" = "none" ] || [ -z "$notify_row" ]; then
+    xdotool mousemove "$ex" "$ey" click 1 2>>"$XDOTOOL_LOG" || true
+    echo "status=failed reason=notify-pass-base-not-open"
+    exit 1
+fi
+read -r nrow_x nrow_y <<<"$notify_row"
+xdotool mousemove "$nrow_x" "$nrow_y" click 1 2>>"$XDOTOOL_LOG" || true
+sleep 3
+import -window root "$NOTIFY_PAGE" 2>>/tmp/xinm-import.log || true
+
+read -r n_page_changed n_page_bbox n_page_w n_page_h <<<"$(xinm_diff_bbox "$NOTIFY_BEFORE" "$NOTIFY_PAGE" "$panel_top")"
+read -r np_bands np_clusters np_w0 np_w1 <<<"$(xinm_heading_metrics "$NOTIFY_PAGE" "$n_page_bbox")"
+echo "notify_page_changed_pixels=${n_page_changed:-0} notify_page_bbox=${n_page_bbox:--} notify_page_size=${n_page_w:-0}x${n_page_h:-0}"
+echo "notify_page_heading_bands=${np_bands:-0} notify_page_heading_clusters=${np_clusters:-0} notify_page_back_icon_width=${np_w0:-0} notify_page_title_width=${np_w1:-0}"
+notify_id=""
+if [ "${np_clusters:-0}" -lt 4 ] || [ "${np_w0:-99}" -gt 14 ] || [ "${np_w1:-0}" -lt 60 ]; then
+    notify_cleanup
+    echo "status=failed reason=notify-pass-applet-page-not-open clusters=${np_clusters:-0} w0=${np_w0:-0} w1=${np_w1:-0}"
+    exit 1
+fi
+
+# Park the pointer before sending the notification: the toast is placed above
+# the tray, and the pointer from the row click (1750,954) would sit right on
+# it. Hovering marks the notification read (model.read = true) and suspends
+# its expire timer.
+xdotool mousemove 900 400 2>>"$XDOTOOL_LOG" || true
+
+# Deliver a real notification while the Notifications page is open. The host
+# notify-send (libnotify 0.7.9) has no --print-id, so call Notify directly:
+# the reply is "(uint32 N,)" and N is what CloseNotification needs below.
+# The desktop-entry hint is required: see the block comment above
+# ([Applications][@other] ShowInHistory=false would otherwise drop the
+# notification from historyModel).
+notify_reply=$(gdbus call --session --dest org.freedesktop.Notifications \
+    --object-path /org/freedesktop/Notifications \
+    --method org.freedesktop.Notifications.Notify \
+    "XinM" 0 "start-here-kde" "XinM 通知回退测试" \
+    "新通知到达时返回箭头应保持可用" "@as []" \
+    "{'desktop-entry': <'org.kde.konsole'>}" 4000 \
+    2>/tmp/xinm-notify-send-expander.log || true)
+notify_id=$(printf '%s' "$notify_reply" | sed -n 's/.*uint32 \([0-9][0-9]*\).*/\1/p')
+echo "notify_reply=${notify_reply:-none} notify_id=${notify_id:-none}"
+
+# While the toast is up: it must be visible and the tray popup must have
+# dismissed itself (focus moved to the toast, hideOnWindowDeactivate).
+sleep 2
+import -window root "$NOTIFY_TOAST_SHOT" 2>>/tmp/xinm-import.log || true
+read -r nt_changed nt_bbox nt_w nt_h <<<"$(xinm_diff_bbox "$NOTIFY_PAGE" "$NOTIFY_TOAST_SHOT" "$panel_top")"
+read -r nt_bands nt_clusters nt_w0 nt_w1 <<<"$(xinm_heading_metrics "$NOTIFY_TOAST_SHOT" "$n_page_bbox")"
+echo "notify_toast_changed_pixels=${nt_changed:-0} notify_toast_bbox=${nt_bbox:--} notify_toast_size=${nt_w:-0}x${nt_h:-0}"
+echo "notify_toast_heading_bands=${nt_bands:-0} notify_toast_heading_clusters=${nt_clusters:-0} notify_toast_back_icon_width=${nt_w0:-0} notify_toast_title_width=${nt_w1:-0}"
+notify_fail=""
+if [ "${nt_changed:-0}" -lt 1200 ]; then
+    notify_fail="notify-not-showing changed=${nt_changed:-0}"
+elif [ "${nt_clusters:-0}" -ge 4 ] && [ "${nt_w0:-99}" -le 14 ] && [ "${nt_w1:-0}" -ge 60 ]; then
+    # The applet page heading (back arrow + title + configure + pin) is still
+    # there: the toast did not dismiss the tray popup.
+    notify_fail="applet-page-still-open-on-toast clusters=${nt_clusters:-0}"
+fi
+if [ -n "$notify_fail" ]; then
+    notify_cleanup
+    echo "status=failed reason=$notify_fail"
+    exit 1
+fi
+
+# The toast expires after 4 s (expire_timeout above). Wait it out and then
+# require the desktop to be back at the pre-open baseline: no popup, no toast,
+# and no leftover heading glyphs inside the page box.
+sleep 6
+import -window root "$NOTIFY_SETTLED_SHOT" 2>>/tmp/xinm-import.log || true
+read -r nset_changed nset_bbox nset_w nset_h <<<"$(xinm_diff_bbox "$NOTIFY_BEFORE" "$NOTIFY_SETTLED_SHOT" "$panel_top")"
+read -r ns_bands ns_clusters ns_w0 ns_w1 <<<"$(xinm_heading_metrics "$NOTIFY_SETTLED_SHOT" "$n_page_bbox")"
+echo "notify_settled_changed_pixels=${nset_changed:-0} notify_settled_bbox=${nset_bbox:--}"
+echo "notify_settled_heading_bands=${ns_bands:-0} notify_settled_heading_clusters=${ns_clusters:-0}"
+notify_fail=""
+if [ "${nset_changed:-99999}" -ge 1200 ]; then
+    notify_fail="notify-desktop-not-restored changed=${nset_changed:-0}"
+elif [ "${ns_clusters:-0}" -ge 4 ]; then
+    notify_fail="notify-page-still-visible clusters=${ns_clusters:-0}"
+fi
+if [ -n "$notify_fail" ]; then
+    notify_cleanup
+    echo "status=failed reason=$notify_fail"
+    exit 1
+fi
+
+# The expander has to work again: open the compact hidden-items popup and
+# close it. This is the real "not stuck" check: after the toast stole focus
+# the tray state machine has to accept a fresh expander click.
+xdotool mousemove "$ex" "$ey" click 1 2>>"$XDOTOOL_LOG" || true
+sleep 2
+import -window root "$NOTIFY_REOPEN_SHOT" 2>>/tmp/xinm-import.log || true
+read -r nre_changed nre_bbox nre_w nre_h <<<"$(xinm_diff_bbox "$NOTIFY_SETTLED_SHOT" "$NOTIFY_REOPEN_SHOT" "$panel_top")"
+echo "notify_reopen_changed_pixels=${nre_changed:-0} notify_reopen_bbox=${nre_bbox:--} notify_reopen_size=${nre_w:-0}x${nre_h:-0}"
+notify_fail=""
+if [ "${nre_changed:-0}" -lt 1200 ]; then
+    notify_fail="expander-dead-after-toast changed=${nre_changed:-0}"
+elif [ "${nre_w:-0}" -lt 60 ] || [ "${nre_h:-0}" -lt 60 ] || [ "${nre_w:-9999}" -gt 400 ] || [ "${nre_h:-9999}" -gt 240 ]; then
+    notify_fail="expander-not-compact-after-toast size=${nre_w:-0}x${nre_h:-0}"
+fi
+if [ -n "$notify_fail" ]; then
+    xdotool mousemove "$ex" "$ey" click 1 2>>"$XDOTOOL_LOG" || true
+    notify_cleanup
+    echo "status=failed reason=$notify_fail"
+    exit 1
+fi
+xdotool mousemove "$ex" "$ey" click 1 2>>"$XDOTOOL_LOG" || true
+sleep 2
+import -window root /tmp/xinm-expander-notify-closed.png 2>>/tmp/xinm-import.log || true
+notify_closed_diff=$(python3 - /tmp/xinm-expander-notify-closed.png "$NOTIFY_BEFORE" "$panel_top" <<'PY'
+import sys
+from PIL import Image, ImageChops
+
+a = Image.open(sys.argv[1]).convert("RGB")
+b = Image.open(sys.argv[2]).convert("RGB")
+h = min(int(sys.argv[3]), a.size[1])
+diff = ImageChops.difference(a.crop((0, 0, a.size[0], h)), b.crop((0, 0, b.size[0], h))).convert("L").point(lambda v: 255 if v > 24 else 0)
+print(sum(1 for v in diff.getdata() if v))
+PY
+)
+echo "notify_closed_changed_pixels=${notify_closed_diff:-unknown}"
+if [ "${notify_closed_diff:-99999}" -ge 1200 ]; then
+    notify_cleanup
+    echo "status=failed reason=notify-expander-wont-close-again changed=${notify_closed_diff:-unknown}"
+    exit 1
+fi
+notify_cleanup
+echo "notify_status=popup-applet-notify-ok toast_changed=${nt_changed} toast_heading_clusters=${nt_clusters} settled_changed=${nset_changed} settled_heading_clusters=${ns_clusters} reopen_changed=${nre_changed} reopen_size=${nre_w}x${nre_h} closed_changed=${notify_closed_diff}"
+
+# ---------------------------------------------------------------------------
 # Multi-entry pass ("Status and Notifications" with more than one hidden item).
 # The compact single-item case above exercises columns=1. With two or more
 # entries the grid switches to two columns and ceil(count / columns) rows, so
