@@ -176,6 +176,22 @@ Host bring-up, all under `host-build/` and **not** committed:
   GridView's own `hiddenTasks.count` (1->2->3->4 in lockstep with the model);
   the multi pass measures 338x136 with three light bands instead of 338x128
   clipped (`patches/plasma-workspace-xinm-systemtray-compact-expander.patch`).
+  A third pass in the same script clicks the Notifications row in the hidden
+  grid and checks the applet page: the popup has to grow back to the upstream
+  432x432 content (444x444 window), the heading has to switch from `Status and
+  Notifications` to the applet title with the go-previous button on its left
+  (heading light clusters >=4, leftmost cluster <=14 px wide, title cluster
+  >=60 px), and the page has to draw light ink on the dark surface
+  (`applet-page-not-full-size`, `applet-page-title-not-switched`,
+  `applet-page-uses-dark-ink`). The back button is then clicked and the popup
+  has to be compact again (60..400 x 60..240, two light bands); on return the
+  first row carries Plasma's `#A855F7` focus highlight, so that check uses
+  geometry/content instead of pixel equality with the freshly-opened popup.
+  Closing from there with the chevron has to restore the desktop
+  (`applet-popup-wont-close`). The 286x128 single-entry diff box includes a
+  sliver of the chevron's hover tooltip; the popup border itself is 263x120,
+  which is also the returned size (`applet_back_popup_size`), so a popup that
+  failed to shrink would fail `applet-back-not-compact`.
 - The dark purple palette reaches every toolkit layer through
   `scripts/xinm-write-kdeglobals.sh`, which expands the chosen `.colors` file
   into the session `kdeglobals`. Two different readers need two different
@@ -228,6 +244,9 @@ middle click, context menu and scrolling;
 `scripts/tray-expander-test.sh` clicks the tray expander (located from the clock
 glyphs, since the chevron is drawn in the panel foreground colour) and requires
 a real popup to appear above the panel and to close again on a second click;
+it then clicks the Notifications row to open the applet page (444x444 with
+back/title/configure/pin heading, light ink) and clicks the back button to
+return to the compact hidden list (263x120, first row focus-highlighted);
 it then repeats the check with three Passive SNI probes registered so the
 expander shows a 2x2 hidden-items grid and has to grow vertically;
 `scripts/notifications-test.sh` checks that `org.freedesktop.Notifications` is

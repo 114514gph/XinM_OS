@@ -353,6 +353,417 @@ fi
 echo "status=popup-open-and-closes"
 
 # ---------------------------------------------------------------------------
+# Applet-page pass: clicking a hidden entry must switch the popup from the
+# hidden-items grid to that applet's own full representation inside
+# PlasmoidPopupsContainer, not just toggle a checkbox. The Notifications
+# plasmoid has a fullRepresentation, so a click on its row has to:
+#   1. grow the popup back to the upstream 24x24 gridUnit square (the compact
+#      hidden-list sizing only applies while the grid is showing),
+#   2. replace the heading "Status and Notifications" with the applet title
+#      and add the back button to its left,
+#   3. draw the applet page content with light ink on the dark surface,
+#   4. return to the compact hidden list (and shrink back to it) when the
+#      back button is clicked, after which the chevron still closes it.
+# ---------------------------------------------------------------------------
+APPLET_BASE=/tmp/xinm-expander-applet-base.png
+APPLET_BACK=/tmp/xinm-expander-applet-back.png
+APPLET_SHOT="$SHOT_DIR/xinm-plasma-tray-applet.png"
+APPLET_CROP="$SHOT_DIR/xinm-plasma-tray-applet-crop.png"
+
+xdotool mousemove "$ex" "$ey" click 1 2>>"$XDOTOOL_LOG" || true
+sleep 2
+import -window root "$APPLET_BASE" 2>>/tmp/xinm-import.log || true
+
+# Click the first entry row (second light band: heading, then the row's icon
+# and label). Horizontal centre of the popup lands inside the row's hit area.
+row_point=$(python3 - "$APPLET_BASE" "$bbox" <<'PY'
+import sys
+from PIL import Image
+
+img = Image.open(sys.argv[1]).convert("RGB")
+x0, y0, x1, y1 = [int(v) for v in sys.argv[2].strip("()").split(",")]
+
+
+def is_light(p):
+    r, g, b = p
+    return r + g + b >= 560 and b >= 180
+
+
+rows = []
+for y in range(y0, y1):
+    n = 0
+    for x in range(x0, x1):
+        if is_light(img.getpixel((x, y))):
+            n += 1
+    rows.append((y, n))
+bands = []
+run = None
+gap = 0
+for y, n in rows:
+    if n >= 3:
+        if run is None:
+            run = [y, y, n]
+        else:
+            run[1] = y
+            run[2] += n
+        gap = 0
+    elif run is not None:
+        gap += 1
+        if gap > 3:
+            bands.append(tuple(run))
+            run = None
+            gap = 0
+if run is not None:
+    bands.append(tuple(run))
+kept = [b for b in bands if (b[1] - b[0] + 1) >= 6 and b[2] >= 40]
+if len(kept) < 2:
+    print("none")
+else:
+    row = kept[1]
+    print("%d %d" % ((x0 + x1) // 2, (row[0] + row[1]) // 2))
+PY
+)
+echo "applet_row_point=${row_point:-none}"
+if [ "$row_point" = "none" ] || [ -z "$row_point" ]; then
+    xdotool mousemove "$ex" "$ey" click 1 2>>"$XDOTOOL_LOG" || true
+    echo "status=failed reason=applet-base-not-open-or-no-row"
+    exit 1
+fi
+read -r row_x row_y <<<"$row_point"
+xdotool mousemove "$row_x" "$row_y" click 1 2>>"$XDOTOOL_LOG" || true
+sleep 3
+import -window root "$APPLET_SHOT" 2>>/tmp/xinm-import.log || true
+
+applet_metrics=$(python3 - "$BEFORE_SHOT" "$APPLET_SHOT" "$panel_top" <<'PY'
+import sys
+from PIL import Image, ImageChops
+
+before = Image.open(sys.argv[1]).convert("RGB")
+after = Image.open(sys.argv[2]).convert("RGB")
+panel_top = int(sys.argv[3])
+w, h = before.size
+area_b = before.crop((0, 0, w, min(panel_top, h)))
+area_a = after.crop((0, 0, w, min(panel_top, h)))
+mask = ImageChops.difference(area_b, area_a).convert("L").point(lambda v: 255 if v > 24 else 0)
+pixels = sum(1 for v in mask.getdata() if v)
+box = mask.getbbox()
+if not box:
+    print("0 - 0 0 0 0 0 0")
+    raise SystemExit(0)
+x0, y0, x1, y1 = box
+
+
+def is_light(p):
+    r, g, b = p
+    return r + g + b >= 560 and b >= 180
+
+
+rows = []
+for y in range(y0, min(y1, panel_top)):
+    n = 0
+    for x in range(x0, x1):
+        if is_light(after.getpixel((x, y))):
+            n += 1
+    rows.append((y, n))
+bands = []
+run = None
+gap = 0
+for y, n in rows:
+    if n >= 3:
+        if run is None:
+            run = [y, y, n]
+        else:
+            run[1] = y
+            run[2] += n
+        gap = 0
+    elif run is not None:
+        gap += 1
+        if gap > 3:
+            bands.append(tuple(run))
+            run = None
+            gap = 0
+if run is not None:
+    bands.append(tuple(run))
+kept = [b for b in bands if (b[1] - b[0] + 1) >= 6 and b[2] >= 40]
+# Heading band clusters. The compact list heading is "Status and
+# Notifications" plus configure/pin buttons; the applet page heading is
+# [back chevron] [applet title] [configure] [pin]: the leftmost cluster
+# shrinks from the word "Status" (~36 px) to an arrow icon (~10 px) and the
+# title cluster is the applet's own name.
+hclusters = []
+if kept:
+    hy0, hy1 = kept[0][0], kept[0][1]
+    cols = set()
+    for y in range(hy0, hy1 + 1):
+        for x in range(x0, x1):
+            if is_light(after.getpixel((x, y))):
+                cols.add(x)
+    xs = sorted(cols)
+    cur = []
+    for x in xs:
+        if cur and x - cur[-1] > 6:
+            hclusters.append(cur)
+            cur = []
+        cur.append(x)
+    if cur:
+        hclusters.append(cur)
+hcount = len(hclusters)
+w0 = (hclusters[0][-1] - hclusters[0][0] + 1) if hcount >= 1 else 0
+w1 = (hclusters[1][-1] - hclusters[1][0] + 1) if hcount >= 2 else 0
+inset = 8
+light = darkink = 0
+for py in range(y0 + inset, min(y1 - inset, panel_top)):
+    for px in range(x0 + inset, max(x0 + inset + 1, x1 - inset)):
+        r, g, b = after.getpixel((px, py))
+        if r + g + b >= 560 and b >= 180:
+            light += 1
+        if r + g + b < 96:
+            darkink += 1
+print(pixels, "%d,%d,%d,%d" % (x0, y0, x1, y1), x1 - x0, y1 - y0,
+      light, darkink, len(kept), hcount, w0, w1)
+PY
+)
+read -r applet_changed applet_bbox applet_w applet_h applet_light applet_darkink applet_bands applet_hclusters applet_back_icon_w applet_title_w <<<"$applet_metrics"
+echo "applet_changed_pixels=${applet_changed:-0} applet_bbox=${applet_bbox:--} applet_popup_size=${applet_w:-0}x${applet_h:-0}"
+echo "applet_light_pixels=${applet_light:-0} applet_dark_ink_pixels=${applet_darkink:-0} applet_bands=${applet_bands:-0}"
+echo "applet_heading_clusters=${applet_hclusters:-0} applet_back_icon_width=${applet_back_icon_w:-0} applet_title_width=${applet_title_w:-0}"
+
+applet_fail=""
+if [ "${applet_changed:-0}" -lt 1200 ]; then
+    applet_fail="applet-page-not-opened changed=${applet_changed:-0}"
+elif [ "${applet_w:-0}" -lt 400 ] || [ "${applet_h:-0}" -lt 400 ]; then
+    applet_fail="applet-page-not-full-size size=${applet_w:-0}x${applet_h:-0}"
+elif [ "${applet_w:-9999}" -gt 520 ] || [ "${applet_h:-9999}" -gt 540 ]; then
+    applet_fail="applet-page-too-large size=${applet_w:-0}x${applet_h:-0}"
+elif [ "${applet_darkink:-0}" -gt 150 ]; then
+    applet_fail="applet-page-uses-dark-ink dark_ink_pixels=${applet_darkink:-0}"
+elif [ "${applet_light:-0}" -lt 200 ]; then
+    applet_fail="applet-page-has-no-glyphs light=${applet_light:-0}"
+elif [ "${applet_bands:-0}" -lt 2 ]; then
+    applet_fail="applet-page-missing-content bands=${applet_bands:-0}"
+elif [ "${applet_hclusters:-0}" -lt 4 ] || [ "${applet_back_icon_w:-99}" -gt 14 ] || [ "${applet_title_w:-0}" -lt 60 ]; then
+    applet_fail="applet-page-title-not-switched clusters=${applet_hclusters:-0} w0=${applet_back_icon_w:-0} w1=${applet_title_w:-0}"
+fi
+if [ -n "$applet_fail" ]; then
+    xdotool mousemove "$ex" "$ey" click 1 2>>"$XDOTOOL_LOG" || true
+    echo "status=failed reason=$applet_fail"
+    exit 1
+fi
+
+applet_crop=$(python3 - "$APPLET_SHOT" "$applet_bbox" <<'PY'
+import sys
+from PIL import Image
+
+img = Image.open(sys.argv[1])
+raw = sys.argv[2]
+try:
+    x0, y0, x1, y1 = [int(v) for v in raw.strip("()").split(",")]
+except Exception:
+    print("0 0 %d %d" % img.size)
+    raise SystemExit(0)
+pad = 8
+print(max(0, x0 - pad), max(0, y0 - pad),
+      min(img.size[0], x1 + pad) - max(0, x0 - pad),
+      min(img.size[1], y1 + pad) - max(0, y0 - pad))
+PY
+)
+set -- $applet_crop
+convert "$APPLET_SHOT" -crop "${3}x${4}+${1}+${2}" +repage -scale 200% \
+    "$APPLET_CROP" 2>>/tmp/xinm-import.log || true
+
+# Back button: leftmost light cluster in the heading band (the go-previous
+# icon sits left of the title). Clicking it must return to the compact hidden
+# list and the popup must shrink back to the single-entry size.
+back_point=$(python3 - "$APPLET_SHOT" "$applet_bbox" <<'PY'
+import sys
+from PIL import Image
+
+img = Image.open(sys.argv[1]).convert("RGB")
+x0, y0, x1, y1 = [int(v) for v in sys.argv[2].split(",")]
+
+
+def is_light(p):
+    r, g, b = p
+    return r + g + b >= 560 and b >= 180
+
+
+rows = []
+for y in range(y0, y1):
+    xs = [x for x in range(x0, x1) if is_light(img.getpixel((x, y)))]
+    rows.append((y, xs))
+bands = []
+run = None
+gap = 0
+for y, xs in rows:
+    if len(xs) >= 3:
+        if run is None:
+            run = [y, y]
+        else:
+            run[1] = y
+        gap = 0
+    elif run is not None:
+        gap += 1
+        if gap > 3:
+            bands.append(tuple(run))
+            run = None
+            gap = 0
+if run is not None:
+    bands.append(tuple(run))
+kept = [b for b in bands if (b[1] - b[0] + 1) >= 6]
+if not kept:
+    print("none")
+    raise SystemExit(0)
+hy0, hy1 = kept[0]
+cols = set()
+for y in range(hy0, hy1 + 1):
+    for x in range(x0, x1):
+        if is_light(img.getpixel((x, y))):
+            cols.add(x)
+xs = sorted(cols)
+clusters = []
+cur = []
+for x in xs:
+    if cur and x - cur[-1] > 6:
+        clusters.append(cur)
+        cur = []
+    cur.append(x)
+if cur:
+    clusters.append(cur)
+if not clusters:
+    print("none")
+else:
+    c = clusters[0]
+    print("%d %d" % ((c[0] + c[-1]) // 2, (hy0 + hy1) // 2))
+PY
+)
+echo "applet_back_point=${back_point:-none}"
+if [ "$back_point" = "none" ] || [ -z "$back_point" ]; then
+    xdotool mousemove "$ex" "$ey" click 1 2>>"$XDOTOOL_LOG" || true
+    echo "status=failed reason=applet-back-button-not-found"
+    exit 1
+fi
+read -r back_x back_y <<<"$back_point"
+xdotool mousemove "$back_x" "$back_y" click 1 2>>"$XDOTOOL_LOG" || true
+sleep 3
+import -window root "$APPLET_BACK" 2>>/tmp/xinm-import.log || true
+
+# Back on the hidden list the popup has to be compact again: the diff against
+# the desktop must cover only the single-entry box (a window that kept the
+# applet page's 444x444 size would draw its border there and fail the size
+# bounds). The first row is focused now and carries Plasma's purple highlight
+# outline; that is the expected keyboard focus on return, not a layout change,
+# so this compares geometry/content instead of requiring pixel equality with
+# the freshly-opened popup.
+back_metrics=$(python3 - "$BEFORE_SHOT" "$APPLET_BACK" "$panel_top" <<'PY'
+import sys
+from PIL import Image, ImageChops
+
+before = Image.open(sys.argv[1]).convert("RGB")
+after = Image.open(sys.argv[2]).convert("RGB")
+panel_top = int(sys.argv[3])
+w, h = before.size
+mask = ImageChops.difference(before.crop((0, 0, w, min(panel_top, h))),
+                             after.crop((0, 0, w, min(panel_top, h)))).convert("L")
+mask = mask.point(lambda v: 255 if v > 24 else 0)
+pixels = sum(1 for v in mask.getdata() if v)
+box = mask.getbbox()
+if not box:
+    print("0 - 0 0 0 0 0 0")
+    raise SystemExit(0)
+x0, y0, x1, y1 = box
+
+
+def is_light(p):
+    r, g, b = p
+    return r + g + b >= 560 and b >= 180
+
+
+light = darkink = highlight = 0
+for py in range(y0 + 8, max(y0 + 9, y1 - 8)):
+    for px in range(x0 + 8, max(x0 + 9, x1 - 8)):
+        r, g, b = after.getpixel((px, py))
+        if is_light((r, g, b)):
+            light += 1
+        if r + g + b < 96:
+            darkink += 1
+for py in range(y0, y1):
+    for px in range(x0, x1):
+        r, g, b = after.getpixel((px, py))
+        # XinM purple accent #A855F7: row highlight outline on return.
+        if abs(r - 168) <= 4 and abs(g - 85) <= 4 and abs(b - 247) <= 4:
+            highlight += 1
+rows = []
+for y in range(y0, y1):
+    n = sum(1 for x in range(x0, x1) if is_light(after.getpixel((x, y))))
+    rows.append((y, n))
+bands = []
+run = None
+gap = 0
+for y, n in rows:
+    if n >= 3:
+        if run is None:
+            run = [y, y, n]
+        else:
+            run[1] = y
+            run[2] += n
+        gap = 0
+    elif run is not None:
+        gap += 1
+        if gap > 3:
+            bands.append(tuple(run))
+            run = None
+            gap = 0
+if run is not None:
+    bands.append(tuple(run))
+kept = [b for b in bands if (b[1] - b[0] + 1) >= 6 and b[2] >= 40]
+print(pixels, "%d,%d,%d,%d" % (x0, y0, x1, y1), x1 - x0, y1 - y0,
+      light, darkink, len(kept), highlight)
+PY
+)
+read -r back_changed back_bbox back_w back_h back_light back_darkink back_bands back_highlight <<<"$back_metrics"
+echo "applet_back_changed_pixels=${back_changed:-0} applet_back_bbox=${back_bbox:--} applet_back_popup_size=${back_w:-0}x${back_h:-0}"
+echo "applet_back_light_pixels=${back_light:-0} applet_back_dark_ink_pixels=${back_darkink:-0} applet_back_bands=${back_bands:-0} applet_back_highlight_pixels=${back_highlight:-0}"
+
+back_fail=""
+if [ "${back_changed:-0}" -lt 1200 ]; then
+    back_fail="applet-back-closed-popup changed=${back_changed:-0}"
+elif [ "${back_w:-0}" -lt 60 ] || [ "${back_h:-0}" -lt 60 ] || [ "${back_w:-9999}" -gt 400 ] || [ "${back_h:-9999}" -gt 240 ]; then
+    back_fail="applet-back-not-compact size=${back_w:-0}x${back_h:-0}"
+elif [ "${back_darkink:-0}" -gt 150 ]; then
+    back_fail="applet-back-uses-dark-ink dark_ink_pixels=${back_darkink:-0}"
+elif [ "${back_light:-0}" -lt 300 ]; then
+    back_fail="applet-back-has-no-glyphs light=${back_light:-0}"
+elif [ "${back_bands:-0}" -lt 2 ]; then
+    back_fail="applet-back-missing-heading-or-row bands=${back_bands:-0}"
+fi
+if [ -n "$back_fail" ]; then
+    xdotool mousemove "$ex" "$ey" click 1 2>>"$XDOTOOL_LOG" || true
+    echo "status=failed reason=$back_fail"
+    exit 1
+fi
+
+# Close the compact popup from the returned state with the chevron.
+xdotool mousemove "$ex" "$ey" click 1 2>>"$XDOTOOL_LOG" || true
+sleep 2
+import -window root /tmp/xinm-expander-applet-closed.png 2>>/tmp/xinm-import.log || true
+applet_closed_diff=$(python3 - /tmp/xinm-expander-applet-closed.png "$BEFORE_SHOT" <<'PY'
+import sys
+from PIL import Image, ImageChops
+
+a = Image.open(sys.argv[1]).convert("RGB")
+b = Image.open(sys.argv[2]).convert("RGB")
+diff = ImageChops.difference(a, b).convert("L").point(lambda v: 255 if v > 24 else 0)
+print(sum(1 for v in diff.getdata() if v))
+PY
+)
+echo "applet_changed_pixels_after_close=${applet_closed_diff:-unknown}"
+if [ "${applet_closed_diff:-99999}" -ge 1200 ]; then
+    echo "status=failed reason=applet-popup-wont-close changed=${applet_closed_diff:-unknown}"
+    exit 1
+fi
+echo "applet_status=popup-applet-page-ok size=${applet_w}x${applet_h} clusters=${applet_hclusters} back_icon=${applet_back_icon_w} title=${applet_title_w} back_size=${back_w}x${back_h} highlight=${back_highlight}"
+
+# ---------------------------------------------------------------------------
 # Multi-entry pass ("Status and Notifications" with more than one hidden item).
 # The compact single-item case above exercises columns=1. With two or more
 # entries the grid switches to two columns and ceil(count / columns) rows, so
