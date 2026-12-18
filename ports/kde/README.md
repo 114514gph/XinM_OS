@@ -235,6 +235,36 @@ Host bring-up, all under `host-build/` and **not** committed:
   `popup_dark_ink_pixels` (ink on the popup surface) and
   `tray-context-menu-test.sh` fails on `menu_light_pixels`
   (`status=menu-open-but-light-surface`).
+- The desktop containment no longer logs a Layout binding loop. `main.qml`
+  bound `Layout.minimum*`/`preferred*` inline, so the layout queried them
+  while the full representation was still being built; `preferredWidth()`
+  then read `fullRepresentationItem.folderViewLayer` back (undefined at that
+  point) and Qt reported `Binding loop detected for property "minimumWidth"`
+  on every start. The hints are now installed from the existing
+  `Component.onCompleted` with `Qt.callLater` + `Qt.binding` (the same shape
+  upstream master uses,
+  `patches/plasma-desktop-xinm-desktopcontainment-layout-hints.patch`), and
+  the helpers tolerate a loader that does not exist yet. Porting it naively -
+  adding a second `Component.onCompleted` to the same object - makes QML
+  reject the applet with `Property value set multiple times`, which shows up
+  as the red "error loading Folder View" page instead of a TypeError; the
+  session audit therefore also counts `propertyredefined` and
+  `desktoploaderror` (containment only) besides TypeError, ReferenceError and
+  `Binding loop detected`.
+- The session keeps its own config directory. `run-xinm-plasma-xvfb.sh` used
+  to honour an ambient `XDG_CONFIG_HOME`; on this host that is `~/.config`,
+  whose `kglobalshortcutsrc` carries a khotkeys "Launch Konsole" entry
+  (`Ctrl+Alt+T`, default `none`). The khotkeys service does not exist in this
+  port, but its shortcut still claimed the key first, so Konsole's own
+  `X-KDE-Shortcuts=Ctrl+Alt+T` was registered with an empty key list
+  (`allShortcutInfos` showed `keys=[] default=[201326676]`) and the
+  combination did nothing. The session now uses `XINM_SESSION_CONFIG_HOME`
+  (defaults to the run directory) and ignores the ambient variable, so each
+  run starts from a reproducible shortcut database. The kglobalaccel pass
+  presses `Ctrl+Alt+T`, waits for a real `xmterm` window
+  (`status=shortcut-launched`), screenshots it as
+  `plasma-konsole-shortcut.png`, then closes it (`close=ok`) before the
+  Konsole render pass opens its own window.
 - Target XinM framebuffer/input/threads are **not wired**. Dolphin, Kate and
   KWin are **not built or started**. KCharSelect, KCalc and Konsole are real
   application renders, and the Plasma shell (panel + kickoff + KRunner +

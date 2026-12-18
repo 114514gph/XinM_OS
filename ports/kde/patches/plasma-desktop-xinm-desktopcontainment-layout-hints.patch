@@ -1,0 +1,53 @@
+diff --git a/plasma-desktop/containments/desktop/package/contents/ui/main.qml b/plasma-desktop/containments/desktop/package/contents/ui/main.qml
+index 64d96d7..fddd778 100644
+--- a/plasma-desktop/containments/desktop/package/contents/ui/main.qml
++++ b/plasma-desktop/containments/desktop/package/contents/ui/main.qml
+@@ -91,7 +91,7 @@ ContainmentItem {
+     }
+ 
+     function preferredWidth(forMinimumSize: bool): real {
+-        if (isContainment || !folderViewLayer.ready) {
++        if (isContainment || !folderViewLayer || !folderViewLayer.ready) {
+             return -1;
+         } else if (useListViewMode) {
+             return (forMinimumSize ? folderViewLayer.view.cellHeight * 4 : Kirigami.Units.gridUnit * 16);
+@@ -102,7 +102,7 @@ ContainmentItem {
+ 
+     function preferredHeight(forMinimumSize: bool): real {
+         let height;
+-        if (isContainment || !folderViewLayer.ready) {
++        if (isContainment || !folderViewLayer || !folderViewLayer.ready) {
+             return -1;
+         } else if (useListViewMode) {
+             height = (folderViewLayer.view.cellHeight * (forMinimumSize ? 1 : 15)) + Kirigami.Units.smallSpacing;
+@@ -198,11 +198,6 @@ ContainmentItem {
+         property alias folderViewLayer: folderViewLayer
+         property alias appletsLayout: appletsLayout
+ 
+-        Layout.minimumWidth: preferredWidth(isPopup)
+-        Layout.minimumHeight: preferredHeight(isPopup)
+-
+-        Layout.preferredWidth: preferredWidth(false)
+-        Layout.preferredHeight: preferredHeight(false)
+         // Maximum size is intentionally unbounded
+ 
+         preventStealing: true
+@@ -404,6 +399,18 @@ ContainmentItem {
+         }
+ 
+         Component.onCompleted: {
++            // XinM: install the Layout hints late. Binding them inline makes
++            // the layout query minimumWidth while this item is still being
++            // constructed; preferredWidth() then reads fullRepresentationItem
++            // back and the layout reports a binding loop (upstream fixes the
++            // same thing with a delayed Qt.binding as well).
++            Qt.callLater(() => {
++                dropArea.Layout.minimumWidth = Qt.binding(() => root.preferredWidth(isPopup))
++                dropArea.Layout.minimumHeight = Qt.binding(() => root.preferredHeight(isPopup))
++                dropArea.Layout.preferredWidth = Qt.binding(() => root.preferredWidth(false))
++                dropArea.Layout.preferredHeight = Qt.binding(() => root.preferredHeight(false))
++            })
++
+             if (!Plasmoid.isContainment) {
+                 return;
+             }

@@ -13,7 +13,13 @@ QT="$ROOT/host-build/qt-official"
 DISPLAY_NUM="${DISPLAY_NUM:-107}"
 SHOT_DIR="${SHOT_DIR:-/tmp}"
 RUNTIME_BASE="$ROOT/build-persist/xinm-plasma-runtime"
-CONFIG="${XDG_CONFIG_HOME:-$RUNTIME_BASE/config}"
+# The session must not inherit the host's ~/.config. A stale
+# kglobalshortcutsrc there (e.g. a khotkeys "Launch Konsole" entry that took
+# Ctrl+Alt+T with default "none") silently robs the shortcut from the app that
+# really declares it, and any local plasma config makes the run irreproducible.
+# XDG_CONFIG_HOME from the caller is therefore ignored unless the run is
+# explicitly pinned with XINM_SESSION_CONFIG_HOME.
+CONFIG="${XINM_SESSION_CONFIG_HOME:-$RUNTIME_BASE/config}"
 CACHE="${XDG_CACHE_HOME:-$RUNTIME_BASE/cache}"
 RUNTIME="${XDG_RUNTIME_DIR:-/tmp/xinm-runtime}"
 WALLPAPER="$ROOT/assets/wallpapers/xinm-purple.png"

@@ -421,6 +421,66 @@ if [ -x "$KGA" ] && [ -x "$PREFIX/bin/krunner" ]; then
         echo "== krunner plugins =="
         "$PREFIX/bin/krunner" --list 2>&1 | head -10
     } >> /tmp/xinm-krunner.txt 2>&1 || true
+
+    # XinM: the daemon must also launch applications from their own
+    # X-KDE-Shortcuts. Konsole declares Ctrl+Alt+T in share/applications and
+    # kglobalacceld's detectAppsWithShortcuts turns that into a _launch
+    # shortcut. This only works because run-xinm-plasma-xvfb.sh keeps the
+    # session config private: a host kglobalshortcutsrc with a khotkeys
+    # "Launch Konsole" entry (Ctrl+Alt+T, default none) used to claim the key
+    # first and leave the real shortcut dead.
+    : > /tmp/xinm-konsole-shortcut.txt
+    {
+        echo "config_home=$XDG_CONFIG_HOME"
+        echo "before_windows=$(xdotool search --onlyvisible --class "xmterm|konsole" 2>/dev/null | wc -l)"
+        echo "== konsole component =="
+        gdbus call --session --dest org.kde.kglobalaccel \
+            --object-path /component/org_kde_konsole_desktop \
+            --method org.kde.kglobalaccel.Component.allShortcutInfos 2>&1 || true
+    } >> /tmp/xinm-konsole-shortcut.txt 2>&1 || true
+    KS_WIN=""
+    if [ -x "$PREFIX/bin/xmterm" ]; then
+        xdotool key --clearmodifiers ctrl+alt+t 2>>/tmp/xinm-xdotool.log || true
+        # First launch pays the icon-theme scan; the Konsole pass further down
+        # allows two minutes, so allow the same here.
+        for _ in $(seq 1 60); do
+            KS_WIN=$(xdotool search --onlyvisible --class "xmterm|konsole" 2>/dev/null | head -1 || true)
+            [ -n "$KS_WIN" ] && break
+            sleep 2
+        done
+    fi
+    if [ -n "$KS_WIN" ]; then
+        xdotool windowsize "$KS_WIN" 900 550 2>/dev/null || true
+        xdotool windowmove "$KS_WIN" 120 120 2>/dev/null || true
+        sleep 3
+        import -window root "$SHOT_DIR/xinm-plasma-konsole-shortcut.png" 2>>/tmp/xinm-import.log || true
+        KS_PID=$(xprop -id "$KS_WIN" _NET_WM_PID 2>/dev/null | awk '{print $3}' || true)
+        {
+            echo "status=shortcut-launched"
+            echo "window=$KS_WIN"
+            echo "name=$(xdotool getwindowname "$KS_WIN" 2>/dev/null || true)"
+            echo "pid=${KS_PID:-unknown}"
+        } >> /tmp/xinm-konsole-shortcut.txt 2>&1 || true
+        # Close it so the Konsole pass below opens (and screenshots) its own
+        # window instead of reusing this one.
+        xdotool windowclose "$KS_WIN" 2>/dev/null || true
+        for _ in $(seq 1 10); do
+            xdotool search --onlyvisible --class "xmterm|konsole" >/dev/null 2>&1 || break
+            sleep 1
+        done
+        if xdotool search --onlyvisible --class "xmterm|konsole" >/dev/null 2>&1; then
+            if [ -n "${KS_PID:-}" ]; then kill "$KS_PID" 2>/dev/null || true; fi
+            sleep 2
+        fi
+        if xdotool search --onlyvisible --class "xmterm|konsole" >/dev/null 2>&1; then
+            echo "close=stale-window-remains" >> /tmp/xinm-konsole-shortcut.txt
+        else
+            echo "close=ok" >> /tmp/xinm-konsole-shortcut.txt
+        fi
+    else
+        echo "status=shortcut-no-window" >> /tmp/xinm-konsole-shortcut.txt 2>&1 || true
+    fi
+
     kill "$KGA_PID" 2>/dev/null || true
     pkill -f "kf6-install/bin/krunner" 2>/dev/null || true
 fi
@@ -545,10 +605,21 @@ xwininfo -root -tree > /tmp/xinm-windows.txt 2>&1 || true
     echo "typeerror=$(grep -c 'TypeError' /tmp/xinm-plasmashell.log 2>/dev/null || true)"
     echo "referenceerror=$(grep -c 'ReferenceError' /tmp/xinm-plasmashell.log 2>/dev/null || true)"
     echo "bindingloop=$(grep -c 'Binding loop detected' /tmp/xinm-plasmashell.log 2>/dev/null || true)"
+    # A duplicated Component.onCompleted / property assignment does not throw a
+    # TypeError: the applet simply refuses to load and the desktop shows the
+    # red "error loading Folder View" page. Count both so a broken containment
+    # cannot pass the audit. Only the containment itself is counted: a fresh
+    # config lets plasmashell build its stock panel first, whose unsupported
+    # applets (cameraindicator, clipboard, devicenotifier, ...) log "error when
+    # loading applet" before the session removes that panel.
+    echo "propertyredefined=$(grep -c 'Property value set multiple times' /tmp/xinm-plasmashell.log 2>/dev/null || true)"
+    echo "desktoploaderror=$(grep 'error when loading applet' /tmp/xinm-plasmashell.log 2>/dev/null | grep -c 'desktopcontainment' || true)"
     echo "== typeerror lines =="
     grep -n 'TypeError' /tmp/xinm-plasmashell.log 2>/dev/null || true
     echo "== referenceerror lines =="
     grep -n 'ReferenceError' /tmp/xinm-plasmashell.log 2>/dev/null || true
+    echo "== propertyredefined / desktoploaderror lines =="
+    grep -n 'Property value set multiple times\|error when loading applet.*desktopcontainment' /tmp/xinm-plasmashell.log 2>/dev/null || true
 } > /tmp/xinm-qml-audit.txt 2>&1
 
 kill "${SNI_PID:-}" 2>/dev/null || true
