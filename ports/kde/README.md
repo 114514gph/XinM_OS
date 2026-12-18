@@ -265,6 +265,38 @@ Host bring-up, all under `host-build/` and **not** committed:
   (`status=shortcut-launched`), screenshots it as
   `plasma-konsole-shortcut.png`, then closes it (`close=ok`) before the
   Konsole render pass opens its own window.
+- The system-level shortcuts of the `plasmashell` component work without a
+  KWin now. `activate application launcher` is registered as
+  `[16777250, 150994992]` (`Qt::Key_Meta`, `Alt+F1`) and `show dashboard` as
+  `[83886139]` (`Ctrl+F12`), but `ShellCorona::activateLauncherMenu()` - the
+  handler behind Meta / Alt+F1 - first asked `org.kde.KWin /KWin
+  activeOutputName()` over D-Bus and only called the real
+  `activateLauncherMenu(screenName)` when that reply was valid. This port
+  does not run KWin, so the call failed (`ServiceUnknown`), the error branch
+  was empty and the request was silently dropped: pressing Meta or Alt+F1
+  left kickoff closed (`kickoff_surface_pixels=0`). The same file already
+  had the right fallback for an unknown screen name -
+  `activateLauncherMenu(QString())`, which walks every panel containment for
+  an applet whose `X-Plasma-Provides` contains
+  `org.kde.plasma.launchermenu` (kickoff does) and emits `activated()`, which
+  `PlasmoidItem` turns into `setExpanded(true)` - so the reply-error branch
+  now calls it
+  (`patches/plasma-workspace-xinm-shellcorona-launcher-fallback.patch`).
+  The session's kglobalaccel pass records the two shortcut infos,
+  `kwin_owner`, and presses `Super_L` (the keysym a physical Meta/Windows key
+  sends; xdotool's `Meta_L` keysym is not mapped to `Qt::Key_Meta` and never
+  triggers): the kickoff surface has to cover the menu rectangle
+  (`meta_launcher_surface=yes pixels=254919`), is screenshotted as
+  `plasma-meta-launcher.png`, and Escape has to close it again
+  (`meta_close_pixels=0`). `Ctrl+F12` reaches
+  `KWindowSystem::setShowingDesktop()`, which sends a `_NET_SHOWING_DESKTOP`
+  ClientMessage to the root window. There is no window manager here to
+  honour it (`_NET_SUPPORTING_WM_CHECK` is not set), so the pass watches the
+  wire with `scripts/xinm-root-message-watch.py --match _NET_SHOWING_DESKTOP`
+  and requires `watch-match _NET_SHOWING_DESKTOP data=[1, 0, 0, 0, 0]` plus
+  `show_desktop_status=client-message-seen`; without python-xlib it logs
+  `show_desktop_status=skipped reason=no-python-xlib` instead of silently
+  producing no result (`check-session-deps.sh` reports the missing module).
 - Target XinM framebuffer/input/threads are **not wired**. Dolphin, Kate and
   KWin are **not built or started**. KCharSelect, KCalc and Konsole are real
   application renders, and the Plasma shell (panel + kickoff + KRunner +
@@ -316,6 +348,10 @@ server;
 `scripts/check-session-deps.sh` reports missing host tools and XCB runtime
 libraries before a session starts (this host resets `/usr` between rounds, and
 a missing `libxcb-damage.so.0` otherwise removes the legacy tray silently);
+`scripts/xinm-root-message-watch.py` selects `SubstructureNotifyMask` on the
+X root window and prints every matching ClientMessage (`watch-ready` /
+`watch-match` / `watch-summary`) - used to observe window-manager requests
+such as `_NET_SHOWING_DESKTOP` in a session that has no window manager;
 `scripts/run-qpa-app.sh` renders an application frame to PNG through the QPA;
 `scripts/package-kde-stage.sh` assembles a release ZIP.
 

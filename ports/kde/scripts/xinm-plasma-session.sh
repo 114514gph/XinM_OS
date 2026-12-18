@@ -439,7 +439,10 @@ if [ -x "$KGA" ] && [ -x "$PREFIX/bin/krunner" ]; then
             --method org.kde.kglobalaccel.Component.allShortcutInfos 2>&1 || true
     } >> /tmp/xinm-konsole-shortcut.txt 2>&1 || true
     KS_WIN=""
-    if [ -x "$PREFIX/bin/xmterm" ]; then
+    KS_SKIP=""
+    if [ ! -x "$PREFIX/bin/xmterm" ]; then
+        KS_SKIP="reason=no-xmterm"
+    else
         xdotool key --clearmodifiers ctrl+alt+t 2>>/tmp/xinm-xdotool.log || true
         # First launch pays the icon-theme scan; the Konsole pass further down
         # allows two minutes, so allow the same here.
@@ -469,7 +472,10 @@ if [ -x "$KGA" ] && [ -x "$PREFIX/bin/krunner" ]; then
             sleep 1
         done
         if xdotool search --onlyvisible --class "xmterm|konsole" >/dev/null 2>&1; then
-            if [ -n "${KS_PID:-}" ]; then kill "$KS_PID" 2>/dev/null || true; fi
+            case "${KS_PID:-}" in
+                ''|*[!0-9]*) ;;
+                *) [ "$KS_PID" -gt 1 ] && kill "$KS_PID" 2>/dev/null || true ;;
+            esac
             sleep 2
         fi
         if xdotool search --onlyvisible --class "xmterm|konsole" >/dev/null 2>&1; then
@@ -477,8 +483,109 @@ if [ -x "$KGA" ] && [ -x "$PREFIX/bin/krunner" ]; then
         else
             echo "close=ok" >> /tmp/xinm-konsole-shortcut.txt
         fi
+    elif [ -n "$KS_SKIP" ]; then
+        echo "status=skipped $KS_SKIP" >> /tmp/xinm-konsole-shortcut.txt 2>&1 || true
     else
         echo "status=shortcut-no-window" >> /tmp/xinm-konsole-shortcut.txt 2>&1 || true
+    fi
+
+    # System-level actions registered by ShellCorona ("plasmashell" component):
+    # "activate application launcher" (Meta / Alt+F1) and "show dashboard"
+    # (Ctrl+F12). Without a KWin, activateLauncherMenu() asked org.kde.KWin
+    # for activeOutputName() and silently dropped the request when that call
+    # failed, so Meta / Alt+F1 did nothing (kickoff stayed closed). The shell
+    # is patched (plasma-workspace-xinm-shellcorona-launcher-fallback.patch)
+    # to fall back to the all-screens path, which activates the kickoff applet
+    # (X-Plasma-Provides org.kde.plasma.launchermenu) on the panel.
+    : > /tmp/xinm-system-shortcuts.txt
+    kickoff_surface_px() {
+        python3 - "$1" <<'PY'
+import sys
+from PIL import Image
+
+img = Image.open(sys.argv[1]).convert("RGB")
+region = img.crop((8, 504, 633, 1008))
+surface = sum(1 for r, g, b in region.getdata() if abs(r - 43) <= 3 and abs(g - 20) <= 3 and abs(b - 80) <= 3)
+print(surface)
+PY
+    }
+    {
+        echo "== shortcut infos =="
+        gdbus call --session --dest org.kde.kglobalaccel \
+            --object-path /component/plasmashell \
+            --method org.kde.kglobalaccel.Component.allShortcutInfos \
+            > /tmp/xinm-plasmashell-shortcuts.raw 2>&1 || true
+        python3 - <<'PY' || true
+import re
+
+raw = open("/tmp/xinm-plasmashell-shortcuts.raw", errors="replace").read()
+for key in ("activate application launcher", "show dashboard"):
+    m = re.search(r"\('" + re.escape(key) + r"',.*?\]\)", raw)
+    print(m.group(0) if m else key + ": missing")
+PY
+        echo "kwin_owner=$(gdbus call --session --dest org.freedesktop.DBus \
+            --object-path /org/freedesktop/DBus \
+            --method org.freedesktop.DBus.NameHasOwner org.kde.KWin 2>&1 || true)"
+        echo "wm_check=$(xprop -root _NET_SUPPORTING_WM_CHECK 2>&1 || true)"
+    } >> /tmp/xinm-system-shortcuts.txt 2>&1 || true
+
+    # Super_L is the keysym a physical Meta/Windows key sends. xdotool's
+    # "Meta_L" keysym is not translated to Qt::Key_Meta and never triggers.
+    import -window root /tmp/xinm-meta-before.png 2>>/tmp/xinm-import.log || true
+    echo "meta_before_pixels=$(kickoff_surface_px /tmp/xinm-meta-before.png || echo 0)" >> /tmp/xinm-system-shortcuts.txt
+    xdotool keydown Super_L 2>>/tmp/xinm-xdotool.log || true
+    sleep 0.4
+    xdotool keyup Super_L 2>>/tmp/xinm-xdotool.log || true
+    meta_surface=no
+    meta_px=0
+    for _ in $(seq 1 30); do
+        sleep 1
+        import -window root "$SHOT_DIR/xinm-plasma-meta-launcher.png" 2>>/tmp/xinm-import.log || true
+        meta_px=$(kickoff_surface_px "$SHOT_DIR/xinm-plasma-meta-launcher.png" || echo 0)
+        if [ "${meta_px:-0}" -gt 50000 ]; then
+            meta_surface=yes
+            break
+        fi
+    done
+    echo "meta_launcher_surface=${meta_surface} pixels=${meta_px}" >> /tmp/xinm-system-shortcuts.txt
+    # Escape closes the launcher popup (an outside click is the backup in case
+    # the popup ever keeps focus). The pass leaves the desktop clean for the
+    # passes that follow.
+    xdotool key Escape 2>>/tmp/xinm-xdotool.log || true
+    sleep 2
+    import -window root /tmp/xinm-meta-after.png 2>>/tmp/xinm-import.log || true
+    meta_closed_px=$(kickoff_surface_px /tmp/xinm-meta-after.png || echo 0)
+    if [ "${meta_closed_px:-0}" -gt 50000 ]; then
+        xdotool mousemove 960 300 click 1 2>>/tmp/xinm-xdotool.log || true
+        sleep 2
+        import -window root /tmp/xinm-meta-after.png 2>>/tmp/xinm-import.log || true
+        meta_closed_px=$(kickoff_surface_px /tmp/xinm-meta-after.png || echo 0)
+    fi
+    echo "meta_close_pixels=${meta_closed_px}" >> /tmp/xinm-system-shortcuts.txt
+
+    # "show dashboard" (Ctrl+F12) -> KWindowSystem::setShowingDesktop() ->
+    # _NET_SHOWING_DESKTOP ClientMessage to the root window. There is no
+    # window manager here to honour it, so observe the request on the wire.
+    if ! python3 -c 'import Xlib' >/dev/null 2>&1; then
+        echo "show_desktop_status=skipped reason=no-python-xlib (apt-get install python3-xlib)" >> /tmp/xinm-system-shortcuts.txt
+    else
+        python3 "$XINM_KDE_ROOT/scripts/xinm-root-message-watch.py" --seconds 8 \
+            --match _NET_SHOWING_DESKTOP > /tmp/xinm-root-message-watch.log 2>&1 &
+        WATCH_PID=$!
+        for _ in $(seq 1 20); do
+            grep -q 'watch-ready' /tmp/xinm-root-message-watch.log 2>/dev/null && break
+            sleep 0.5
+        done
+        xdotool key --clearmodifiers ctrl+F12 2>>/tmp/xinm-xdotool.log || true
+        sleep 3
+        wait "$WATCH_PID" 2>/dev/null || true
+        echo "== show-desktop (Ctrl+F12) root client messages ==" >> /tmp/xinm-system-shortcuts.txt
+        grep -E 'watch-(ready|match|summary)' /tmp/xinm-root-message-watch.log >> /tmp/xinm-system-shortcuts.txt 2>&1 || true
+        if grep -q 'watch-match _NET_SHOWING_DESKTOP' /tmp/xinm-root-message-watch.log 2>/dev/null; then
+            echo "show_desktop_status=client-message-seen" >> /tmp/xinm-system-shortcuts.txt
+        else
+            echo "show_desktop_status=no-client-message" >> /tmp/xinm-system-shortcuts.txt
+        fi
     fi
 
     kill "$KGA_PID" 2>/dev/null || true

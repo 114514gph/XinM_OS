@@ -1,0 +1,26 @@
+diff --git a/plasma-workspace/shell/shellcorona.cpp b/plasma-workspace/shell/shellcorona.cpp
+index 1365a48..d65f647 100644
+--- a/plasma-workspace/shell/shellcorona.cpp
++++ b/plasma-workspace/shell/shellcorona.cpp
+@@ -2839,6 +2839,12 @@ void ShellCorona::configurationChanged(const QString &path)
+ 
+ void ShellCorona::activateLauncherMenu()
+ {
++    // XinM: this port runs without KWin, so org.kde.KWin is never on the bus
++    // and activeOutputName() fails. Upstream then drops the request on the
++    // floor and Meta / Alt+F1 ("activate application launcher") silently do
++    // nothing. Fall back to the all-screens path (screenId < 0), the same one
++    // activateLauncherMenu(const QString &) already uses when a screen name
++    // cannot be resolved.
+     auto message = QDBusMessage::createMethodCall(u"org.kde.KWin"_s, u"/KWin"_s, u"org.kde.KWin"_s, u"activeOutputName"_s);
+     auto watcher = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(message));
+     connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, watcher] {
+@@ -2846,6 +2852,8 @@ void ShellCorona::activateLauncherMenu()
+         QDBusReply<QString> reply = *watcher;
+         if (reply.isValid()) {
+             activateLauncherMenu(reply.value());
++        } else {
++            activateLauncherMenu(QString());
+         }
+     });
+ }
