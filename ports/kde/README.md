@@ -77,11 +77,25 @@ Host bring-up, all under `host-build/` and **not** committed:
   archive.
 - Konsole 24.08.3 is built from `third_party/konsole` and installed as
   `xmterm` (this tree renames the executable; its desktop entry and
-  `Exec=` follow). `scripts/build-konsole.sh` also installs the two runtime
-  libraries and regenerates the icon-theme caches; the Plasma Xvfb session
-  starts it and captures `docs/screenshots/plasma-konsole.png`. Only the
-  `konsole` target is built: `konsolepart`, the SSH/QuickCommands plugins and
-  the KCM are still open.
+  `Exec=` follow). `scripts/build-konsole.sh` builds four targets:
+  `konsole`, `konsolepart` (the KParts terminal component, installed to
+  `lib/x86_64-linux-gnu/plugins/kf6/parts/konsolepart.so`), and the
+  `konsole_quickcommandsplugin` / `konsole_sshmanagerplugin` plugins
+  (`.../plugins/konsoleplugins/`). It also installs the two runtime
+  libraries, the XMLGUI layouts under `share/kxmlgui5/xmterm/` (KF6's
+  kxmlgui still looks under the `kxmlgui5` path, and the branding names the
+  component `xmterm`), the desktop-entry extras upstream's desktop/CMakeLists
+  installs (kglobalaccel entry, notifyrc, konsolerun servicemenu, appdata)
+  and regenerates the icon-theme caches. The XinM rename lives in
+  `patches/konsole-xinm-xmterm-branding.patch` and is applied idempotently.
+  Upstream 24.08.3 has no KCModule/KCM at all (its settings are the in-app
+  Configure dialog), so there is no KCM left to build for this release.
+  The Plasma Xvfb session starts `xmterm` (`plasma-konsole.png`) and runs
+  `xinm-konsole-part-probe` (`scripts/build-konsole-part-probe.sh`), which
+  embeds the KPart in a QMainWindow, sends a command through
+  `TerminalInterface`, lists the two plugins with their factory load state and
+  captures `docs/screenshots/plasma-konsolepart.png`; the machine-readable
+  results go to `/tmp/xinm-konsole-part.txt`.
 - The native system tray is built: `scripts/build-systemtray.sh` compiles
   the `org.kde.plasma.systemtray` container, the private tray model, its QML
   plug-in and the `statusnotifierwatcher` kded module. The panel uses it
@@ -310,7 +324,12 @@ Build workarounds are captured in `patches/`. `scripts/build-kf6-desktop.sh`
 builds the framework layer; `scripts/build-kf6-konsole-deps.sh` adds the extra
 frameworks Konsole needs, in four concurrent waves; `scripts/build-kcharselect.sh`,
 `scripts/build-kcalc.sh` and `scripts/build-konsole.sh` build the applications
-(Konsole installs `xmterm` plus its libraries); `scripts/refresh-icon-cache.sh`
+(Konsole installs `xmterm`, its libraries, `konsolepart` and the two
+konsoleplugins; `BUILD_DIR` defaults to `/tmp/konsole-build` and `SRC` accepts
+a local-disk checkout because the FUSE workspace makes the ninja run ~70x
+slower); `scripts/build-konsole-part-probe.sh` builds
+`xinm-konsole-part-probe`, which loads `konsolepart` in a QMainWindow and
+drives it through `TerminalInterface`; `scripts/refresh-icon-cache.sh`
 rebuilds the icon-theme caches that keep KIconLoader off the slow hicolor scan;
 `scripts/build-systemtray.sh` builds the tray applets and watcher, and
 `scripts/build-sni-test.sh` builds the StatusNotifierItem test client;

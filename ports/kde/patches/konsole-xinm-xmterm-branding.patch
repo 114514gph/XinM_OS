@@ -1,0 +1,107 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index af289ad..e4ee783 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -166,7 +166,7 @@ if(ECM_VERSION VERSION_GREATER_EQUAL 5.101.0)
+   install(FILES completions/konsole.zsh RENAME _konsole DESTINATION ${KDE_INSTALL_ZSHAUTOCOMPLETEDIR})
+ endif()
+ 
+-feature_summary(WHAT ALL INCLUDE_QUIET_PACKAGES FATAL_ON_MISSING_REQUIRED_PACKAGES)
++feature_summary(WHAT ALL INCLUDE_QUIET_PACKAGES)
+ 
+ # add clang-format target for all our real source files
+ file(GLOB_RECURSE ALL_CLANG_FORMAT_SOURCE_FILES *.c *.cpp *.h *.hpp)
+diff --git a/desktop/org.kde.konsole.desktop b/desktop/org.kde.konsole.desktop
+index 041c721..e62a2cf 100755
+--- a/desktop/org.kde.konsole.desktop
++++ b/desktop/org.kde.konsole.desktop
+@@ -1,7 +1,7 @@
+ [Desktop Entry]
+ Type=Application
+-TryExec=konsole
+-Exec=konsole
++TryExec=xmterm
++Exec=xmterm
+ Icon=utilities-terminal
+ Categories=Qt;KDE;System;TerminalEmulator;
+ Actions=NewWindow;NewTab;
+@@ -9,7 +9,7 @@ X-DocPath=konsole/index.html
+ StartupNotify=true
+ X-KDE-AuthorizeAction=shell_access
+ X-KDE-Shortcuts=Ctrl+Alt+T
+-StartupWMClass=konsole
++StartupWMClass=xmterm
+ Keywords=terminal;console;script;run;execute;command;command-line;commandline;cli;bash;sh;shell;zsh;cmd;command prompt
+ Keywords[ar]=طرفية;كونسول;سكربت;شغل;نفذ;أوامر;سطر-الأوامر;سطر الأوامر;cli;باش;صدفة;شل;zsh
+ Keywords[az]=terminal;konsol;skript;başlatmaq;icra;əmr;əmr-sətri;əmrsətri;müştəri;bash;sh;qabıq;zsh;cmd;əmr-lövhəsi
+@@ -53,7 +53,7 @@ Keywords[x-test]=xxterminalxx;xxconsolexx;xxscriptxx;xxrunxx;xxexecutexx;xxcomma
+ Keywords[zh_CN]=terminal;console;script;run;execute;command;command-line;commandline;cli;bash;sh;shell;zsh;终端;控制台;脚本;执行;运行;命令;命令行;命令行界面;外壳;命令行提示;zhongduan;kongzhitai;jiaoben;zhixing;yunxing;mingling;minglinghang;minglinghangjiemian;minglinghangtishi
+ Keywords[zh_TW]=terminal;console;script;run;execute;command;command-line;commandline;cli;bash;sh;shell;zsh;cmd;command prompt
+ 
+-Name=Konsole
++Name=XMTerm
+ Name[af]=Konsole
+ Name[ar]=كونسول
+ Name[as]=Konsole
+@@ -345,7 +345,7 @@ Name[x-test]=xxOpen a New Windowxx
+ Name[zh_CN]=打开新窗口
+ Name[zh_TW]=開啟新視窗
+ Icon=window-new
+-Exec=konsole
++Exec=xmterm
+ 
+ [Desktop Action NewTab]
+ Name=Open a New Tab
+@@ -401,4 +401,4 @@ Name[x-test]=xxOpen a New Tabxx
+ Name[zh_CN]=打开新的标签页
+ Name[zh_TW]=開啟新分頁
+ Icon=tab-new
+-Exec=konsole --new-tab
++Exec=xmterm --new-tab
+diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
+index 1cb38d1..a5266ad 100644
+--- a/src/CMakeLists.txt
++++ b/src/CMakeLists.txt
+@@ -348,6 +348,7 @@ set(konsole_SRCS
+ ecm_add_app_icon(ICONS_SOURCES ICONS ${ICONS_SRCS})
+ 
+ add_executable(konsole ${konsole_SRCS} ${ICONS_SOURCES})
++set_target_properties(konsole PROPERTIES OUTPUT_NAME xmterm)
+ target_link_libraries(konsole
+   konsoleprivate
+   konsoleapp
+diff --git a/src/main.cpp b/src/main.cpp
+index 2207db1..a14832b 100644
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -182,14 +182,14 @@ int main(int argc, char *argv[])
+ 
+     KLocalizedString::setApplicationDomain("konsole");
+ 
+-    KAboutData about(QStringLiteral("konsole"),
+-                     i18nc("@title", "Konsole"),
++    KAboutData about(QStringLiteral("xmterm"),
++                     i18nc("@title", "XMTerm"),
+                      QStringLiteral(KONSOLE_VERSION),
+                      i18nc("@title", "Terminal emulator"),
+                      KAboutLicense::GPL_V2,
+                      i18nc("@info:credit", "(c) 1997-2022, The Konsole Developers"),
+                      QString(),
+-                     QStringLiteral("https://konsole.kde.org/"));
++                     QStringLiteral("https://github.com/114514gph/XinM_OS"));
+     fillAboutData(about);
+ 
+     KAboutData::setApplicationData(about);
+diff --git a/src/session/SessionController.cpp b/src/session/SessionController.cpp
+index 4dccd67..ec66d5a 100644
+--- a/src/session/SessionController.cpp
++++ b/src/session/SessionController.cpp
+@@ -136,7 +136,7 @@ SessionController::SessionController(Session *sessionParam, TerminalDisplay *vie
+ 
+     // handle user interface related to session (menus etc.)
+     if (isKonsolePart()) {
+-        setComponentName(QStringLiteral("konsole"), i18n("Konsole"));
++        setComponentName(QStringLiteral("xmterm"), i18n("XMTerm"));
+         setXMLFile(QStringLiteral("partui.rc"));
+         setupCommonActions();
+     } else {

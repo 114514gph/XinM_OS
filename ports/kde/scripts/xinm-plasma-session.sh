@@ -644,6 +644,72 @@ if [ "${XINM_KONSOLE_TEST:-1}" = "1" ]; then
     fi
 fi
 
+# Konsole extras: the KParts terminal component (`konsolepart`) and the two
+# konsoleplugins (Quick Commands, SSH Manager). build-konsole.sh installs the
+# part into $PREFIX/lib/x86_64-linux-gnu/plugins/kf6/parts and the plugins
+# into .../plugins/konsoleplugins; xinm-konsole-part-probe (built by
+# scripts/build-konsole-part-probe.sh) embeds the part in a plain QMainWindow,
+# sends a command through TerminalInterface and lists the plugin metadata +
+# factory load results, so this pass proves both actually load in the running
+# session instead of only checking that the files exist.
+if [ "${XINM_KONSOLE_EXTRAS_TEST:-1}" = "1" ]; then
+    PART_PROBE="$PREFIX/bin/xinm-konsole-part-probe"
+    : > /tmp/xinm-konsole-part.txt
+    if [ -x "$PART_PROBE" ]; then
+        "$PART_PROBE" --hold-ms 30000 > /tmp/xinm-konsole-part-probe.log 2>&1 &
+        KPP_PID=$!
+        KPP_WIN=""
+        # Same slow first map as xmterm: the part loads icons through
+        # KIconLoader, so give the window up to 90 s to appear.
+        for _ in $(seq 1 45); do
+            KPP_WIN=$(xdotool search --onlyvisible --name "XinM KonsolePart Probe" 2>/dev/null | head -1 || true)
+            [ -n "$KPP_WIN" ] && break
+            kill -0 "$KPP_PID" 2>/dev/null || break
+            sleep 2
+        done
+        if [ -n "$KPP_WIN" ]; then
+            # No window manager in this session yet: place the host window.
+            xdotool windowsize "$KPP_WIN" 900 560 2>/dev/null || true
+            xdotool windowmove "$KPP_WIN" 120 120 2>/dev/null || true
+            # Input is sent at t=3 s and the shell pid is read at t=7 s; let
+            # the embedded shell print the prompt and the command output.
+            sleep 12
+        fi
+        import -window root "$SHOT_DIR/xinm-plasma-konsolepart.png" 2>>/tmp/xinm-import.log || true
+        part_light_px() {
+            python3 - "$1" <<'PY'
+import sys
+from PIL import Image
+
+img = Image.open(sys.argv[1]).convert("RGB")
+region = img.crop((120, 120, 1020, 680))
+light = sum(1 for r, g, b in region.getdata() if r >= 150 and g >= 150 and b >= 150)
+print(light)
+PY
+        }
+        {
+            echo "== probe stdout =="
+            cat /tmp/xinm-konsole-part-probe.log 2>/dev/null || true
+            echo "== window =="
+            echo "id=${KPP_WIN:-none}"
+            if [ -n "$KPP_WIN" ]; then
+                echo "name=$(xdotool getwindowname "$KPP_WIN" 2>/dev/null)"
+                echo "geometry=$(xdotool getwindowgeometry --shell "$KPP_WIN" 2>/dev/null | tr '\n' ' ')"
+            fi
+            echo "part_light_pixels=$(part_light_px "$SHOT_DIR/xinm-plasma-konsolepart.png" 2>/dev/null || echo 0)"
+            echo "== installed files =="
+            ls -l "$PREFIX/lib/x86_64-linux-gnu/plugins/kf6/parts/konsolepart.so" 2>&1 || true
+            ls -l "$PREFIX/lib/x86_64-linux-gnu/plugins/konsoleplugins/"*.so 2>&1 || true
+            echo "== probe stderr tail =="
+            tail -5 /tmp/xinm-konsole-part-probe.log 2>/dev/null || true
+        } > /tmp/xinm-konsole-part.txt 2>&1 || true
+        kill "$KPP_PID" 2>/dev/null || true
+        wait "$KPP_PID" 2>/dev/null || true
+    else
+        echo "probe missing at $PART_PROBE (run scripts/build-konsole-part-probe.sh)" > /tmp/xinm-konsole-part.txt
+    fi
+fi
+
 # Optional: start the Steam client on top of this desktop and prove that it
 # renders inside the real Plasma session (XINM_STEAM_TEST=1).
 if [ "${XINM_STEAM_TEST:-0}" = "1" ]; then
