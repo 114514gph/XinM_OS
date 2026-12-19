@@ -25,7 +25,14 @@
 #      stayed blocked in access() and D-Bus calls timed out);
 #   5. the Entries page shows the entry list (last screenshot is kept) and no
 #      KSortFilterProxyModel binding-loop warning was logged;
-#   6. Cancel closes the dialog again and the desktop returns to baseline.
+#   6. the save path works: ticking "Always show all entries" in the Entries
+#      footer marks the page dirty, Apply writes showAllItems=true into the
+#      tray containment's General group and the panel re-lays out (every item
+#      is forced into the main area); unticking + Apply writes the value back
+#      and restores the panel pixels;
+#   7. the "Keyboard Shortcuts" and "About" sidebar pages render (bounded
+#      switch time, screenshots, text bands);
+#   8. Cancel closes the dialog again and the desktop returns to baseline.
 #
 # usage: tray-settings-dialog-test.sh SHOT_DIR [SCREENSHOT]
 set -uo pipefail
@@ -37,11 +44,21 @@ GENERAL_SHOT="$SHOT_DIR/xinm-plasma-tray-settings-general.png"
 GENERAL_CROP="$SHOT_DIR/xinm-plasma-tray-settings-general-crop.png"
 ENTRIES_SHOT="$SHOT_DIR/xinm-plasma-tray-settings-entries.png"
 ENTRIES_CROP="$SHOT_DIR/xinm-plasma-tray-settings-entries-crop.png"
+SHORTCUTS_SHOT="$SHOT_DIR/xinm-plasma-tray-settings-shortcuts.png"
+SHORTCUTS_CROP="$SHOT_DIR/xinm-plasma-tray-settings-shortcuts-crop.png"
+ABOUT_SHOT="$SHOT_DIR/xinm-plasma-tray-settings-about.png"
+ABOUT_CROP="$SHOT_DIR/xinm-plasma-tray-settings-about-crop.png"
+APPLIED_SHOT="$SHOT_DIR/xinm-plasma-tray-settings-applied.png"
+TOGGLED_SHOT=/tmp/xinm-tray-settings-toggled.png
+RESTORED_SHOT=/tmp/xinm-tray-settings-restored.png
 BEFORE=/tmp/xinm-tray-settings-before.png
 POLL=/tmp/xinm-tray-settings-poll.png
 AFTER=/tmp/xinm-tray-settings-after.png
 XDOTOOL_LOG=/tmp/xinm-xdotool.log
 PLASMA_LOG=${XINM_PLASMASHELL_LOG:-/tmp/xinm-plasmashell.log}
+# Config file of the running session (run-xinm-plasma-xvfb.sh exports
+# XDG_CONFIG_HOME). The tray containment group is located by its plugin id.
+CONFIG_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/plasma-org.kde.plasma.desktop-appletsrc"
 # Bounds. With the fixes the page switch lands inside a second and the shell
 # answers immediately; before them it never finished (the manual probe was
 # still stuck in access() after minutes).
@@ -257,17 +274,177 @@ entries_x=$(( X + WIDTH * 63 / 720 ))
 entries_y=$(( Y + HEIGHT * 100 / 540 ))
 echo "entries_item_at=${entries_x},${entries_y}"
 
-page_diff() {
-    python3 - "$GENERAL_SHOT" "$1" "$X" "$Y" "$WIDTH" "$HEIGHT" <<'PY'
+diff_region() {
+    python3 - "$1" "$2" "$3" "$4" "$5" "$6" <<'PY'
 import sys
 from PIL import Image, ImageChops
 
-before = Image.open(sys.argv[1]).convert("RGB")
-after = Image.open(sys.argv[2]).convert("RGB")
+a = Image.open(sys.argv[1]).convert("RGB")
+b = Image.open(sys.argv[2]).convert("RGB")
 x, y, w, h = (int(v) for v in sys.argv[3:7])
-box = (max(0, x), max(0, y), min(before.size[0], x + w), min(before.size[1], y + h))
-diff = ImageChops.difference(before.crop(box), after.crop(box)).convert("L")
+box = (max(0, x), max(0, y), min(a.size[0], x + w), min(a.size[1], y + h))
+diff = ImageChops.difference(a.crop(box), b.crop(box)).convert("L")
 print(sum(1 for v in diff.getdata() if v > 24))
+PY
+}
+page_diff() { diff_region "$GENERAL_SHOT" "$1" "$X" "$Y" "$WIDTH" "$HEIGHT"; }
+dialog_diff() { diff_region "$1" "$2" "$X" "$Y" "$WIDTH" "$HEIGHT"; }
+
+crop_dialog() {
+    python3 - "$1" "$2" "$X" "$Y" "$WIDTH" "$HEIGHT" <<'PY'
+import sys
+from PIL import Image
+
+img = Image.open(sys.argv[1])
+x, y, w, h = (int(v) for v in sys.argv[3:7])
+pad = 8
+img.crop((max(0, x - pad), max(0, y - pad),
+          min(img.size[0], x + w + pad), min(img.size[1], y + h + pad))).save(sys.argv[2])
+PY
+}
+
+# Light ink pixels and text row bands of the page body (same region for every
+# page: right of the sidebar, above the footer buttons).
+text_metrics() {
+    python3 - "$1" "$X" "$Y" "$WIDTH" "$HEIGHT" <<'PY'
+import sys
+from PIL import Image
+
+img = Image.open(sys.argv[1]).convert("RGB")
+x, y, w, h = (int(v) for v in sys.argv[2:6])
+img_w, img_h = img.size
+x0, x1 = max(0, x + 130), min(img_w, x + w - 6)
+y0, y1 = max(0, y + 8), min(img_h, y + h - 52)
+light = 0
+rows = []
+for py in range(y0, y1):
+    cnt = 0
+    for px in range(x0, x1):
+        r, g, b = img.getpixel((px, py))
+        if r + g + b >= 520:
+            cnt += 1
+    if cnt:
+        light += cnt
+    rows.append(cnt)
+bands, cur, gap = [], None, 0
+for i, cnt in enumerate(rows):
+    if cnt > 0:
+        cur = [i, i] if cur is None else [cur[0], i]
+        gap = 0
+    elif cur is not None:
+        gap += 1
+        if gap > 2:
+            if cur[1] - cur[0] >= 3:
+                bands.append(tuple(cur))
+            cur, gap = None, 0
+if cur is not None and cur[1] - cur[0] >= 3:
+    bands.append(tuple(cur))
+print(light, len(bands))
+PY
+}
+
+# Poll the dialog region until it differs from BASELINE by at least THRESHOLD
+# pixels; sets PAGE_MS (empty on timeout). Uses the wall clock from before the
+# click so the reported time includes the first half-second poll.
+wait_page_switch() {
+    local baseline=$1 threshold=$2 t0 deadline changed
+    PAGE_MS=""
+    t0=$(date +%s%3N)
+    deadline=$(( t0 + MAX_SWITCH_MS ))
+    while :; do
+        sleep 0.5
+        import -window root "$POLL" 2>/dev/null || true
+        if [ -r "$POLL" ]; then
+            changed=$(dialog_diff "$baseline" "$POLL")
+            if [ "${changed:-0}" -ge "$threshold" ]; then
+                PAGE_MS=$(( $(date +%s%3N) - t0 ))
+                return 0
+            fi
+        fi
+        [ "$(date +%s%3N)" -ge "$deadline" ] && return 1
+    done
+}
+
+# Reads showAllItems out of the tray containment group of the session's
+# plasma-org.kde.plasma.desktop-appletsrc: prints "<containment-id> <value>"
+# or "none <reason>".
+showall_config() {
+    python3 - "$CONFIG_FILE" <<'PY'
+import sys
+
+path = sys.argv[1]
+try:
+    lines = open(path, encoding="utf-8", errors="replace").read().splitlines()
+except OSError:
+    print("none no-config")
+    raise SystemExit
+# KConfig group headers look like [Containments][6][General]; stripping the
+# outer brackets leaves "Containments][6][General", so split the inner text
+# on "][" to get the real group path. (r12a compared against a key that kept
+# a trailing "]" and therefore never matched, reporting every value unset.)
+sections, cur = {}, None
+for line in lines:
+    s = line.strip()
+    if s.startswith("[") and s.endswith("]"):
+        cur = tuple(s[1:-1].split("]["))
+        sections.setdefault(cur, {})
+    elif cur is not None and "=" in s and not s.startswith("#") and not s.startswith(";"):
+        k, v = s.split("=", 1)
+        sections[cur][k.strip()] = v.strip()
+cid = None
+for parts, keys in sections.items():
+    if len(parts) == 2 and parts[0] == "Containments" and parts[1].isdigit() \
+            and keys.get("plugin") == "org.kde.plasma.private.systemtray":
+        cid = parts[1]
+        break
+if cid is None:
+    print("none no-containment")
+    raise SystemExit
+val = sections.get(("Containments", cid, "General"), {}).get("showAllItems", "unset")
+print(cid, val)
+PY
+}
+
+# Poll the on-disk value until it differs from $1. The Apply click is handled
+# asynchronously by the software-rendered dialog, so the config write lands
+# roughly 1.5-3 s after xdotool returns: a fixed sleep raced it in r12a.
+# Sets SHOWALL_MS (elapsed) and SHOWALL_VAL (value seen), returns 0 on change.
+wait_showall_change() {
+    local prev="$1" limit="${2:-12}" ticks=0 state val
+    while :; do
+        state=$(showall_config)
+        val=${state#* }
+        SHOWALL_MS=$(( ticks * 250 ))
+        SHOWALL_VAL="$val"
+        [ "$val" != "$prev" ] && return 0
+        [ "$ticks" -ge $(( limit * 4 )) ] && return 1
+        sleep 0.25
+        ticks=$(( ticks + 1 ))
+    done
+}
+
+# Pixel diff restricted to the panel strip (panel_top-8 .. screen bottom),
+# skipping the rightmost 90 px where the clock lives: its minute text can
+# flip between two screenshots and is not part of the tray.
+panel_strip_diff() {
+    python3 - "$1" "$2" "$panel_top" "$screen_h" "$screen_w" <<'PY'
+import sys
+from PIL import Image, ImageChops
+
+a = Image.open(sys.argv[1]).convert("RGB")
+b = Image.open(sys.argv[2]).convert("RGB")
+top, bottom, width = int(sys.argv[3]), int(sys.argv[4]), int(sys.argv[5])
+if top <= 0:
+    print(0, 0, 0, 0, 0)
+    raise SystemExit(0)
+y0 = max(0, top - 8)
+x1 = min(a.size[0], b.size[0], width - 90) if width > 0 else min(a.size[0], b.size[0])
+box = (0, y0, x1, min(a.size[1], b.size[1], bottom))
+diff = ImageChops.difference(a.crop(box), b.crop(box)).convert("L")
+mask = diff.point(lambda v: 255 if v > 24 else 0)
+pixels = sum(1 for v in mask.getdata() if v)
+bb = mask.getbbox() or (0, 0, 0, 0)
+print(pixels, bb[0], bb[1] + y0, bb[2], bb[3] + y0)
 PY
 }
 
@@ -381,6 +558,113 @@ binding_loop=$(grep -c "KSortFilterProxyModel: Binding loop detected" "$PLASMA_L
 binding_loop=${binding_loop:-0}
 echo "binding_loop_warnings=$binding_loop"
 
+# ------------------------------------------------- save path (Apply + config) --
+# Footer checkbox "Always show all entries" is at (170, 480) on the 720x540
+# dialog layout (archived Entries screenshot: box x=133..147, text baseline
+# y~480). Apply is the middle footer button (581, 519).
+check_x=$(( X + WIDTH * 170 / 720 ))
+check_y=$(( Y + HEIGHT * 480 / 540 ))
+apply_x=$(( X + WIDTH * 581 / 720 ))
+apply_y=$(( Y + HEIGHT * 519 / 540 ))
+echo "showall_checkbox_at=${check_x},${check_y} apply_button_at=${apply_x},${apply_y}"
+
+# 1) tick the checkbox: page must react (check mark, comboboxes switch to the
+#    single "Always shown" model / get disabled for non-plasmoid rows, Apply
+#    becomes enabled).
+xdotool mousemove "$check_x" "$check_y" click 1 2>>"$XDOTOOL_LOG" || true
+sleep 1
+import -window root "$TOGGLED_SHOT" 2>>/tmp/xinm-import.log || true
+toggled_diff=$(dialog_diff "$ENTRIES_SHOT" "$TOGGLED_SHOT")
+echo "showall_toggle_changed_pixels=${toggled_diff:-0}"
+
+# 2) Apply: writes showAllItems=true into the private.systemtray
+#    containment's General group and the tray re-lays the panel out. In this
+#    session every entry except the Notifications plasmoid is already Active,
+#    so the visible proof is the Notifications bell (Passive -> Active) moving
+#    from the hidden popup onto the panel: one new ~14x16 icon (~70 px) left
+#    of the tray icons, and nothing else in the panel strip changes.
+xdotool mousemove "$apply_x" "$apply_y" click 1 2>>"$XDOTOOL_LOG" || true
+wait_showall_change unset 12 || true
+showall_apply_ms=$SHOWALL_MS
+cfg_state=$(showall_config)
+cfg_after_apply_cid=${cfg_state%% *}
+cfg_after_apply_val=${cfg_state#* }
+echo "showall_apply_wait_ms=${showall_apply_ms:-timeout}"
+echo "config_containment=${cfg_after_apply_cid:-none} showall_after_apply=${cfg_after_apply_val:-unknown}"
+sleep 1
+apply_win=$(dialog_window)
+echo "dialog_open_after_apply=$([ -n "$apply_win" ] && echo yes || echo no)"
+import -window root "$APPLIED_SHOT" 2>>/tmp/xinm-import.log || true
+panel_apply=$(panel_strip_diff "$BEFORE" "$APPLIED_SHOT")
+read -r apply_panel_pixels apply_panel_x0 apply_panel_y0 apply_panel_x1 apply_panel_y1 <<<"$panel_apply"
+echo "apply_panel_changed_pixels=${apply_panel_pixels:-0} apply_panel_bbox=${apply_panel_x0},${apply_panel_y0}..${apply_panel_x1},${apply_panel_y1}"
+
+# 3) untick + Apply: config goes back and the panel returns to baseline.
+xdotool mousemove "$check_x" "$check_y" click 1 2>>"$XDOTOOL_LOG" || true
+sleep 1
+xdotool mousemove "$apply_x" "$apply_y" click 1 2>>"$XDOTOOL_LOG" || true
+wait_showall_change "$cfg_after_apply_val" 12 || true
+showall_revert_ms=$SHOWALL_MS
+cfg_state=$(showall_config)
+cfg_after_revert_val=${cfg_state#* }
+echo "showall_revert_wait_ms=${showall_revert_ms:-timeout}"
+echo "showall_after_revert=${cfg_after_revert_val:-unknown}"
+sleep 1
+import -window root "$RESTORED_SHOT" 2>>/tmp/xinm-import.log || true
+panel_revert=$(panel_strip_diff "$BEFORE" "$RESTORED_SHOT")
+read -r revert_panel_pixels revert_panel_x0 revert_panel_y0 revert_panel_x1 revert_panel_y1 <<<"$panel_revert"
+echo "revert_panel_changed_pixels=${revert_panel_pixels:-0} revert_panel_bbox=${revert_panel_x0},${revert_panel_y0}..${revert_panel_x1},${revert_panel_y1}"
+
+# ------------------------------------------------- Keyboard Shortcuts page --
+# Sidebar rows on the 720x540 layout: General 33, Entries 100, Keyboard
+# Shortcuts 160, About 225 (column centre x=63).
+side_x=$(( X + WIDTH * 63 / 720 ))
+shortcuts_y=$(( Y + HEIGHT * 160 / 540 ))
+about_y=$(( Y + HEIGHT * 225 / 540 ))
+echo "shortcuts_item_at=${side_x},${shortcuts_y} about_item_at=${side_x},${about_y}"
+
+xdotool mousemove "$side_x" "$shortcuts_y" click 1 2>>"$XDOTOOL_LOG" || true
+wait_page_switch "$ENTRIES_SHOT" 6000
+shortcuts_ms=$PAGE_MS
+echo "shortcuts_page_change_ms=${shortcuts_ms:-timeout}"
+sleep 1
+import -window root "$SHORTCUTS_SHOT" 2>>/tmp/xinm-import.log || true
+shortcuts_changed=$(dialog_diff "$ENTRIES_SHOT" "$SHORTCUTS_SHOT")
+echo "shortcuts_page_changed_pixels=${shortcuts_changed:-0}"
+crop_dialog "$SHORTCUTS_SHOT" "$SHORTCUTS_CROP"
+shortcuts_metrics=$(text_metrics "$SHORTCUTS_SHOT")
+read -r shortcuts_light_pixels shortcuts_text_bands <<<"$shortcuts_metrics"
+echo "shortcuts_light_pixels=${shortcuts_light_pixels:-0}"
+echo "shortcuts_text_bands=${shortcuts_text_bands:-0}"
+
+# ------------------------------------------------------------- About page --
+xdotool mousemove "$side_x" "$about_y" click 1 2>>"$XDOTOOL_LOG" || true
+wait_page_switch "$SHORTCUTS_SHOT" 1500
+about_ms=$PAGE_MS
+echo "about_page_change_ms=${about_ms:-timeout}"
+sleep 1
+import -window root "$ABOUT_SHOT" 2>>/tmp/xinm-import.log || true
+about_changed=$(dialog_diff "$SHORTCUTS_SHOT" "$ABOUT_SHOT")
+echo "about_page_changed_pixels=${about_changed:-0}"
+crop_dialog "$ABOUT_SHOT" "$ABOUT_CROP"
+about_metrics=$(text_metrics "$ABOUT_SHOT")
+read -r about_light_pixels about_text_bands <<<"$about_metrics"
+echo "about_light_pixels=${about_light_pixels:-0}"
+echo "about_text_bands=${about_text_bands:-0}"
+
+# Back to Entries: Apply/Cancel are hidden on the About page, so return to a
+# page that has them before the Cancel click below.
+xdotool mousemove "$entries_x" "$entries_y" click 1 2>>"$XDOTOOL_LOG" || true
+sleep 2
+import -window root "$POLL" 2>>/tmp/xinm-import.log || true
+back_changed=$(dialog_diff "$ENTRIES_SHOT" "$POLL")
+echo "back_to_entries_changed_pixels=${back_changed:-0}"
+
+# QML must stay clean through the page switches and the Apply round trip.
+binding_loop=$(grep -c "KSortFilterProxyModel: Binding loop detected" "$PLASMA_LOG" 2>/dev/null || true)
+binding_loop=${binding_loop:-0}
+echo "binding_loop_warnings_after_pages=$binding_loop"
+
 # ------------------------------------------------------------ close (Cancel) --
 cancel_x=$(( X + WIDTH * 652 / 720 ))
 cancel_y=$(( Y + HEIGHT * 518 / 540 ))
@@ -418,6 +702,20 @@ fail=""
 [ "${entries_changed:-0}" -lt 12000 ] && fail="$fail entries-page-not-painted"
 [ "${entries_text_bands:-0}" -lt 6 ] && fail="$fail entries-list-missing"
 [ "$binding_loop" -ne 0 ] && fail="$fail binding-loop"
+[ "${toggled_diff:-0}" -lt 300 ] && fail="$fail showall-checkbox-no-reaction"
+[ "${cfg_after_apply_val:-}" != "true" ] && fail="$fail showall-not-saved"
+[ -z "$apply_win" ] && fail="$fail dialog-closed-on-apply"
+[ "${apply_panel_pixels:-0}" -lt 40 ] && fail="$fail panel-not-relaid-out"
+if [ "${cfg_after_revert_val:-}" != "false" ] && [ "${cfg_after_revert_val:-}" != "unset" ]; then
+    fail="$fail showall-not-reverted"
+fi
+[ "${revert_panel_pixels:-0}" -gt 20 ] && fail="$fail panel-not-restored"
+[ -z "$shortcuts_ms" ] && fail="$fail shortcuts-page-timeout"
+[ "${shortcuts_text_bands:-0}" -lt 1 ] && fail="$fail shortcuts-page-blank"
+[ "${shortcuts_light_pixels:-0}" -lt 150 ] && fail="$fail shortcuts-page-blank"
+[ -z "$about_ms" ] && fail="$fail about-page-timeout"
+[ "${about_text_bands:-0}" -lt 3 ] && fail="$fail about-page-blank"
+[ "${about_light_pixels:-0}" -lt 400 ] && fail="$fail about-page-blank"
 [ -n "$still" ] && fail="$fail dialog-did-not-close"
 [ "${closed_diff:-0}" -gt 2000 ] && fail="$fail desktop-not-restored"
 

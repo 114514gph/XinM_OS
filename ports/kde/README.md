@@ -389,8 +389,16 @@ first menu row ("Configure System Tray..."), requires the `System Tray
 Settings` window and its General page, then clicks the "Entries" category and
 requires the page to switch within 15 s while plasmashell keeps answering
 `PlasmaShell.evaluateScript` and logs no `KSortFilterProxyModel`
-binding-loop warning; finally it clicks Cancel and requires the desktop back
-at the baseline screenshot;
+binding-loop warning; it then ticks "Always show all entries" and presses
+Apply, polling the `org.kde.plasma.private.systemtray` containment's `[General]`
+group in plasma-org.kde.plasma.desktop-appletsrc until `showAllItems` reads
+`true` (the write lands asynchronously after the click), requires the
+Notifications bell to move from the hidden popup onto the panel strip, then
+unticks, applies again and requires the key to disappear (`false`/`unset`) and
+the panel to return to the baseline; it also visits the Keyboard Shortcuts and
+About pages (each must repaint to a non-blank page and the About page's hidden
+Apply/Cancel must come back after returning to Entries), and finally clicks
+Cancel and requires the desktop back at the baseline screenshot;
 `scripts/notifications-test.sh` checks that `org.freedesktop.Notifications` is
 answered by Plasma, then sends a toast with `notify-send` and verifies it by
 pixel bounding box, because the applet can be present yet fail to host the
