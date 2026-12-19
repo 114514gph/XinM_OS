@@ -41,6 +41,9 @@ need_bin xdpyinfo x11-utils "display probing"
 need_bin dbus-run-session dbus-daemon "session bus"
 need_bin xdotool xdotool "synthetic input"
 need_bin import imagemagick "screenshots"
+# notifications-test.sh skips itself (status=skipped) without notify-send, so a
+# reset /usr silently drops the toast check from the session results.
+need_bin notify-send libnotify-bin "notification toast test"
 need_bin gtk-update-icon-cache gtk-update-icon-cache "icon theme cache"
 need_bin python3 python3 "verification helpers"
 if have python3 && ! python3 -c 'import PIL' >/dev/null 2>&1; then

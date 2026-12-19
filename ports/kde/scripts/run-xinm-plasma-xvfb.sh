@@ -39,6 +39,14 @@ fi
 # black headings and black symbolic icons on the dark purple surfaces.
 bash "$ROOT/scripts/xinm-write-kdeglobals.sh" "$COLORSCHEME" "$CONFIG/kdeglobals" XinM
 
+# Prune index.theme entries with no directory behind them and rebuild the
+# GTK icon-theme caches. A stale cache makes QIconLoader walk every listed
+# directory on a miss; opening System Tray Settings -> Entries does that for
+# every SNI item whose icon is not a theme icon and froze the GUI thread in
+# access() on the FUSE prefix. Re-run every session because a touched icon
+# directory invalidates the cache again (and /usr is reset between rounds).
+sh "$ROOT/scripts/refresh-icon-cache.sh"
+
 cat > "$CONFIG/plasmarc" <<'EOF'
 [Theme]
 name=XinM

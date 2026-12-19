@@ -1,0 +1,26 @@
+--- a/plasma-workspace/applets/systemtray/package/contents/ui/ConfigEntries.qml
++++ b/plasma-workspace/applets/systemtray/package/contents/ui/ConfigEntries.qml
+@@ -22,6 +22,14 @@
+ 
+     signal configurationChanged
+ 
++    /* Keep the configuration model in its own property. Binding a
++     * KSortFilterProxyModel's sourceModel straight to the applet's attached
++     * Plasmoid.configSystemTrayModel made Qt 6.8 report
++     * "KSortFilterProxyModel: Binding loop detected for property sourceModel"
++     * while the page was being created. Same pattern as root.trayModel in
++     * main.qml. */
++    readonly property var configSystemTrayModel: Plasmoid.configSystemTrayModel
++
+     property var cfg_shownItems: []
+     property var cfg_hiddenItems: []
+     property var cfg_extraItems: []
+@@ -57,7 +65,7 @@
+         clip: true
+ 
+         model: KItemModels.KSortFilterProxyModel {
+-            sourceModel: Plasmoid.configSystemTrayModel
++            sourceModel: iconsPage.configSystemTrayModel
+             filterString: filterField.text
+             filterCaseSensitivity: Qt.CaseInsensitive
+         }

@@ -138,6 +138,26 @@ Host bring-up, all under `host-build/` and **not** committed:
   The systemtray QML `KSortFilterProxyModel`
   binding loop is fixed by keeping the source model in its own property
   (`patches/plasma-workspace-xinm-systemtray-model.patch`).
+  The same pattern fixed the System Tray Settings dialog's Entries page:
+  binding `ConfigEntries.qml`'s `KSortFilterProxyModel.sourceModel` straight
+  to `Plasmoid.configSystemTrayModel` raised `Binding loop detected for
+  property "sourceModel"` while the page was created; it now resolves the
+  model once into `iconsPage.configSystemTrayModel`
+  (`patches/plasma-workspace-xinm-systemtray-config-entries.patch`).
+  Right-click menus on the panel needed a piece that had never been built:
+  `scripts/build-containmentactions.sh` compiles and installs the six
+  plasma-workspace containmentactions plug-ins (`org.kde.contextmenu` and
+  friends) into `lib/x86_64-linux-gnu/plugins/plasma/containmentactions`;
+  without them a right click on the tray expander or an empty panel area
+  showed no menu at all. Opening the Entries page used to freeze the whole
+  shell inside `access()`: with a stale `icon-theme.cache` QIconLoader walked
+  every directory listed in `index.theme` (hicolor listed 649, the prefix had
+  6) for each SNI item whose iconName is not a theme icon. The rewritten
+  `scripts/refresh-icon-cache.sh` first drops index.theme entries with no
+  directory behind them and then rebuilds the caches, and
+  `run-xinm-plasma-xvfb.sh` runs it every session;
+  `scripts/tray-settings-dialog-test.sh` then drives the whole path end to end
+  (see the scripts list below).
   Right clicks on an SNI item with a DBusMenu did not open anything:
   `SystemTray::showStatusNotifierContextMenu` took a `KJob*`, a type QML cannot
   marshal here, so QML saw no such method (`TypeError: Property
@@ -330,7 +350,11 @@ a local-disk checkout because the FUSE workspace makes the ninja run ~70x
 slower); `scripts/build-konsole-part-probe.sh` builds
 `xinm-konsole-part-probe`, which loads `konsolepart` in a QMainWindow and
 drives it through `TerminalInterface`; `scripts/refresh-icon-cache.sh`
-rebuilds the icon-theme caches that keep KIconLoader off the slow hicolor scan;
+prunes index.theme entries that have no directory on disk and rebuilds the
+icon-theme caches that keep QIconLoader / KIconLoader off the slow directory
+scan (`run-xinm-plasma-xvfb.sh` runs it once per session);
+`scripts/build-containmentactions.sh` builds and installs the six
+plasma/containmentactions plug-ins behind the panel context menu;
 `scripts/build-systemtray.sh` builds the tray applets and watcher, and
 `scripts/build-sni-test.sh` builds the StatusNotifierItem test client;
 `scripts/build-sni-passive-probe.sh` builds `xinm-sni-passive-probe`, the
@@ -360,6 +384,13 @@ to expire back to the clean baseline, and the expander to open and close the
 compact popup again afterwards;
 it then repeats the check with three Passive SNI probes registered so the
 expander shows a 2x2 hidden-items grid and has to grow vertically;
+`scripts/tray-settings-dialog-test.sh` right-clicks the expander, clicks the
+first menu row ("Configure System Tray..."), requires the `System Tray
+Settings` window and its General page, then clicks the "Entries" category and
+requires the page to switch within 15 s while plasmashell keeps answering
+`PlasmaShell.evaluateScript` and logs no `KSortFilterProxyModel`
+binding-loop warning; finally it clicks Cancel and requires the desktop back
+at the baseline screenshot;
 `scripts/notifications-test.sh` checks that `org.freedesktop.Notifications` is
 answered by Plasma, then sends a toast with `notify-send` and verifies it by
 pixel bounding box, because the applet can be present yet fail to host the

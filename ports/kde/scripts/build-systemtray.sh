@@ -65,6 +65,18 @@ if [ -f "$EXPANDER_QML" ] && ! grep -q "hiddenWantedWidth" "$EXPANDER_QML"; then
   patch -p1 -d "$ROOT/third_party" < "$COMPACT_EXPANDER_PATCH"
 fi
 
+# ConfigEntries.qml (System Tray Settings -> Entries) bound its
+# KSortFilterProxyModel.sourceModel straight to the attached
+# Plasmoid.configSystemTrayModel. With Qt 6.8 that raised
+# "KSortFilterProxyModel: Binding loop detected for property sourceModel"
+# while the page was being created. Resolve the model once into a property of
+# the page (same pattern as root.trayModel in main.qml) and bind to that.
+CONFIG_ENTRIES_QML="$ROOT/third_party/plasma-workspace/applets/systemtray/package/contents/ui/ConfigEntries.qml"
+CONFIG_ENTRIES_PATCH="$ROOT/patches/plasma-workspace-xinm-systemtray-config-entries.patch"
+if [ -f "$CONFIG_ENTRIES_QML" ] && ! grep -q "iconsPage.configSystemTrayModel" "$CONFIG_ENTRIES_QML"; then
+  patch -p1 -d "$ROOT/third_party" < "$CONFIG_ENTRIES_PATCH"
+fi
+
 export LD_LIBRARY_PATH="$QT_PREFIX/lib:$KF6_PREFIX/lib/x86_64-linux-gnu:$KF6_PREFIX/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 export PATH="$KF6_PREFIX/bin:$PATH"
 

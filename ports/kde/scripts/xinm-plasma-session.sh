@@ -249,6 +249,12 @@ if [ -x "$XEMBED_CLIENT" ] && [ -n "${tray_owner:-}" ] \
     # never been exercised.
     expander_result=$(bash "$XINM_KDE_ROOT/scripts/tray-expander-test.sh" \
         "$SHOT_DIR" "$SHOT_DIR/xinm-plasma-xembed.png" 2>&1 || true)
+    # Right-click menu -> "Configure System Tray..." dialog. Right click needs
+    # the containmentactions plugins; the Entries page used to freeze the GUI
+    # thread on a stale icon-theme cache and logged a KSortFilterProxyModel
+    # binding loop. This exercises the whole path end to end.
+    tray_settings_result=$(bash "$XINM_KDE_ROOT/scripts/tray-settings-dialog-test.sh" \
+        "$SHOT_DIR" "$SHOT_DIR/xinm-plasma-xembed.png" 2>&1 || true)
     {
         echo "== tray actions test =="
         printf '%s\n' "${click_result:-no-output}"
@@ -256,6 +262,8 @@ if [ -x "$XEMBED_CLIENT" ] && [ -n "${tray_owner:-}" ] \
         printf '%s\n' "${menu_result:-no-output}"
         echo "== tray expander test =="
         printf '%s\n' "${expander_result:-no-output}"
+        echo "== tray settings dialog test =="
+        printf '%s\n' "${tray_settings_result:-no-output}"
         echo "== selection owner =="
         cat /tmp/xinm-xembed-owner.txt 2>/dev/null || true
         echo "== registered items =="
