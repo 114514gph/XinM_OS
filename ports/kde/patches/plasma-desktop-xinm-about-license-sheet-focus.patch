@@ -1,0 +1,17 @@
+--- a/plasma-desktop/desktoppackage/contents/configuration/AboutPlugin.qml
++++ b/plasma-desktop/desktoppackage/contents/configuration/AboutPlugin.qml
+@@ -79,6 +79,14 @@
+         Kirigami.OverlaySheet {
+             property alias text: licenseLabel.text
+ 
++            // The sheet only shows a non-focusable SelectableLabel, so without
++            // taking keyboard focus itself Escape is never seen by the popup
++            // (closePolicy: CloseOnEscape): the key travels up to the
++            // AppletConfiguration root item, whose Keys.onEscapePressed fires
++            // cancelAction and closes the whole settings dialog, throwing away
++            // unsaved changes instead of dismissing the sheet.
++            focus: true
++
+             onClosed: destroy()
+ 
+             Kirigami.SelectableLabel {

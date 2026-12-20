@@ -65,7 +65,24 @@ export XDG_DATA_DIRS="$PREFIX/share:/usr/share"
 # krunner, kglobalacceld). Without the prefix in PATH the launcher resolves
 # them against /usr/bin, where this port's binaries do not exist, and the
 # entry silently fails to start.
-export PATH="$PREFIX/bin:$PATH"
+#
+# Qt's QDesktopServices::openUrl()/openDocument() on X11 (see
+# qgenericunixservices.cpp: detectWebBrowser -> "xdg-open") hands every
+# external URL to `xdg-open <url>` found on PATH. The headless session has no
+# browser to receive it, so the smoke test puts a tiny logger in front of PATH
+# that records the argv in /tmp/xinm-xdg-open.log: the About page links
+# (website, mailto, Report a Bug) can then be asserted on the exact URL that
+# was handed to the desktop, instead of "clicked without an error".
+XINM_OPEN_LOG=/tmp/xinm-xdg-open.log
+export XINM_OPEN_LOG
+rm -f "$XINM_OPEN_LOG"
+install -d "$RUNTIME_BASE/open-spy"
+cat > "$RUNTIME_BASE/open-spy/xdg-open" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$*" >> "$XINM_OPEN_LOG"
+EOF
+chmod +x "$RUNTIME_BASE/open-spy/xdg-open"
+export PATH="$RUNTIME_BASE/open-spy:$PREFIX/bin:$PATH"
 # Konsole starts the profile's shell through $SHELL; a session launched by
 # dbus-run-session has no login shell environment, and an empty value makes
 # the terminal print "Could not find '', starting /bin/bash" on every tab.

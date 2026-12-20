@@ -50,6 +50,14 @@
 #      kglobalaccel unchanged; Continue on the standard conflict accepts
 #      Ctrl+C (Apply writes it and registers it in kglobalaccel), and the
 #      clear button + Apply removes it again.
+#  12. About page links: the website UrlButton, the author mail ToolButton
+#      and "Report a Bug..." each hand their exact URL (website, mailto,
+#      bugReportUrl) to the desktop through Qt.openUrlExternally() ->
+#      xdg-open, which the runner's logging xdg-open records; clicking them
+#      leaves the dialog and page intact. The license LinkButton ("GPL-2.0+")
+#      opens a Kirigami OverlaySheet inside the dialog window (dialog dims,
+#      sheet card painted undimmed on top); Escape and the sheet's header
+#      close button both dismiss it and restore the About page.
 #
 # usage: tray-settings-dialog-test.sh SHOT_DIR [SCREENSHOT]
 set -uo pipefail
@@ -76,6 +84,14 @@ CONFLICT_GLOBAL_SHOT="$SHOT_DIR/xinm-plasma-tray-settings-shortcut-conflict-glob
 CONFLICT_GLOBAL_CROP="$SHOT_DIR/xinm-plasma-tray-settings-shortcut-conflict-global-crop.png"
 CONFLICT_ACCEPTED_SHOT="$SHOT_DIR/xinm-plasma-tray-settings-shortcut-conflict-accepted.png"
 CONFLICT_ACCEPTED_CROP="$SHOT_DIR/xinm-plasma-tray-settings-shortcut-conflict-accepted-crop.png"
+LICENSE_SHOT="$SHOT_DIR/xinm-plasma-tray-settings-about-license.png"
+LICENSE_CROP="$SHOT_DIR/xinm-plasma-tray-settings-about-license-crop.png"
+ABOUT_LINK_SHOT=/tmp/xinm-tray-settings-about-website-click.png
+ABOUT_BUG_SHOT=/tmp/xinm-tray-settings-about-bug-click.png
+ABOUT_MAIL_SHOT=/tmp/xinm-tray-settings-about-mail-click.png
+LICENSE_CLOSED_SHOT=/tmp/xinm-tray-settings-about-license-escape.png
+LICENSE_SHOT2=/tmp/xinm-tray-settings-about-license-2.png
+LICENSE_CLOSED2_SHOT=/tmp/xinm-tray-settings-about-license-closed.png
 TOGGLED_SHOT=/tmp/xinm-tray-settings-toggled.png
 RESTORED_SHOT=/tmp/xinm-tray-settings-restored.png
 CAPTURING_SHOT=/tmp/xinm-tray-settings-capturing.png
@@ -525,6 +541,134 @@ else:
     r = runs[-1]
     ys = [py for py in range(y0, y1) if any(on(px, py) for px in range(r[0], r[-1] + 1))]
     print((r[0] + r[-1]) // 2, (min(ys) + max(ys)) // 2)
+PY
+}
+
+# Locate the four interactive items of the About page inside the dialog:
+#   * the website UrlButton and the license LinkButton are the only blue
+#     (#2980B9) text bands in the content area (topmost wide band = website,
+#     the shorter band below it = "GPL-2.0+");
+#   * "Report a Bug..." is the only wide light-purple filled button in the
+#     content area above the footer (OK/Apply/Cancel live below 90% height);
+#   * the author row's mail ToolButton is the rightmost dark-gray symbolic
+#     icon cluster between the license band and that button.
+# Prints "web_x web_y lic_x lic_y bug_x bug_y mail_x mail_y" (screen pixels,
+# 0 0 for anything not found).
+about_targets() {
+    python3 - "$1" "$2" "$3" "$4" "$5" <<'PY'
+import sys
+from PIL import Image
+
+img = Image.open(sys.argv[1]).convert("RGB")
+x, y, w, h = (int(v) for v in sys.argv[2:6])
+x0, x1 = x + w * 150 // 720, x + w - 6
+y0, y1 = y + 6, y + h * 78 // 100
+
+def is_link(r, g, b):
+    return 140 < b < 230 and r < 90 and 80 < g < 170 and b - g > 25
+
+bands, cur = [], []
+for py in range(y0, y1):
+    xs = [px for px in range(x0, x1) if is_link(*img.getpixel((px, py)))]
+    if xs:
+        if cur and py - cur[-1][0] > 3:
+            bands.append(cur)
+            cur = []
+        cur.append((py, xs))
+    elif cur and py - cur[-1][0] > 3:
+        bands.append(cur)
+        cur = []
+if cur:
+    bands.append(cur)
+infos = []
+for band in bands:
+    ys = [r[0] for r in band]
+    xs = [px for r in band for px in r[1]]
+    infos.append((min(ys), max(ys), min(xs), max(xs), len(xs)))
+web = next((i for i in infos if i[4] >= 150 and i[3] - i[2] >= 100), None)
+lic = next((i for i in infos
+            if web and i[0] > web[1] and i[4] >= 30 and 15 <= i[3] - i[2] <= 120), None)
+
+def center(box):
+    return (box[2] + box[3]) // 2, (box[0] + box[1]) // 2
+
+def is_fill(r, g, b):
+    return b >= 235 and r >= 140 and g >= 100 and r - g >= 10
+
+bug = mail = None
+if lic:
+    fills = []
+    for py in range(lic[1] + 8, y1):
+        xs = [px for px in range(x0, x1) if is_fill(*img.getpixel((px, py)))]
+        if len(xs) >= 50:
+            fills.append((py, xs))
+    if fills:
+        ys = [r[0] for r in fills]
+        xs = [px for r in fills for px in r[1]]
+        bug = (min(ys), max(ys), min(xs), max(xs))
+
+def is_darkgray(r, g, b):
+    return abs(r - g) < 20 and abs(g - b) < 20 and r < 95
+
+if lic and bug:
+    b0, b1 = lic[1] + 16, bug[0] - 14
+    cols = [px for px in range(x0, x + w - 24)
+            if any(is_darkgray(*img.getpixel((px, py))) for py in range(b0, b1))]
+    runs = []
+    for c in cols:
+        if runs and c - runs[-1][-1] <= 3:
+            runs[-1].append(c)
+        else:
+            runs.append([c])
+    runs = [r for r in runs if 8 <= len(r) <= 34]
+    if runs:
+        r = runs[-1]
+        ys = [py for py in range(b0, b1)
+              if any(is_darkgray(*img.getpixel((px, py))) for px in range(r[0], r[-1] + 1))]
+        mail = (min(ys), max(ys), r[0], r[-1])
+
+# Every box is (ymin, ymax, xmin, xmax); center() turns it into screen x, y.
+res = []
+for box in (web, lic, bug, mail):
+    res += list(center(box)) if box else [0, 0]
+print(*res)
+PY
+}
+
+# Compare a screenshot with the clean About baseline over the dialog rect.
+# Prints: changed pixels at max-channel-diff > 8, at > 24, then the pixels
+# that got BRIGHTER than the baseline (sum of RGB up by > 18): the modal
+# OverlaySheet dims the whole dialog (everything gets darker) while its card
+# is painted undimmed on top, so the brighter pixels are exactly the sheet.
+about_sheet_metrics() {
+    python3 - "$1" "$2" "$X" "$Y" "$WIDTH" "$HEIGHT" <<'PY'
+import sys
+from PIL import Image
+
+base = Image.open(sys.argv[1]).convert("RGB")
+cur = Image.open(sys.argv[2]).convert("RGB")
+x, y, w, h = (int(v) for v in sys.argv[3:7])
+chg8 = chg24 = bright = 0
+bx0 = by0 = 10**9
+bx1 = by1 = -1
+for py in range(y, y + h):
+    for px in range(x, x + w):
+        a = base.getpixel((px, py))
+        b = cur.getpixel((px, py))
+        d = max(abs(a[0] - b[0]), abs(a[1] - b[1]), abs(a[2] - b[2]))
+        if d > 8:
+            chg8 += 1
+            if d > 24:
+                chg24 += 1
+        if (b[0] + b[1] + b[2]) - (a[0] + a[1] + a[2]) > 18:
+            bright += 1
+            bx0 = min(bx0, px)
+            bx1 = max(bx1, px)
+            by0 = min(by0, py)
+            by1 = max(by1, py)
+if bright == 0:
+    bx0 = by0 = bx1 = by1 = 0
+print(chg8, chg24, bright, bx0, by0, bx1, by1)
 PY
 }
 
@@ -1328,6 +1472,136 @@ read -r about_light_pixels about_text_bands <<<"$about_metrics"
 echo "about_light_pixels=${about_light_pixels:-0}"
 echo "about_text_bands=${about_text_bands:-0}"
 
+# ------------------------------------------------------- About page links --
+# The About page has four interactive items that were only rendered until
+# now: the website UrlButton, the author mail ToolButton, the license
+# LinkButton ("GPL-2.0+", opens a Kirigami OverlaySheet parented to the
+# dialog window contentItem) and the "Report a Bug..." button. The three
+# external links go through Qt.openUrlExternally()/openDocument() ->
+# xdg-open; run-xinm-plasma-xvfb.sh puts a logging xdg-open in front of PATH
+# (the headless session has no browser) so the exact URL handed to the
+# desktop is asserted.
+OPEN_LOG=${XINM_OPEN_LOG:-/tmp/xinm-xdg-open.log}
+about_pos=$(about_targets "$ABOUT_SHOT" "$X" "$Y" "$WIDTH" "$HEIGHT")
+read -r web_x web_y lic_x lic_y bug_x bug_y mail_x mail_y <<<"$about_pos"
+echo "about_targets website=${web_x:-0},${web_y:-0} license=${lic_x:-0},${lic_y:-0} bug=${bug_x:-0},${bug_y:-0} mail=${mail_x:-0},${mail_y:-0}"
+
+# (a) website UrlButton -> https://www.kde.org/plasma-desktop
+web_diff=0; web_open_request=none; web_dialog_open=no; web_light=0; web_bands=0
+if [ "${web_x:-0}" -gt 0 ]; then
+    : > "$OPEN_LOG" 2>/dev/null || true
+    xdotool mousemove "$web_x" "$web_y" click 1 2>>"$XDOTOOL_LOG" || true
+    sleep 1
+    xdotool mousemove 1500 500 2>>"$XDOTOOL_LOG" || true
+    sleep 0.5
+    import -window root "$ABOUT_LINK_SHOT" 2>>/tmp/xinm-import.log || true
+    web_diff=$(dialog_diff "$ABOUT_SHOT" "$ABOUT_LINK_SHOT")
+    web_open_request=$(head -2 "$OPEN_LOG" 2>/dev/null | tr '\n' ' ')
+    web_dialog_open=$([ -n "$(dialog_window)" ] && echo yes || echo no)
+    read -r web_light web_bands <<<"$(text_metrics "$ABOUT_LINK_SHOT")"
+fi
+echo "about_website_click_at=${web_x:-0},${web_y:-0} website_dialog_changed_pixels=${web_diff:-0} website_dialog_open=$web_dialog_open website_light_pixels=${web_light:-0} website_text_bands=${web_bands:-0}"
+echo "about_website_open_request=${web_open_request:-none}"
+
+# (b) "Report a Bug..." -> the applet's bugReportUrl
+bug_diff=0; bug_open_request=none; bug_dialog_open=no; bug_light=0; bug_bands=0
+if [ "${bug_x:-0}" -gt 0 ]; then
+    : > "$OPEN_LOG" 2>/dev/null || true
+    xdotool mousemove "$bug_x" "$bug_y" click 1 2>>"$XDOTOOL_LOG" || true
+    sleep 1
+    xdotool mousemove 1500 500 2>>"$XDOTOOL_LOG" || true
+    sleep 0.5
+    import -window root "$ABOUT_BUG_SHOT" 2>>/tmp/xinm-import.log || true
+    bug_diff=$(dialog_diff "$ABOUT_SHOT" "$ABOUT_BUG_SHOT")
+    bug_open_request=$(head -2 "$OPEN_LOG" 2>/dev/null | tr '\n' ' ')
+    bug_dialog_open=$([ -n "$(dialog_window)" ] && echo yes || echo no)
+    read -r bug_light bug_bands <<<"$(text_metrics "$ABOUT_BUG_SHOT")"
+fi
+echo "about_bug_click_at=${bug_x:-0},${bug_y:-0} bug_dialog_changed_pixels=${bug_diff:-0} bug_dialog_open=$bug_dialog_open bug_light_pixels=${bug_light:-0} bug_text_bands=${bug_bands:-0}"
+echo "about_bug_open_request=${bug_open_request:-none}"
+
+# (c) author mail ToolButton -> mailto:mart@kde.org (openDocument path)
+mail_diff=0; mail_open_request=none; mail_dialog_open=no; mail_light=0; mail_bands=0
+if [ "${mail_x:-0}" -gt 0 ]; then
+    : > "$OPEN_LOG" 2>/dev/null || true
+    xdotool mousemove "$mail_x" "$mail_y" click 1 2>>"$XDOTOOL_LOG" || true
+    sleep 1
+    xdotool mousemove 1500 500 2>>"$XDOTOOL_LOG" || true
+    sleep 0.5
+    import -window root "$ABOUT_MAIL_SHOT" 2>>/tmp/xinm-import.log || true
+    mail_diff=$(dialog_diff "$ABOUT_SHOT" "$ABOUT_MAIL_SHOT")
+    mail_open_request=$(head -2 "$OPEN_LOG" 2>/dev/null | tr '\n' ' ')
+    mail_dialog_open=$([ -n "$(dialog_window)" ] && echo yes || echo no)
+    read -r mail_light mail_bands <<<"$(text_metrics "$ABOUT_MAIL_SHOT")"
+fi
+echo "about_mail_click_at=${mail_x:-0},${mail_y:-0} mail_dialog_changed_pixels=${mail_diff:-0} mail_dialog_open=$mail_dialog_open mail_light_pixels=${mail_light:-0} mail_text_bands=${mail_bands:-0}"
+echo "about_mail_open_request=${mail_open_request:-none}"
+
+# (d) license LinkButton -> OverlaySheet inside the dialog window: the whole
+# dialog dims and the sheet card is painted undimmed on top.
+lic_clicked=no
+if [ "${lic_x:-0}" -gt 0 ]; then
+    xdotool mousemove "$lic_x" "$lic_y" click 1 2>>"$XDOTOOL_LOG" || true
+    lic_clicked=yes
+    sleep 1.5
+    xdotool mousemove 1500 500 2>>"$XDOTOOL_LOG" || true
+    sleep 0.3
+    import -window root "$LICENSE_SHOT" 2>>/tmp/xinm-import.log || true
+    crop_dialog "$LICENSE_SHOT" "$LICENSE_CROP"
+fi
+sheet_chg8=0; sheet_chg24=0; sheet_bright=0; sheet_bx0=0; sheet_by0=0; sheet_bx1=0; sheet_by1=0
+if [ "$lic_clicked" = yes ]; then
+    read -r sheet_chg8 sheet_chg24 sheet_bright sheet_bx0 sheet_by0 sheet_bx1 sheet_by1 <<<"$(about_sheet_metrics "$ABOUT_SHOT" "$LICENSE_SHOT")"
+fi
+sheet_dialog_open=$([ -n "$(dialog_window)" ] && echo yes || echo no)
+read -r sheet_light sheet_bands <<<"$(text_metrics "$LICENSE_SHOT" 2>/dev/null || echo '0 0')"
+echo "about_license_click_at=${lic_x:-0},${lic_y:-0} sheet_changed_pixels_thr8=${sheet_chg8:-0} sheet_changed_pixels_thr24=${sheet_chg24:-0} sheet_bright_pixels=${sheet_bright:-0} sheet_bright_bbox=${sheet_bx0:-0},${sheet_by0:-0}..${sheet_bx1:-0},${sheet_by1:-0} sheet_light_pixels=${sheet_light:-0} sheet_text_bands=${sheet_bands:-0} sheet_dialog_open=$sheet_dialog_open"
+
+# Escape must dismiss the sheet and bring the About page back.
+sheet_escape_diff=999999; sheet_esc_chg8=999999; sheet_escape_dialog_open=no
+if [ "$lic_clicked" = yes ]; then
+    xdotool key Escape 2>>"$XDOTOOL_LOG" || true
+    sleep 1.2
+    xdotool mousemove 1500 500 2>>"$XDOTOOL_LOG" || true
+    sleep 0.3
+    import -window root "$LICENSE_CLOSED_SHOT" 2>>/tmp/xinm-import.log || true
+    sheet_escape_diff=$(dialog_diff "$ABOUT_SHOT" "$LICENSE_CLOSED_SHOT")
+    read -r sheet_esc_chg8 _ <<<"$(about_sheet_metrics "$ABOUT_SHOT" "$LICENSE_CLOSED_SHOT")"
+    sheet_escape_dialog_open=$([ -n "$(dialog_window)" ] && echo yes || echo no)
+fi
+echo "sheet_escape_restored_pixels=${sheet_escape_diff:-999999} sheet_escape_changed_thr8=${sheet_esc_chg8:-999999} sheet_escape_dialog_open=$sheet_escape_dialog_open"
+
+# (e) reopen the sheet and close it with its header close button. Measured on
+# the archived OpenSheet frame: the 450x486 card spans x 735..1184,
+# y 324..809 and the rose close icon (window-close) sits at 1162,337, i.e.
+# 22 px in from the right edge and 13 px down from the top edge.
+sheet_close_x=0; sheet_close_y=0
+sheet2_bright=0; sheet2_bx0=0; sheet2_by0=0; sheet2_bx1=0; sheet2_by1=0
+if [ "$lic_clicked" = yes ]; then
+    xdotool mousemove "$lic_x" "$lic_y" click 1 2>>"$XDOTOOL_LOG" || true
+    sleep 1.5
+    xdotool mousemove 1500 500 2>>"$XDOTOOL_LOG" || true
+    sleep 0.3
+    import -window root "$LICENSE_SHOT2" 2>>/tmp/xinm-import.log || true
+    read -r _ _ sheet2_bright sheet2_bx0 sheet2_by0 sheet2_bx1 sheet2_by1 <<<"$(about_sheet_metrics "$ABOUT_SHOT" "$LICENSE_SHOT2")"
+    if [ "${sheet2_bright:-0}" -gt 0 ]; then
+        sheet_close_x=$(( sheet2_bx1 - 22 ))
+        sheet_close_y=$(( sheet2_by0 + 13 ))
+        xdotool mousemove "$sheet_close_x" "$sheet_close_y" click 1 2>>"$XDOTOOL_LOG" || true
+        sleep 1.2
+        xdotool mousemove 1500 500 2>>"$XDOTOOL_LOG" || true
+        sleep 0.3
+        import -window root "$LICENSE_CLOSED2_SHOT" 2>>/tmp/xinm-import.log || true
+    fi
+fi
+sheet_close_diff=999999; sheet_close_dialog_open=no
+if [ "${sheet_close_x:-0}" -gt 0 ]; then
+    sheet_close_diff=$(dialog_diff "$ABOUT_SHOT" "$LICENSE_CLOSED2_SHOT")
+    sheet_close_dialog_open=$([ -n "$(dialog_window)" ] && echo yes || echo no)
+fi
+echo "license_sheet_close_at=${sheet_close_x:-0},${sheet_close_y:-0} sheet2_bright_pixels=${sheet2_bright:-0} sheet2_bright_bbox=${sheet2_bx0:-0},${sheet2_by0:-0}..${sheet2_bx1:-0},${sheet2_by1:-0}"
+echo "sheet_close_button_restored_pixels=${sheet_close_diff:-999999} sheet_close_button_dialog_open=$sheet_close_dialog_open"
+
 # Back to Entries: Apply/Cancel are hidden on the About page, so return to a
 # page that has them before the Cancel click below.
 xdotool mousemove "$entries_x" "$entries_y" click 1 2>>"$XDOTOOL_LOG" || true
@@ -1497,6 +1771,37 @@ fi
 [ -z "$about_ms" ] && fail="$fail about-page-timeout"
 [ "${about_text_bands:-0}" -lt 3 ] && fail="$fail about-page-blank"
 [ "${about_light_pixels:-0}" -lt 400 ] && fail="$fail about-page-blank"
+if [ "${web_x:-0}" -le 0 ] || [ "${lic_x:-0}" -le 0 ] || [ "${bug_x:-0}" -le 0 ] || [ "${mail_x:-0}" -le 0 ]; then
+    fail="$fail about-targets-not-found"
+fi
+case "${web_open_request:-}" in *"https://www.kde.org/plasma-desktop"*) ;; *) fail="$fail about-website-url-not-opened" ;; esac
+[ "$web_dialog_open" != yes ] && fail="$fail about-website-closed-dialog"
+[ "${web_bands:-0}" -lt 3 ] && fail="$fail about-website-blank-after-click"
+[ "${web_diff:-0}" -gt 3000 ] && fail="$fail about-website-damaged-page"
+case "${bug_open_request:-}" in *"https://bugs.kde.org/enter_bug.cgi?product=plasmashell&component=System%20Tray"*) ;; *) fail="$fail about-bug-url-not-opened" ;; esac
+[ "$bug_dialog_open" != yes ] && fail="$fail about-bug-closed-dialog"
+[ "${bug_bands:-0}" -lt 3 ] && fail="$fail about-bug-blank-after-click"
+[ "${bug_diff:-0}" -gt 3000 ] && fail="$fail about-bug-damaged-page"
+case "${mail_open_request:-}" in *"mailto:mart@kde.org"*) ;; *) fail="$fail about-mail-url-not-opened" ;; esac
+[ "$mail_dialog_open" != yes ] && fail="$fail about-mail-closed-dialog"
+[ "${mail_bands:-0}" -lt 3 ] && fail="$fail about-mail-blank-after-click"
+[ "${mail_diff:-0}" -gt 3000 ] && fail="$fail about-mail-damaged-page"
+[ "$lic_clicked" != yes ] && fail="$fail about-license-not-clicked"
+[ "${sheet_chg8:-0}" -lt 300000 ] && fail="$fail about-license-sheet-not-shown"
+[ "${sheet_chg24:-0}" -lt 150000 ] && fail="$fail about-license-sheet-dim-missing"
+[ "${sheet_bright:-0}" -lt 15000 ] && fail="$fail about-license-sheet-card-missing"
+[ "$(( ${sheet_bx1:-0} - ${sheet_bx0:-0} ))" -lt 400 ] && fail="$fail about-license-sheet-card-missing"
+[ "$(( ${sheet_by1:-0} - ${sheet_by0:-0} ))" -lt 400 ] && fail="$fail about-license-sheet-card-missing"
+[ "${sheet_bands:-0}" -lt 8 ] && fail="$fail about-license-sheet-text-missing"
+[ "${sheet_light:-0}" -lt 5000 ] && fail="$fail about-license-sheet-text-missing"
+[ "$sheet_dialog_open" != yes ] && fail="$fail about-license-sheet-closed-dialog"
+[ "${sheet_escape_diff:-999999}" -gt 1000 ] && fail="$fail about-license-sheet-not-dismissed-by-escape"
+[ "${sheet_esc_chg8:-999999}" -gt 1000 ] && fail="$fail about-license-sheet-escape-residue"
+[ "$sheet_escape_dialog_open" != yes ] && fail="$fail about-license-escape-closed-dialog"
+[ "${sheet_close_x:-0}" -le 0 ] && fail="$fail about-license-sheet-not-reopened"
+[ "${sheet2_bright:-0}" -lt 15000 ] && fail="$fail about-license-sheet-not-reopened"
+[ "${sheet_close_diff:-999999}" -gt 1000 ] && fail="$fail about-license-sheet-not-dismissed-by-button"
+[ "$sheet_close_dialog_open" != yes ] && fail="$fail about-license-button-closed-dialog"
 [ -n "$still" ] && fail="$fail dialog-did-not-close"
 [ "${closed_diff:-0}" -gt 2000 ] && fail="$fail desktop-not-restored"
 [ "$kglobalaccel_running" != yes ] && fail="$fail kglobalaccel-not-running"

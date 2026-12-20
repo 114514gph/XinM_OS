@@ -434,7 +434,22 @@ must write `activate widget 6=Ctrl+C` and register key `67108931`
 `keys=[0]` and the baseline page; finally recording `Ctrl+F12` opens the
 "Found Conflict" prompt for plasmashell's own "Show Desktop" action and
 Cancel must leave `activate widget 6=none` and kglobalaccel `keys=[0]`
-untouched;
+untouched; the About page items are clicked as well: the website UrlButton,
+the author mail ToolButton and "Report a Bug..." each go through
+`Qt.openUrlExternally()` and must hand their exact URL
+(`https://www.kde.org/plasma-desktop`, `mailto:mart@kde.org`, the applet's
+`BugReportUrl`) to `xdg-open` - `run-xinm-plasma-xvfb.sh` prepends a logging
+`xdg-open` to PATH (the headless session has no browser) that records argv in
+`/tmp/xinm-xdg-open.log` - while the dialog and the About page stay pixel
+identical; the license LinkButton ("GPL-2.0+") opens a Kirigami OverlaySheet
+inside the dialog window (30% dim overlay over the whole dialog plus a
+450x486 `View`-coloured card with the GPL v2 text), Escape must dismiss only
+the sheet and restore the page (upstream about-plugin had no keyboard focus
+on the sheet, so the key bubbled to `AppletConfiguration`'s
+`Keys.onEscapePressed` and ran `cancelAction`, closing the whole settings
+dialog; fixed by `focus: true` on the sheet,
+`patches/plasma-desktop-xinm-about-license-sheet-focus.patch`), and so must
+the sheet's own header close button located from the card bounding box;
 `scripts/notifications-test.sh` checks that `org.freedesktop.Notifications` is
 answered by Plasma, then sends a toast with `notify-send` and verifies it by
 pixel bounding box, because the applet can be present yet fail to host the
