@@ -397,8 +397,29 @@ Notifications bell to move from the hidden popup onto the panel strip, then
 unticks, applies again and requires the key to disappear (`false`/`unset`) and
 the panel to return to the baseline; it also visits the Keyboard Shortcuts and
 About pages (each must repaint to a non-blank page and the About page's hidden
-Apply/Cancel must come back after returning to Entries), and finally clicks
-Cancel and requires the desktop back at the baseline screenshot;
+Apply/Cancel must come back after returning to Entries). On Keyboard Shortcuts
+it clicks the KeySequenceItem button (the recorder takes an active X keyboard
+grab through `QWindow::setKeyboardGrabEnabled`, so synthetic key events reach
+the dialog without a window manager), types `Ctrl+Alt+K`, requires the button
+row to change and Apply to become enabled, then presses Apply and polls
+`kglobalshortcutsrc` for `[plasmashell] activate widget 6=Ctrl+Alt+K` and
+`org.kde.kglobalaccel /component/plasmashell` for the numeric key
+`201326667` (`Qt::CTRL | Qt::ALT | Qt::Key_K`); clicking the clear button
+(relocated from the recorded frame because the wider button pushes it right)
+and Apply again must write `activate widget 6=none` and release the key
+(`keys=[0]`). The session makes sure `org.kde.kglobalaccel` already owns its
+bus name before the tray tests (dbus-daemon auto-activates kglobalacceld at
+startup; the script falls back to starting it and waits for the name), and
+the later KRunner pass reuses that daemon. Finally it clicks Cancel and
+requires the desktop back at the baseline screenshot;
+then it exercises the OK button: reopening the dialog via right click ->
+expander menu -> "Configure System Tray...", Entries, ticking the checkbox and
+clicking OK must both close the dialog (no "Apply Settings?" prompt, because
+`acceptAction` saves and disables Apply before `configDialog.close()` checks
+`closing()`) and write `showAllItems=true`, moving the Notifications bell onto
+the panel; reopening, unticking and clicking OK must write the key back out
+and restore the panel and the whole desktop to the baseline (dialog region of
+the reopened General and Entries pages is compared against the first pass);
 `scripts/notifications-test.sh` checks that `org.freedesktop.Notifications` is
 answered by Plasma, then sends a toast with `notify-send` and verifies it by
 pixel bounding box, because the applet can be present yet fail to host the

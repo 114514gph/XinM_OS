@@ -32,7 +32,18 @@
 #      and restores the panel pixels;
 #   7. the "Keyboard Shortcuts" and "About" sidebar pages render (bounded
 #      switch time, screenshots, text bands);
-#   8. Cancel closes the dialog again and the desktop returns to baseline.
+#   8. the Keyboard Shortcuts page really records a shortcut: clicking the
+#      KeySequenceItem button enters recording mode (active X keyboard grab),
+#      Ctrl+Alt+K is captured, the button text changes and Apply becomes
+#      enabled; Apply registers the applet activation shortcut through
+#      KGlobalAccel ("activate widget <id>" in kglobalshortcutsrc and
+#      org.kde.kglobalaccel), and the clear button + Apply removes it again;
+#   9. Cancel closes the dialog again and the desktop returns to baseline;
+#  10. OK saves and closes in one step: after reopening the dialog, ticking
+#      the checkbox and clicking OK both closes the dialog (no "Apply
+#      Settings?" prompt) and writes showAllItems=true + re-lays out the
+#      panel; reopening again, unticking and clicking OK restores the config
+#      and the panel, back to the pre-dialog baseline.
 #
 # usage: tray-settings-dialog-test.sh SHOT_DIR [SCREENSHOT]
 set -uo pipefail
@@ -49,8 +60,19 @@ SHORTCUTS_CROP="$SHOT_DIR/xinm-plasma-tray-settings-shortcuts-crop.png"
 ABOUT_SHOT="$SHOT_DIR/xinm-plasma-tray-settings-about.png"
 ABOUT_CROP="$SHOT_DIR/xinm-plasma-tray-settings-about-crop.png"
 APPLIED_SHOT="$SHOT_DIR/xinm-plasma-tray-settings-applied.png"
+RECORDED_SHOT="$SHOT_DIR/xinm-plasma-tray-settings-shortcut-recorded.png"
+RECORDED_CROP="$SHOT_DIR/xinm-plasma-tray-settings-shortcut-recorded-crop.png"
+OK_APPLIED_SHOT="$SHOT_DIR/xinm-plasma-tray-settings-ok-applied.png"
+OK_REVERTED_SHOT="$SHOT_DIR/xinm-plasma-tray-settings-ok-reverted.png"
 TOGGLED_SHOT=/tmp/xinm-tray-settings-toggled.png
 RESTORED_SHOT=/tmp/xinm-tray-settings-restored.png
+CAPTURING_SHOT=/tmp/xinm-tray-settings-capturing.png
+CLEARED_SHOT=/tmp/xinm-tray-settings-cleared.png
+REOPENED_SHOT=/tmp/xinm-tray-reopened.png
+REOPENED_ENTRIES=/tmp/xinm-tray-reopened-entries.png
+REOPENED_TOGGLED=/tmp/xinm-tray-reopened-toggled.png
+REOPENED2_SHOT=/tmp/xinm-tray-reopened2.png
+REOPENED2_ENTRIES=/tmp/xinm-tray-reopened2-entries.png
 BEFORE=/tmp/xinm-tray-settings-before.png
 POLL=/tmp/xinm-tray-settings-poll.png
 AFTER=/tmp/xinm-tray-settings-after.png
@@ -59,6 +81,10 @@ PLASMA_LOG=${XINM_PLASMASHELL_LOG:-/tmp/xinm-plasmashell.log}
 # Config file of the running session (run-xinm-plasma-xvfb.sh exports
 # XDG_CONFIG_HOME). The tray containment group is located by its plugin id.
 CONFIG_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/plasma-org.kde.plasma.desktop-appletsrc"
+# KGlobalAccel database of the session: the applet activation shortcut set on
+# the Keyboard Shortcuts page is written under [plasmashell] as
+# "activate widget <applet-id>".
+SHORTCUT_CFG="${XDG_CONFIG_HOME:-$HOME/.config}/kglobalshortcutsrc"
 # Bounds. With the fixes the page switch lands inside a second and the shell
 # answers immediately; before them it never finished (the manual probe was
 # still stuck in access() after minutes).
@@ -423,6 +449,138 @@ wait_showall_change() {
     done
 }
 
+# Active keys of the System Tray activation shortcut, read from the
+# KGlobalAccel database: [plasmashell] "activate widget <id>". Prints "unset"
+# when the action is not in the file, otherwise "<key>=<active>"; an empty or
+# "none" active shortcut is normalised to "none".
+activate_shortcut_config() {
+    python3 - "$SHORTCUT_CFG" <<'PY'
+import sys
+
+path = sys.argv[1]
+try:
+    lines = open(path, encoding="utf-8", errors="replace").read().splitlines()
+except OSError:
+    print("unset")
+    raise SystemExit(0)
+sec, entries = None, []
+for line in lines:
+    s = line.strip()
+    if s.startswith("[") and s.endswith("]"):
+        sec = s[1:-1]
+    elif sec == "plasmashell" and s.startswith("activate widget ") and "=" in s:
+        k, v = s.split("=", 1)
+        active = v.split(",", 1)[0].strip()
+        if active in ("", "none"):
+            active = "none"
+        entries.append("%s=%s" % (k.strip(), active))
+print(";".join(entries) if entries else "unset")
+PY
+}
+
+# Summarise Component.allShortcutInfos output (saved to $1) for the System
+# Tray activation action. Keys travel over D-Bus as integers (Qt key codes):
+# Ctrl+Alt+K = Qt::CTRL (0x04000000) | Qt::ALT (0x08000000) | 'K' (0x4B)
+# = 201326667. Prints "activate widget <id> keys=[...] ctrl_alt_k=yes|no".
+kga_applet_summary() {
+    python3 - "$1" <<'PY'
+import re
+import sys
+
+try:
+    text = open(sys.argv[1], encoding="utf-8", errors="replace").read()
+except OSError:
+    text = ""
+m = re.search(r"\('activate widget (\d+)',[^)]*\[([0-9, ]*)\], \[([0-9, ]*)\]\)", text)
+if not m:
+    print("none keys=[] ctrl_alt_k=no")
+else:
+    cur = [int(v) for v in m.group(2).split(",") if v.strip()]
+    print("activate widget %s keys=%s ctrl_alt_k=%s"
+          % (m.group(1), cur, "yes" if 201326667 in cur else "no"))
+PY
+}
+
+# Poll kglobalshortcutsrc until the activation shortcut changes from $1.
+# kglobalacceld batches its config write (scheduleWriteSettings), so the file
+# lags behind the Apply click just like showAllItems did.
+wait_shortcut_change() {
+    local prev="$1" limit="${2:-12}" ticks=0 val
+    while :; do
+        val=$(activate_shortcut_config)
+        SHORTCUT_MS=$(( ticks * 250 ))
+        SHORTCUT_VAL="$val"
+        [ "$val" != "$prev" ] && return 0
+        [ "$ticks" -ge $(( limit * 4 )) ] && return 1
+        sleep 0.25
+        ticks=$(( ticks + 1 ))
+    done
+}
+
+# Poll until the "System Tray Settings" window is gone. Sets DIALOG_CLOSED_MS.
+wait_dialog_closed() {
+    local limit="${1:-12}" ticks=0
+    DIALOG_CLOSED_MS=""
+    while :; do
+        if [ -z "$(dialog_window)" ]; then
+            DIALOG_CLOSED_MS=$(( ticks * 250 ))
+            return 0
+        fi
+        [ "$ticks" -ge $(( limit * 4 )) ] && return 1
+        sleep 0.25
+        ticks=$(( ticks + 1 ))
+    done
+}
+
+# Right click the tray expander -> first menu row ("Configure System Tray...")
+# -> wait for the dialog, park it at 600,270 and refresh X/Y/WIDTH/HEIGHT.
+# Optional argument: full screenshot taken after the dialog opened. Sets
+# REOPEN_WIN, REOPEN_GEOM and REOPEN_MENU_PIXELS; returns non-zero on failure.
+reopen_dialog() {
+    local shot="${1:-}" base=/tmp/xinm-tray-reopen-base.png menu=/tmp/xinm-tray-reopen-menu.png info
+    REOPEN_WIN=""; REOPEN_GEOM=""; REOPEN_MENU_PIXELS=0
+    import -window root "$base" 2>>/tmp/xinm-import.log || true
+    xdotool mousemove "$chevron_x" "$chevron_y" click 3 2>>"$XDOTOOL_LOG" || true
+    sleep 2
+    import -window root "$menu" 2>>/tmp/xinm-import.log || true
+    info=$(python3 - "$base" "$menu" <<'PY'
+import sys
+from PIL import Image, ImageChops
+
+before = Image.open(sys.argv[1]).convert("RGB")
+after = Image.open(sys.argv[2]).convert("RGB")
+diff = ImageChops.difference(before, after).convert("L")
+mask = diff.point(lambda v: 255 if v > 24 else 0)
+pixels = sum(1 for v in mask.getdata() if v)
+box = mask.getbbox() or (0, 0, 0, 0)
+print(pixels, *box)
+PY
+)
+    read -r REOPEN_MENU_PIXELS menu_x0 menu_y0 menu_x1 menu_y1 <<<"$info"
+    [ "${REOPEN_MENU_PIXELS:-0}" -lt 1500 ] && return 1
+    xdotool mousemove $(( menu_x0 + 40 )) $(( menu_y0 + 17 )) click 1 2>>"$XDOTOOL_LOG" || true
+    for _ in $(seq 1 15); do
+        sleep 1
+        REOPEN_WIN=$(dialog_window)
+        [ -n "$REOPEN_WIN" ] && break
+    done
+    [ -z "$REOPEN_WIN" ] && return 1
+    sleep 2
+    xdotool windowmove "$REOPEN_WIN" 600 270 2>/dev/null || true
+    sleep 1
+    eval "$(xdotool getwindowgeometry --shell "$REOPEN_WIN" 2>/dev/null || true)"
+    X=${X:-0}; Y=${Y:-0}; WIDTH=${WIDTH:-0}; HEIGHT=${HEIGHT:-0}
+    REOPEN_GEOM="${WIDTH}x${HEIGHT}+${X}+${Y}"
+    if [ "$WIDTH" -lt 200 ] || [ "$HEIGHT" -lt 200 ]; then
+        return 1
+    fi
+    sleep 1
+    if [ -n "$shot" ]; then
+        import -window root "$shot" 2>>/tmp/xinm-import.log || true
+    fi
+    return 0
+}
+
 # Pixel diff restricted to the panel strip (panel_top-8 .. screen bottom),
 # skipping the rightmost 90 px where the clock lives: its minute text can
 # flip between two screenshots and is not part of the tray.
@@ -637,6 +795,140 @@ read -r shortcuts_light_pixels shortcuts_text_bands <<<"$shortcuts_metrics"
 echo "shortcuts_light_pixels=${shortcuts_light_pixels:-0}"
 echo "shortcuts_text_bands=${shortcuts_text_bands:-0}"
 
+# ------------------------------------------- Keyboard Shortcuts capture test --
+# KeySequenceItem row under the page description (archived shortcuts crop,
+# pad 8): main button fill x=142..219 y=75..96 -> centre (172,77); clear
+# button x=227..248 -> centre (229,77), in 720x540 dialog coordinates.
+keyseq_x=$(( X + WIDTH * 172 / 720 ))
+keyseq_y=$(( Y + HEIGHT * 77 / 540 ))
+echo "shortcut_button_at=${keyseq_x},${keyseq_y}"
+
+kga_owner=$(gdbus call --session --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus \
+    --method org.freedesktop.DBus.GetNameOwner org.kde.kglobalaccel 2>/dev/null || true)
+if printf '%s' "$kga_owner" | grep -q "':1\."; then
+    kglobalaccel_running=yes
+else
+    kglobalaccel_running=no
+fi
+echo "kglobalaccel_running=$kglobalaccel_running"
+
+shortcut_before=$(activate_shortcut_config)
+echo "shortcut_config_before=${shortcut_before}"
+
+# Click the main button: KeySequenceItem enters recording mode (text becomes
+# "Input ...", the clear button hides and KKeySequenceRecorder takes an
+# active X keyboard grab through QWindow::setKeyboardGrabEnabled).
+xdotool mousemove "$keyseq_x" "$keyseq_y" click 1 2>>"$XDOTOOL_LOG" || true
+sleep 1
+import -window root "$CAPTURING_SHOT" 2>>/tmp/xinm-import.log || true
+capturing_diff=$(dialog_diff "$SHORTCUTS_SHOT" "$CAPTURING_SHOT")
+echo "shortcut_capture_changed_pixels=${capturing_diff:-0}"
+
+# Ctrl+Alt+K: modifiers down, K down (recorded at once with Ctrl|Alt),
+# modifiers up. 600 ms after the last release the recorder finishes; the
+# KeySequenceValidator checks global conflicts and emits finished, so the
+# button shows "Ctrl+Alt+K" and ConfigurationShortcuts emits
+# configurationChanged (Apply becomes enabled).
+xdotool keydown ctrl 2>>"$XDOTOOL_LOG" || true; sleep 0.15
+xdotool keydown alt 2>>"$XDOTOOL_LOG" || true; sleep 0.15
+xdotool key k 2>>"$XDOTOOL_LOG" || true; sleep 0.2
+xdotool keyup alt 2>>"$XDOTOOL_LOG" || true; sleep 0.1
+xdotool keyup ctrl 2>>"$XDOTOOL_LOG" || true
+# Park the pointer away from the button so its hover tooltip ("Click on the
+# button, then enter the shortcut...") is not baked into the archived shot.
+xdotool mousemove 1500 500 2>>"$XDOTOOL_LOG" || true
+sleep 2.5
+import -window root "$RECORDED_SHOT" 2>>/tmp/xinm-import.log || true
+recorded_changed=$(dialog_diff "$SHORTCUTS_SHOT" "$RECORDED_SHOT")
+echo "shortcut_recorded_changed_pixels=${recorded_changed:-0}"
+row_changed=$(diff_region "$SHORTCUTS_SHOT" "$RECORDED_SHOT" \
+    $(( X + WIDTH * 130 / 720 )) $(( Y + HEIGHT * 62 / 540 )) \
+    $(( WIDTH * 190 / 720 )) $(( HEIGHT * 38 / 540 )))
+echo "shortcut_row_changed_pixels=${row_changed:-0}"
+apply_state_changed=$(diff_region "$SHORTCUTS_SHOT" "$RECORDED_SHOT" \
+    $(( X + WIDTH * 540 / 720 )) $(( Y + HEIGHT * 505 / 540 )) \
+    $(( WIDTH * 90 / 720 )) $(( HEIGHT * 33 / 540 )))
+echo "shortcut_apply_state_changed_pixels=${apply_state_changed:-0}"
+crop_dialog "$RECORDED_SHOT" "$RECORDED_CROP"
+
+# Apply: Plasmoid.globalShortcut = button.keySequence -> KGlobalAccel
+# registers "activate widget <id>" for plasmashell; the active keys land in
+# kglobalshortcutsrc and show up in org.kde.kglobalaccel's shortcut infos.
+xdotool mousemove "$apply_x" "$apply_y" click 1 2>>"$XDOTOOL_LOG" || true
+wait_shortcut_change "$shortcut_before" 12 || true
+shortcut_apply_ms=$SHORTCUT_MS
+shortcut_after_apply=$SHORTCUT_VAL
+echo "shortcut_apply_wait_ms=${shortcut_apply_ms:-timeout}"
+echo "shortcut_config_after_apply=${shortcut_after_apply:-unknown}"
+sleep 1
+shortcut_win=$(dialog_window)
+echo "dialog_open_after_shortcut_apply=$([ -n "$shortcut_win" ] && echo yes || echo no)"
+kga_infos=$(gdbus call --session --dest org.kde.kglobalaccel --object-path /component/plasmashell \
+    --method org.kde.kglobalaccel.Component.allShortcutInfos 2>/dev/null || true)
+printf '%s\n' "$kga_infos" > /tmp/xinm-kga-applet.txt
+kga_after_apply=$(kga_applet_summary /tmp/xinm-kga-applet.txt)
+echo "kglobalaccel_after_apply=${kga_after_apply:-none}"
+
+# Clear button: after recording the main button is wider, so locate the
+# rightmost light-purple button cluster of the row in the recorded frame
+# instead of assuming the original x=229 position.
+clear_pos=$(python3 - "$RECORDED_SHOT" "$X" "$Y" "$WIDTH" "$HEIGHT" <<'PY'
+import sys
+from PIL import Image
+
+img = Image.open(sys.argv[1]).convert("RGB")
+x, y, w, h = (int(v) for v in sys.argv[2:6])
+x0, x1 = x + w * 120 // 720, x + w * 360 // 720
+y0, y1 = y + h * 70 // 540, y + h * 100 // 540
+
+def on(px, py):
+    r, g, b = img.getpixel((px, py))
+    return b > 230 and r > 130 and g > 100 and r > g
+
+cols = [px for px in range(x0, x1) if any(on(px, py) for py in range(y0, y1))]
+runs = []
+for px in cols:
+    if runs and px - runs[-1][-1] <= 2:
+        runs[-1].append(px)
+    else:
+        runs.append([px])
+runs = [r for r in runs if r[-1] - r[0] >= 15]
+if not runs:
+    print("0 0")
+else:
+    r = runs[-1]
+    ys = [py for py in range(y0, y1) if any(on(px, py) for px in range(r[0], r[-1] + 1))]
+    print((r[0] + r[-1]) // 2, (min(ys) + max(ys)) // 2)
+PY
+)
+read -r clear_x clear_y <<<"$clear_pos"
+echo "shortcut_clear_button_at=${clear_x:-0},${clear_y:-0}"
+shortcut_cleared_diff=0
+if [ "${clear_x:-0}" -gt 0 ]; then
+    xdotool mousemove "$clear_x" "$clear_y" click 1 2>>"$XDOTOOL_LOG" || true
+    sleep 1
+    import -window root "$CLEARED_SHOT" 2>>/tmp/xinm-import.log || true
+    shortcut_cleared_diff=$(diff_region "$RECORDED_SHOT" "$CLEARED_SHOT" \
+        $(( X + WIDTH * 130 / 720 )) $(( Y + HEIGHT * 62 / 540 )) \
+        $(( WIDTH * 250 / 720 )) $(( HEIGHT * 38 / 540 )))
+    xdotool mousemove "$apply_x" "$apply_y" click 1 2>>"$XDOTOOL_LOG" || true
+    wait_shortcut_change "$shortcut_after_apply" 12 || true
+    shortcut_revert_ms=$SHORTCUT_MS
+    shortcut_after_clear=$SHORTCUT_VAL
+fi
+echo "shortcut_cleared_row_changed_pixels=${shortcut_cleared_diff:-0}"
+echo "shortcut_revert_wait_ms=${shortcut_revert_ms:-timeout}"
+echo "shortcut_config_after_clear=${shortcut_after_clear:-unknown}"
+sleep 1
+import -window root "$POLL" 2>>/tmp/xinm-import.log || true
+shortcut_page_restored=$(dialog_diff "$SHORTCUTS_SHOT" "$POLL")
+echo "shortcut_page_restored_pixels=${shortcut_page_restored:-0}"
+kga_infos_after=$(gdbus call --session --dest org.kde.kglobalaccel --object-path /component/plasmashell \
+    --method org.kde.kglobalaccel.Component.allShortcutInfos 2>/dev/null || true)
+printf '%s\n' "$kga_infos_after" > /tmp/xinm-kga-applet-after-clear.txt
+kga_after_clear=$(kga_applet_summary /tmp/xinm-kga-applet-after-clear.txt)
+echo "kglobalaccel_after_clear=${kga_after_clear:-none}"
+
 # ------------------------------------------------------------- About page --
 xdotool mousemove "$side_x" "$about_y" click 1 2>>"$XDOTOOL_LOG" || true
 wait_page_switch "$SHORTCUTS_SHOT" 1500
@@ -696,6 +988,111 @@ PY
 )
 echo "closed_changed_pixels=${closed_diff:-0}"
 
+# --------------------------------------------------- OK button save + close --
+# OK (dialog 503,519: footer button fill x=465..542 y=509..530 on the 720x540
+# layout) runs acceptAction -> applyAction.trigger() (saves and clears the
+# dirty flag) -> configDialog.close(); closing() only opens the "Apply
+# Settings?" prompt while Apply is still enabled, so OK must both save and
+# close in one click.
+ok_x=$(( X + WIDTH * 503 / 720 ))
+ok_y=$(( Y + HEIGHT * 519 / 540 ))
+echo "ok_button_at=${ok_x},${ok_y}"
+
+# 1) reopen the dialog, go to Entries, tick the checkbox, click OK.
+reopen1_ok=no
+if reopen_dialog "$REOPENED_SHOT"; then
+    reopened_general=$(dialog_diff "$GENERAL_SHOT" "$REOPENED_SHOT")
+    echo "reopen_menu_changed_pixels=${REOPEN_MENU_PIXELS:-0} reopen_geometry=$REOPEN_GEOM"
+    echo "reopen_general_changed_pixels=${reopened_general:-0}"
+    entries_x=$(( X + WIDTH * 63 / 720 ))
+    entries_y=$(( Y + HEIGHT * 100 / 540 ))
+    check_x=$(( X + WIDTH * 170 / 720 ))
+    check_y=$(( Y + HEIGHT * 480 / 540 ))
+    ok_x=$(( X + WIDTH * 503 / 720 ))
+    ok_y=$(( Y + HEIGHT * 519 / 540 ))
+    xdotool mousemove "$entries_x" "$entries_y" click 1 2>>"$XDOTOOL_LOG" || true
+    wait_page_switch "$REOPENED_SHOT" 12000 || true
+    reopen1_ms=$PAGE_MS
+    echo "reopen_entries_change_ms=${reopen1_ms:-timeout}"
+    sleep 1
+    import -window root "$REOPENED_ENTRIES" 2>>/tmp/xinm-import.log || true
+    reopened_entries=$(dialog_diff "$ENTRIES_SHOT" "$REOPENED_ENTRIES")
+    echo "reopen_entries_changed_pixels=${reopened_entries:-0}"
+    xdotool mousemove "$check_x" "$check_y" click 1 2>>"$XDOTOOL_LOG" || true
+    sleep 1
+    import -window root "$REOPENED_TOGGLED" 2>>/tmp/xinm-import.log || true
+    ok_toggled_diff=$(dialog_diff "$REOPENED_ENTRIES" "$REOPENED_TOGGLED")
+    echo "ok_toggled_changed_pixels=${ok_toggled_diff:-0}"
+    xdotool mousemove "$ok_x" "$ok_y" click 1 2>>"$XDOTOOL_LOG" || true
+    wait_dialog_closed 12 || true
+    ok1_close_ms=$DIALOG_CLOSED_MS
+    wait_showall_change unset 12 || true
+    ok1_save_ms=$SHOWALL_MS
+    ok1_val=$SHOWALL_VAL
+    echo "ok_close_wait_ms=${ok1_close_ms:-timeout} ok_save_wait_ms=${ok1_save_ms:-timeout} config_after_ok=${ok1_val:-unknown}"
+    sleep 1
+    import -window root "$OK_APPLIED_SHOT" 2>>/tmp/xinm-import.log || true
+    ok1_panel=$(panel_strip_diff "$BEFORE" "$OK_APPLIED_SHOT")
+    read -r ok_applied_panel_pixels ok_applied_x0 ok_applied_y0 ok_applied_x1 ok_applied_y1 <<<"$ok1_panel"
+    echo "ok_applied_panel_changed_pixels=${ok_applied_panel_pixels:-0} ok_applied_panel_bbox=${ok_applied_x0},${ok_applied_y0}..${ok_applied_x1},${ok_applied_y1}"
+    echo "dialog_open_after_ok=$([ -n "$(dialog_window)" ] && echo yes || echo no)"
+    reopen1_ok=yes
+fi
+
+# 2) reopen again (showAllItems is true now, the checkbox starts ticked),
+#    untick it, click OK: config goes back and the panel returns to baseline.
+reopen2_ok=no
+if [ "$reopen1_ok" = yes ] && reopen_dialog "$REOPENED2_SHOT"; then
+    echo "reopen2_geometry=$REOPEN_GEOM"
+    entries_x=$(( X + WIDTH * 63 / 720 ))
+    entries_y=$(( Y + HEIGHT * 100 / 540 ))
+    check_x=$(( X + WIDTH * 170 / 720 ))
+    check_y=$(( Y + HEIGHT * 480 / 540 ))
+    ok_x=$(( X + WIDTH * 503 / 720 ))
+    ok_y=$(( Y + HEIGHT * 519 / 540 ))
+    xdotool mousemove "$entries_x" "$entries_y" click 1 2>>"$XDOTOOL_LOG" || true
+    wait_page_switch "$REOPENED2_SHOT" 12000 || true
+    reopen2_ms=$PAGE_MS
+    echo "reopen2_entries_change_ms=${reopen2_ms:-timeout}"
+    sleep 1
+    import -window root "$REOPENED2_ENTRIES" 2>>/tmp/xinm-import.log || true
+    xdotool mousemove "$check_x" "$check_y" click 1 2>>"$XDOTOOL_LOG" || true
+    sleep 1
+    import -window root "$POLL" 2>>/tmp/xinm-import.log || true
+    ok2_untick_diff=$(dialog_diff "$REOPENED2_ENTRIES" "$POLL")
+    echo "ok2_untick_changed_pixels=${ok2_untick_diff:-0}"
+    xdotool mousemove "$ok_x" "$ok_y" click 1 2>>"$XDOTOOL_LOG" || true
+    wait_dialog_closed 12 || true
+    ok2_close_ms=$DIALOG_CLOSED_MS
+    wait_showall_change true 12 || true
+    ok2_save_ms=$SHOWALL_MS
+    ok2_val=$SHOWALL_VAL
+    echo "ok2_close_wait_ms=${ok2_close_ms:-timeout} ok2_save_wait_ms=${ok2_save_ms:-timeout} config_after_ok2=${ok2_val:-unknown}"
+    sleep 1
+    import -window root "$OK_REVERTED_SHOT" 2>>/tmp/xinm-import.log || true
+    ok2_panel=$(panel_strip_diff "$BEFORE" "$OK_REVERTED_SHOT")
+    read -r ok_reverted_panel_pixels ok_reverted_x0 ok_reverted_y0 ok_reverted_x1 ok_reverted_y1 <<<"$ok2_panel"
+    echo "ok_reverted_panel_changed_pixels=${ok_reverted_panel_pixels:-0} ok_reverted_panel_bbox=${ok_reverted_x0},${ok_reverted_y0}..${ok_reverted_x1},${ok_reverted_y1}"
+    ok_reverted_desktop=$(python3 - "$BEFORE" "$OK_REVERTED_SHOT" <<'PY'
+import sys
+from PIL import Image, ImageChops
+
+before = Image.open(sys.argv[1]).convert("RGB")
+after = Image.open(sys.argv[2]).convert("RGB")
+diff = ImageChops.difference(before, after).convert("L")
+print(sum(1 for v in diff.getdata() if v > 24))
+PY
+)
+    echo "dialog_open_after_ok2=$([ -n "$(dialog_window)" ] && echo yes || echo no)"
+    echo "ok_reverted_desktop_changed_pixels=${ok_reverted_desktop:-0}"
+    reopen2_ok=yes
+fi
+
+# QML must stay clean through the whole dialog exercise.
+binding_loop_final=$(grep -c "KSortFilterProxyModel: Binding loop detected" "$PLASMA_LOG" 2>/dev/null || true)
+binding_loop_final=${binding_loop_final:-0}
+echo "binding_loop_warnings_final=$binding_loop_final"
+
 fail=""
 [ -z "$first_change_ms" ] && fail="$fail entries-page-timeout"
 [ -z "$alive" ] && fail="$fail shell-not-responsive"
@@ -718,6 +1115,32 @@ fi
 [ "${about_light_pixels:-0}" -lt 400 ] && fail="$fail about-page-blank"
 [ -n "$still" ] && fail="$fail dialog-did-not-close"
 [ "${closed_diff:-0}" -gt 2000 ] && fail="$fail desktop-not-restored"
+[ "$kglobalaccel_running" != yes ] && fail="$fail kglobalaccel-not-running"
+[ "${capturing_diff:-0}" -lt 100 ] && fail="$fail shortcut-capture-mode-not-entered"
+[ "${row_changed:-0}" -lt 100 ] && fail="$fail shortcut-not-recorded"
+[ "${apply_state_changed:-0}" -lt 20 ] && fail="$fail apply-not-enabled-after-capture"
+case "${shortcut_after_apply:-}" in *"Ctrl+Alt+K"*) ;; *) fail="$fail shortcut-not-saved" ;; esac
+case "${kga_after_apply:-}" in *"ctrl_alt_k=yes"*) ;; *) fail="$fail shortcut-not-registered-with-kglobalaccel" ;; esac
+[ "${shortcut_cleared_diff:-0}" -lt 100 ] && fail="$fail shortcut-not-cleared"
+case "${shortcut_after_clear:-}" in *"Ctrl+Alt+K"*|"") fail="$fail shortcut-not-reverted" ;; esac
+case "${kga_after_clear:-}" in *"ctrl_alt_k=yes"*) fail="$fail shortcut-not-released-by-kglobalaccel" ;; esac
+[ "$reopen1_ok" != yes ] && fail="$fail ok-reopen-failed"
+[ "${reopened_general:-0}" -gt 3000 ] && fail="$fail reopen-general-mismatch"
+[ -z "${reopen1_ms:-}" ] && [ "$reopen1_ok" = yes ] && fail="$fail reopen-entries-page-timeout"
+[ "${ok_toggled_diff:-0}" -lt 300 ] && fail="$fail ok-checkbox-no-reaction"
+[ -z "${ok1_close_ms:-}" ] && fail="$fail dialog-not-closed-by-ok"
+[ "${ok1_val:-}" != "true" ] && fail="$fail ok-not-saved"
+[ "${ok_applied_panel_pixels:-0}" -lt 40 ] && fail="$fail ok-panel-not-relaid-out"
+[ "$reopen2_ok" != yes ] && fail="$fail ok2-reopen-failed"
+[ -z "${reopen2_ms:-}" ] && [ "$reopen2_ok" = yes ] && fail="$fail reopen2-entries-page-timeout"
+[ "${ok2_untick_diff:-0}" -lt 300 ] && fail="$fail ok2-untick-no-reaction"
+[ -z "${ok2_close_ms:-}" ] && fail="$fail dialog-not-closed-by-ok2"
+if [ "${ok2_val:-}" != "false" ] && [ "${ok2_val:-}" != "unset" ]; then
+    fail="$fail ok2-not-reverted"
+fi
+[ "${ok_reverted_panel_pixels:-0}" -gt 20 ] && fail="$fail ok2-panel-not-restored"
+[ "${ok_reverted_desktop:-0}" -gt 2000 ] && fail="$fail ok2-desktop-not-restored"
+[ "$binding_loop_final" -ne 0 ] && fail="$fail binding-loop-after-ok"
 
 if [ -n "$fail" ]; then
     echo "status=failed reason=${fail# }"

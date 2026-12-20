@@ -78,6 +78,30 @@ if [ -x "$PREFIX/bin/kded6" ]; then
     echo "watcher_pid=${KDED_PID:-already-running}" >>/tmp/xinm-sni-watcher.log
 fi
 
+# kglobalaccel daemon. plasmashell / kactivitymanagerd request
+# org.kde.kglobalaccel during startup, so dbus-daemon normally auto-activates
+# kglobalacceld through share/dbus-1/services/org.kde.kglobalaccel.service.
+# Make sure it owns the bus name before the tray settings dialog runs: its
+# Keyboard Shortcuts page registers the applet activation shortcut through
+# KGlobalAccel (Plasmoid.globalShortcut -> D-Bus org.kde.kglobalaccel ->
+# kglobalshortcutsrc [plasmashell] "activate widget <id>"). The KRunner block
+# further down reuses the daemon when it already owns the bus name.
+KGA="$PREFIX/lib/x86_64-linux-gnu/libexec/kglobalacceld"
+KGA_PID=""
+if [ -x "$KGA" ] && ! gdbus call --session --dest org.freedesktop.DBus \
+        --object-path /org/freedesktop/DBus \
+        --method org.freedesktop.DBus.NameHasOwner org.kde.kglobalaccel 2>/dev/null | grep -q true; then
+    "$KGA" >/tmp/xinm-kglobalacceld.log 2>&1 &
+    KGA_PID=$!
+    for _ in $(seq 1 15); do
+        if gdbus call --session --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus \
+                --method org.freedesktop.DBus.NameHasOwner org.kde.kglobalaccel 2>/dev/null | grep -q true; then
+            break
+        fi
+        sleep 1
+    done
+fi
+
 # Legacy XEmbed tray icons. The Plasma 6 tray only speaks SNI, so apps that
 # still dock into _NET_SYSTEM_TRAY_S0 need xembedsniproxy to republish their
 # windows as StatusNotifierItems. It must claim the selection before any
@@ -377,10 +401,14 @@ sleep 2
 # org.kde.kglobalaccel, reads share/kglobalaccel/org.kde.krunner.desktop and
 # grabs Alt+Space, which launches KRunner through its Exec line. The shortcut
 # must bring the overlay up by itself - no manual "krunner query" here.
-KGA="$PREFIX/lib/x86_64-linux-gnu/libexec/kglobalacceld"
+# The daemon was already started before the tray tests; only start it here
+# when that early start did not happen (e.g. missing binary then).
 if [ -x "$KGA" ] && [ -x "$PREFIX/bin/krunner" ]; then
-    "$KGA" >/tmp/xinm-kglobalacceld.log 2>&1 &
-    KGA_PID=$!
+    if ! gdbus call --session --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus \
+            --method org.freedesktop.DBus.NameHasOwner org.kde.kglobalaccel 2>/dev/null | grep -q true; then
+        "$KGA" >/tmp/xinm-kglobalacceld.log 2>&1 &
+        KGA_PID=$!
+    fi
     : > /tmp/xinm-krunner.txt
     sleep 5
     {
