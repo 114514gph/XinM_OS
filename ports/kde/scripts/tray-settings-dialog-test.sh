@@ -44,6 +44,12 @@
 #      Settings?" prompt) and writes showAllItems=true + re-lays out the
 #      panel; reopening again, unticking and clicking OK restores the config
 #      and the panel, back to the pre-dialog baseline.
+#  11. shortcut conflict prompts: recording Ctrl+C (KStandardShortcut::Copy)
+#      or Ctrl+F12 (plasmashell "Show Desktop") opens KMessageDialog with
+#      Continue/Cancel; Cancel keeps the old shortcut, UI, config and
+#      kglobalaccel unchanged; Continue on the standard conflict accepts
+#      Ctrl+C (Apply writes it and registers it in kglobalaccel), and the
+#      clear button + Apply removes it again.
 #
 # usage: tray-settings-dialog-test.sh SHOT_DIR [SCREENSHOT]
 set -uo pipefail
@@ -64,6 +70,12 @@ RECORDED_SHOT="$SHOT_DIR/xinm-plasma-tray-settings-shortcut-recorded.png"
 RECORDED_CROP="$SHOT_DIR/xinm-plasma-tray-settings-shortcut-recorded-crop.png"
 OK_APPLIED_SHOT="$SHOT_DIR/xinm-plasma-tray-settings-ok-applied.png"
 OK_REVERTED_SHOT="$SHOT_DIR/xinm-plasma-tray-settings-ok-reverted.png"
+CONFLICT_STD_SHOT="$SHOT_DIR/xinm-plasma-tray-settings-shortcut-conflict.png"
+CONFLICT_STD_CROP="$SHOT_DIR/xinm-plasma-tray-settings-shortcut-conflict-crop.png"
+CONFLICT_GLOBAL_SHOT="$SHOT_DIR/xinm-plasma-tray-settings-shortcut-conflict-global.png"
+CONFLICT_GLOBAL_CROP="$SHOT_DIR/xinm-plasma-tray-settings-shortcut-conflict-global-crop.png"
+CONFLICT_ACCEPTED_SHOT="$SHOT_DIR/xinm-plasma-tray-settings-shortcut-conflict-accepted.png"
+CONFLICT_ACCEPTED_CROP="$SHOT_DIR/xinm-plasma-tray-settings-shortcut-conflict-accepted-crop.png"
 TOGGLED_SHOT=/tmp/xinm-tray-settings-toggled.png
 RESTORED_SHOT=/tmp/xinm-tray-settings-restored.png
 CAPTURING_SHOT=/tmp/xinm-tray-settings-capturing.png
@@ -329,6 +341,193 @@ img.crop((max(0, x - pad), max(0, y - pad),
 PY
 }
 
+# Crop an arbitrary screen rectangle (x y w h) plus an 8 px context pad.
+crop_region() {
+    python3 - "$1" "$2" "$3" "$4" "$5" "$6" <<'PY'
+import sys
+from PIL import Image
+
+img = Image.open(sys.argv[1])
+x, y, w, h = (int(v) for v in sys.argv[3:7])
+pad = 8
+img.crop((max(0, x - pad), max(0, y - pad),
+          min(img.size[0], x + w + pad), min(img.size[1], y + h + pad))).save(sys.argv[2])
+PY
+}
+
+# Visible top-level windows of the plasmashell process. The shortcut conflict
+# prompt is a plain QDialog (KMessageDialog) created by KeySequenceHelper, which
+# sets no caption, so it cannot be found by window title; it is located as the
+# new window id that appears in this list after the conflict is triggered.
+plasmashell_windows() {
+    local pid
+    pid=$(pgrep -x plasmashell 2>/dev/null | head -1)
+    [ -z "$pid" ] && pid=$(pgrep -f 'plasma-workspace/bin/plasmashell' 2>/dev/null | head -1)
+    [ -n "$pid" ] || return 0
+    xdotool search --onlyvisible --pid "$pid" 2>/dev/null | sort -n | tr '\n' ' '
+}
+
+# Poll for a visible plasmashell window whose id is not in the baseline list
+# "$1" and whose geometry is at least 180x80 (tooltips are smaller). Sets
+# NEW_WIN, NEW_GEOM, NEW_MS and NEW_X/Y/W/H; returns non-zero on timeout.
+wait_new_window() {
+    local baseline=" $1 " limit="${2:-10}" ticks=0 id ids info
+    local X Y WIDTH HEIGHT SCREEN WINDOW
+    NEW_WIN=""; NEW_GEOM=""; NEW_MS=""; NEW_X=0; NEW_Y=0; NEW_W=0; NEW_H=0
+    while :; do
+        ids=$(plasmashell_windows)
+        for id in $ids; do
+            case "$baseline" in *" $id "*) continue ;; esac
+            info=$(xdotool getwindowgeometry --shell "$id" 2>/dev/null || true)
+            eval "$info"
+            if [ "${WIDTH:-0}" -ge 180 ] && [ "${HEIGHT:-0}" -ge 80 ]; then
+                NEW_WIN=$id
+                NEW_GEOM="${WIDTH}x${HEIGHT}+${X}+${Y}"
+                NEW_MS=$(( ticks * 250 ))
+                NEW_X=$X; NEW_Y=$Y; NEW_W=$WIDTH; NEW_H=$HEIGHT
+                return 0
+            fi
+        done
+        [ "$ticks" -ge $(( limit * 4 )) ] && return 1
+        sleep 0.25
+        ticks=$(( ticks + 1 ))
+    done
+}
+
+# Poll until the window id "$1" disappears from the visible plasmashell
+# windows. Sets WIN_CLOSED_MS; returns non-zero on timeout.
+wait_window_gone() {
+    local win="$1" limit="${2:-8}" ticks=0 ids
+    WIN_CLOSED_MS=""
+    while :; do
+        ids=$(plasmashell_windows)
+        case " $ids " in
+            *" $win "*) ;;
+            *) WIN_CLOSED_MS=$(( ticks * 250 )); return 0 ;;
+        esac
+        [ "$ticks" -ge $(( limit * 4 )) ] && return 1
+        sleep 0.25
+        ticks=$(( ticks + 1 ))
+    done
+}
+
+# Locate the two buttons of the KMessageDialog message window inside a root
+# screenshot: scan the bottom band of the window for button-sized blocks that
+# differ from the window background. The default (Continue) button carries the
+# accent purple fill; when both buttons look the same, fall back to the KDE
+# button order (affirmative left, Cancel right). Prints
+# "cancel_x cancel_y continue_x continue_y left_accent right_accent" in root
+# screen coordinates; "0 0 0 0 0 0" when nothing usable is found.
+conflict_buttons() {
+    python3 - "$1" "$2" "$3" "$4" "$5" <<'PY'
+import sys
+from collections import Counter
+from PIL import Image
+
+img = Image.open(sys.argv[1]).convert("RGB")
+x, y, w, h = (int(v) for v in sys.argv[2:6])
+crop = img.crop((x, y, x + w, y + h))
+bg = Counter(crop.resize((max(1, w // 4), max(1, h // 4))).getdata()).most_common(1)[0][0]
+# Buttons live in the bottom ~30 px of the frameless KMessageDialog (the whole
+# window is only 90 px tall, so a 76 px band would swallow the message text).
+band_top = max(0, h - 38)
+band_bottom = max(band_top + 1, h - 4)
+
+def ink(px, py):
+    r, g, b = crop.getpixel((px, py))
+    return max(abs(r - bg[0]), abs(g - bg[1]), abs(b - bg[2])) > 22
+
+cols = [px for px in range(w) if any(ink(px, py) for py in range(band_top, band_bottom))]
+runs = []
+for c in cols:
+    if runs and c - runs[-1][-1] <= 2:
+        runs[-1].append(c)
+    else:
+        runs.append([c])
+
+def bbox(run):
+    x0, x1 = run[0], run[-1]
+    rows = [py for py in range(band_top, band_bottom)
+            if any(ink(px, py) for px in range(x0, x1 + 1))]
+    if not rows:
+        return None
+    y0, y1 = min(rows), max(rows)
+    acc = 0
+    for py in range(y0, y1 + 1):
+        for px in range(x0, x1 + 1):
+            r, g, b = crop.getpixel((px, py))
+            if b > 180 and b - g > 40:
+                acc += 1
+    return (x0, x1, y0, y1, acc)
+
+boxes = []
+for run in runs:
+    if len(run) < 30:
+        continue
+    b = bbox(run)
+    if b and b[3] - b[2] >= 16 and b[2] >= h * 0.55:
+        boxes.append(b)
+# Keep the two rightmost buttons.
+boxes = sorted(boxes, key=lambda b: b[0])[-2:]
+if len(boxes) == 1 and boxes[0][1] - boxes[0][0] >= 110:
+    # Two buttons detected as one run (touching fills): split at the emptiest
+    # column in the middle third.
+    x0, x1, y0, y1, _ = boxes[0]
+    counts = [(sum(1 for py in range(y0, y1 + 1) if ink(px, py)), px)
+              for px in range(x0 + (x1 - x0) // 3, x1 - (x1 - x0) // 3)]
+    _, cut = min(counts)
+    boxes = [bbox(list(range(x0, cut - 1))), bbox(list(range(cut + 2, x1 + 1)))]
+    boxes = [b for b in boxes if b]
+if len(boxes) != 2:
+    print("0 0 0 0 0 0")
+    raise SystemExit(0)
+left, right = boxes
+if right[4] - left[4] >= 100:
+    continue_box, cancel_box = (left, right) if left[4] > right[4] else (right, left)
+else:
+    continue_box, cancel_box = left, right
+ccx = x + (cancel_box[0] + cancel_box[1]) // 2
+ccy = y + (cancel_box[2] + cancel_box[3]) // 2
+kcx = x + (continue_box[0] + continue_box[1]) // 2
+kcy = y + (continue_box[2] + continue_box[3]) // 2
+print(ccx, ccy, kcx, kcy, left[4], right[4])
+PY
+}
+
+# Locate the clear button of the KeySequenceItem row: after recording, the main
+# button is wider, so find the rightmost light-purple button cluster in the
+# row band of the recorded frame (root screen coordinates).
+find_clear_button() {
+    python3 - "$1" "$2" "$3" "$4" "$5" <<'PY'
+import sys
+from PIL import Image
+
+img = Image.open(sys.argv[1]).convert("RGB")
+x, y, w, h = (int(v) for v in sys.argv[2:6])
+x0, x1 = x + w * 120 // 720, x + w * 360 // 720
+y0, y1 = y + h * 70 // 540, y + h * 100 // 540
+
+def on(px, py):
+    r, g, b = img.getpixel((px, py))
+    return b > 230 and r > 130 and g > 100 and r > g
+
+cols = [px for px in range(x0, x1) if any(on(px, py) for py in range(y0, y1))]
+runs = []
+for px in cols:
+    if runs and px - runs[-1][-1] <= 2:
+        runs[-1].append(px)
+    else:
+        runs.append([px])
+runs = [r for r in runs if r[-1] - r[0] >= 15]
+if not runs:
+    print("0 0")
+else:
+    r = runs[-1]
+    ys = [py for py in range(y0, y1) if any(on(px, py) for px in range(r[0], r[-1] + 1))]
+    print((r[0] + r[-1]) // 2, (min(ys) + max(ys)) // 2)
+PY
+}
+
 # Light ink pixels and text row bands of the page body (same region for every
 # page: right of the sidebar, above the footer buttons).
 text_metrics() {
@@ -493,11 +692,13 @@ except OSError:
     text = ""
 m = re.search(r"\('activate widget (\d+)',[^)]*\[([0-9, ]*)\], \[([0-9, ]*)\]\)", text)
 if not m:
-    print("none keys=[] ctrl_alt_k=no")
+    print("none keys=[] ctrl_alt_k=no ctrl_c=no")
 else:
     cur = [int(v) for v in m.group(2).split(",") if v.strip()]
-    print("activate widget %s keys=%s ctrl_alt_k=%s"
-          % (m.group(1), cur, "yes" if 201326667 in cur else "no"))
+    print("activate widget %s keys=%s ctrl_alt_k=%s ctrl_c=%s"
+          % (m.group(1), cur,
+             "yes" if 201326667 in cur else "no",
+             "yes" if 67108931 in cur else "no"))
 PY
 }
 
@@ -872,35 +1073,7 @@ echo "kglobalaccel_after_apply=${kga_after_apply:-none}"
 # Clear button: after recording the main button is wider, so locate the
 # rightmost light-purple button cluster of the row in the recorded frame
 # instead of assuming the original x=229 position.
-clear_pos=$(python3 - "$RECORDED_SHOT" "$X" "$Y" "$WIDTH" "$HEIGHT" <<'PY'
-import sys
-from PIL import Image
-
-img = Image.open(sys.argv[1]).convert("RGB")
-x, y, w, h = (int(v) for v in sys.argv[2:6])
-x0, x1 = x + w * 120 // 720, x + w * 360 // 720
-y0, y1 = y + h * 70 // 540, y + h * 100 // 540
-
-def on(px, py):
-    r, g, b = img.getpixel((px, py))
-    return b > 230 and r > 130 and g > 100 and r > g
-
-cols = [px for px in range(x0, x1) if any(on(px, py) for py in range(y0, y1))]
-runs = []
-for px in cols:
-    if runs and px - runs[-1][-1] <= 2:
-        runs[-1].append(px)
-    else:
-        runs.append([px])
-runs = [r for r in runs if r[-1] - r[0] >= 15]
-if not runs:
-    print("0 0")
-else:
-    r = runs[-1]
-    ys = [py for py in range(y0, y1) if any(on(px, py) for px in range(r[0], r[-1] + 1))]
-    print((r[0] + r[-1]) // 2, (min(ys) + max(ys)) // 2)
-PY
-)
+clear_pos=$(find_clear_button "$RECORDED_SHOT" "$X" "$Y" "$WIDTH" "$HEIGHT")
 read -r clear_x clear_y <<<"$clear_pos"
 echo "shortcut_clear_button_at=${clear_x:-0},${clear_y:-0}"
 shortcut_cleared_diff=0
@@ -929,6 +1102,217 @@ printf '%s\n' "$kga_infos_after" > /tmp/xinm-kga-applet-after-clear.txt
 kga_after_clear=$(kga_applet_summary /tmp/xinm-kga-applet-after-clear.txt)
 echo "kglobalaccel_after_clear=${kga_after_clear:-none}"
 
+# ------------------------------------------- Keyboard Shortcuts conflicts --
+# KeySequenceValidator checks a newly recorded sequence before accepting it.
+# Ctrl+C is KStandardShortcut::Copy -> "Conflict with Standard Application
+# Shortcut" question; Ctrl+F12 is already kglobalaccel's "Show Desktop" action
+# of plasmashell -> "Found Conflict" question. Both are shown by
+# KeySequenceHelper::showQuestionDialog() as a KMessageDialog (separate Qt
+# Widgets window with Continue/Cancel, no caption set), so the tests locate it
+# through the visible window list of plasmashell, click its real buttons and
+# verify the outcome in the UI, kglobalshortcutsrc and kglobalaccel.
+std_conflict=no; std_conflict_win=""; std_conflict_geom=""
+std_conflict_close_ms=""; std_conflict_reject_restored=""
+std_accept_conflict=no; std_accept_win=""; std_accept_close_ms=""
+conflict_accepted_row=""; conflict_accepted_apply=""
+global_conflict=no; global_conflict_win=""; global_conflict_geom=""
+global_conflict_close_ms=""; global_conflict_restored=""
+conflict_clear_x=0; conflict_clear_y=0; conflict_cleared_diff=""
+conflict_clear_wait_ms=""; conflict_page_restored=""
+
+# (a) Record Ctrl+C, wait for the standard-shortcut conflict dialog, click its
+# Cancel button: the recording must be rejected cleanly - button text, Apply
+# sensitivity, config file and the open settings dialog stay as before.
+xdotool mousemove 1500 500 2>>"$XDOTOOL_LOG" || true
+sleep 0.4
+wins_before=$(plasmashell_windows)
+xdotool mousemove "$keyseq_x" "$keyseq_y" click 1 2>>"$XDOTOOL_LOG" || true
+sleep 1
+xdotool keydown ctrl 2>>"$XDOTOOL_LOG" || true; sleep 0.15
+xdotool key c 2>>"$XDOTOOL_LOG" || true; sleep 0.2
+xdotool keyup ctrl 2>>"$XDOTOOL_LOG" || true
+xdotool mousemove 1500 500 2>>"$XDOTOOL_LOG" || true
+std_cancel_btn_x=0; std_cancel_btn_y=0
+if wait_new_window "$wins_before" 10; then
+    std_conflict=yes
+    std_conflict_win=$NEW_WIN
+    std_conflict_geom=$NEW_GEOM
+    std_conflict_ms=$NEW_MS
+    std_x=$NEW_X; std_y=$NEW_Y; std_w=$NEW_W; std_h=$NEW_H
+    sleep 1
+    import -window root "$CONFLICT_STD_SHOT" 2>>/tmp/xinm-import.log || true
+    crop_region "$CONFLICT_STD_SHOT" "$CONFLICT_STD_CROP" "$std_x" "$std_y" "$std_w" "$std_h"
+    std_buttons=$(conflict_buttons "$CONFLICT_STD_SHOT" "$std_x" "$std_y" "$std_w" "$std_h")
+    read -r std_cancel_btn_x std_cancel_btn_y std_continue_btn_x std_continue_btn_y std_acc_l std_acc_r <<<"$std_buttons"
+    if [ "${std_cancel_btn_x:-0}" -gt 0 ]; then
+        xdotool mousemove "$std_cancel_btn_x" "$std_cancel_btn_y" click 1 2>>"$XDOTOOL_LOG" || true
+    else
+        # Fallback: focus the dialog and reject it with Escape (QDialog::rejected
+        # is mapped to KMessageDialog::Cancel).
+        xdotool mousemove $(( std_x + std_w / 2 )) $(( std_y + 24 )) click 1 2>>"$XDOTOOL_LOG" || true
+        sleep 0.3
+        xdotool key Escape 2>>"$XDOTOOL_LOG" || true
+    fi
+    wait_window_gone "$std_conflict_win" 8 || true
+    std_conflict_close_ms=$WIN_CLOSED_MS
+fi
+xdotool mousemove 1500 500 2>>"$XDOTOOL_LOG" || true
+sleep 1
+import -window root "$POLL" 2>>/tmp/xinm-import.log || true
+std_conflict_reject_restored=$(dialog_diff "$SHORTCUTS_SHOT" "$POLL")
+config_after_conflict_cancel=$(activate_shortcut_config)
+std_conflict_dialog_open=$([ -n "$(dialog_window)" ] && echo yes || echo no)
+echo "std_conflict=$std_conflict std_conflict_geometry=${std_conflict_geom:-none} std_conflict_detect_ms=${std_conflict_ms:-timeout}"
+echo "std_conflict_cancel_at=${std_cancel_btn_x:-0},${std_cancel_btn_y:-0} std_conflict_continue_at=${std_continue_btn_x:-0},${std_continue_btn_y:-0} accents=${std_acc_l:-0},${std_acc_r:-0}"
+echo "std_conflict_close_wait_ms=${std_conflict_close_ms:-timeout} std_conflict_reject_restored_pixels=${std_conflict_reject_restored:-0}"
+echo "std_conflict_reject_dialog_open=$std_conflict_dialog_open config_after_conflict_cancel=${config_after_conflict_cancel:-unknown}"
+
+# (b) Record Ctrl+C again and click Continue: the conflict is accepted, the
+# button shows Ctrl+C and Apply becomes enabled; Apply then writes the
+# shortcut into kglobalshortcutsrc and registers it in kglobalaccel.
+xdotool mousemove 1500 500 2>>"$XDOTOOL_LOG" || true
+sleep 0.4
+wins_before=$(plasmashell_windows)
+xdotool mousemove "$keyseq_x" "$keyseq_y" click 1 2>>"$XDOTOOL_LOG" || true
+sleep 1
+xdotool keydown ctrl 2>>"$XDOTOOL_LOG" || true; sleep 0.15
+xdotool key c 2>>"$XDOTOOL_LOG" || true; sleep 0.2
+xdotool keyup ctrl 2>>"$XDOTOOL_LOG" || true
+xdotool mousemove 1500 500 2>>"$XDOTOOL_LOG" || true
+std_accept_continue_x=0; std_accept_continue_y=0
+if wait_new_window "$wins_before" 10; then
+    std_accept_conflict=yes
+    std_accept_win=$NEW_WIN
+    std_accept_geom=$NEW_GEOM
+    accept_x=$NEW_X; accept_y=$NEW_Y; accept_w=$NEW_W; accept_h=$NEW_H
+    sleep 1
+    import -window root /tmp/xinm-conflict-accept-dialog.png 2>>/tmp/xinm-import.log || true
+    accept_buttons=$(conflict_buttons /tmp/xinm-conflict-accept-dialog.png "$accept_x" "$accept_y" "$accept_w" "$accept_h")
+    read -r accept_cancel_x accept_cancel_y std_accept_continue_x std_accept_continue_y accept_acc_l accept_acc_r <<<"$accept_buttons"
+    if [ "${std_accept_continue_x:-0}" -gt 0 ]; then
+        xdotool mousemove "$std_accept_continue_x" "$std_accept_continue_y" click 1 2>>"$XDOTOOL_LOG" || true
+    else
+        # Fallback: focus the dialog and activate the default button (Continue).
+        xdotool mousemove $(( accept_x + accept_w / 2 )) $(( accept_y + 24 )) click 1 2>>"$XDOTOOL_LOG" || true
+        sleep 0.3
+        xdotool key Return 2>>"$XDOTOOL_LOG" || true
+    fi
+    xdotool mousemove 1500 500 2>>"$XDOTOOL_LOG" || true
+    wait_window_gone "$std_accept_win" 8 || true
+    std_accept_close_ms=$WIN_CLOSED_MS
+fi
+sleep 1.5
+xdotool mousemove 1500 500 2>>"$XDOTOOL_LOG" || true
+import -window root "$CONFLICT_ACCEPTED_SHOT" 2>>/tmp/xinm-import.log || true
+crop_region "$CONFLICT_ACCEPTED_SHOT" "$CONFLICT_ACCEPTED_CROP" "$X" "$Y" "$WIDTH" "$HEIGHT"
+conflict_accepted_row=$(diff_region "$SHORTCUTS_SHOT" "$CONFLICT_ACCEPTED_SHOT" \
+    $(( X + WIDTH * 130 / 720 )) $(( Y + HEIGHT * 62 / 540 )) \
+    $(( WIDTH * 190 / 720 )) $(( HEIGHT * 38 / 540 )))
+conflict_accepted_apply=$(diff_region "$SHORTCUTS_SHOT" "$CONFLICT_ACCEPTED_SHOT" \
+    $(( X + WIDTH * 540 / 720 )) $(( Y + HEIGHT * 505 / 540 )) \
+    $(( WIDTH * 90 / 720 )) $(( HEIGHT * 33 / 540 )))
+config_after_conflict_accepted=$(activate_shortcut_config)
+conflict_accepted_dialog_open=$([ -n "$(dialog_window)" ] && echo yes || echo no)
+echo "std_accept_conflict=$std_accept_conflict std_accept_geometry=${std_accept_geom:-none} std_accept_continue_at=${std_accept_continue_x:-0},${std_accept_continue_y:-0} accents=${accept_acc_l:-0},${accept_acc_r:-0}"
+echo "std_accept_close_wait_ms=${std_accept_close_ms:-timeout} conflict_accepted_row_changed_pixels=${conflict_accepted_row:-0} conflict_accepted_apply_changed_pixels=${conflict_accepted_apply:-0}"
+echo "conflict_accepted_dialog_open=$conflict_accepted_dialog_open config_after_conflict_accepted=${config_after_conflict_accepted:-unknown}"
+
+xdotool mousemove "$apply_x" "$apply_y" click 1 2>>"$XDOTOOL_LOG" || true
+wait_shortcut_change "$shortcut_after_clear" 12 || true
+conflict_apply_ms=$SHORTCUT_MS
+shortcut_after_conflict_apply=$SHORTCUT_VAL
+echo "conflict_apply_wait_ms=${conflict_apply_ms:-timeout}"
+echo "shortcut_config_after_conflict_apply=${shortcut_after_conflict_apply:-unknown}"
+sleep 1
+xdotool mousemove 1500 500 2>>"$XDOTOOL_LOG" || true
+conflict_apply_dialog_open=$([ -n "$(dialog_window)" ] && echo yes || echo no)
+kga_infos_conflict=$(gdbus call --session --dest org.kde.kglobalaccel --object-path /component/plasmashell \
+    --method org.kde.kglobalaccel.Component.allShortcutInfos 2>/dev/null || true)
+printf '%s\n' "$kga_infos_conflict" > /tmp/xinm-kga-applet-conflict.txt
+kga_after_conflict_apply=$(kga_applet_summary /tmp/xinm-kga-applet-conflict.txt)
+echo "conflict_apply_dialog_open=$conflict_apply_dialog_open"
+echo "kglobalaccel_after_conflict_apply=${kga_after_conflict_apply:-none}"
+
+# Clear the Ctrl+C shortcut again so the dialog and config return to baseline.
+conflict_clear_pos=$(find_clear_button "$CONFLICT_ACCEPTED_SHOT" "$X" "$Y" "$WIDTH" "$HEIGHT")
+read -r conflict_clear_x conflict_clear_y <<<"$conflict_clear_pos"
+echo "conflict_clear_button_at=${conflict_clear_x:-0},${conflict_clear_y:-0}"
+CONFLICT_CLEARED=/tmp/xinm-tray-settings-conflict-cleared.png
+if [ "${conflict_clear_x:-0}" -gt 0 ]; then
+    xdotool mousemove "$conflict_clear_x" "$conflict_clear_y" click 1 2>>"$XDOTOOL_LOG" || true
+    sleep 1
+    import -window root "$CONFLICT_CLEARED" 2>>/tmp/xinm-import.log || true
+    conflict_cleared_diff=$(diff_region "$CONFLICT_ACCEPTED_SHOT" "$CONFLICT_CLEARED" \
+        $(( X + WIDTH * 130 / 720 )) $(( Y + HEIGHT * 62 / 540 )) \
+        $(( WIDTH * 250 / 720 )) $(( HEIGHT * 38 / 540 )))
+    xdotool mousemove "$apply_x" "$apply_y" click 1 2>>"$XDOTOOL_LOG" || true
+    wait_shortcut_change "$shortcut_after_conflict_apply" 12 || true
+    conflict_clear_wait_ms=$SHORTCUT_MS
+    shortcut_after_conflict_clear=$SHORTCUT_VAL
+fi
+echo "conflict_cleared_row_changed_pixels=${conflict_cleared_diff:-0}"
+echo "conflict_clear_wait_ms=${conflict_clear_wait_ms:-timeout}"
+echo "shortcut_config_after_conflict_clear=${shortcut_after_conflict_clear:-unknown}"
+sleep 1
+xdotool mousemove 1500 500 2>>"$XDOTOOL_LOG" || true
+import -window root "$POLL" 2>>/tmp/xinm-import.log || true
+conflict_page_restored=$(dialog_diff "$SHORTCUTS_SHOT" "$POLL")
+kga_infos_conflict_clear=$(gdbus call --session --dest org.kde.kglobalaccel --object-path /component/plasmashell \
+    --method org.kde.kglobalaccel.Component.allShortcutInfos 2>/dev/null || true)
+printf '%s\n' "$kga_infos_conflict_clear" > /tmp/xinm-kga-applet-conflict-after-clear.txt
+kga_after_conflict_clear=$(kga_applet_summary /tmp/xinm-kga-applet-conflict-after-clear.txt)
+echo "conflict_page_restored_pixels=${conflict_page_restored:-0}"
+echo "kglobalaccel_after_conflict_clear=${kga_after_conflict_clear:-none}"
+
+# (c) Record Ctrl+F12 (already registered globally as plasmashell's Show
+# Desktop action) and click Cancel in the "Found Conflict" dialog: the global
+# shortcut must stay untouched and the settings UI must return to baseline.
+xdotool mousemove 1500 500 2>>"$XDOTOOL_LOG" || true
+sleep 0.4
+wins_before=$(plasmashell_windows)
+xdotool mousemove "$keyseq_x" "$keyseq_y" click 1 2>>"$XDOTOOL_LOG" || true
+sleep 1
+xdotool keydown ctrl 2>>"$XDOTOOL_LOG" || true; sleep 0.15
+xdotool key F12 2>>"$XDOTOOL_LOG" || true; sleep 0.2
+xdotool keyup ctrl 2>>"$XDOTOOL_LOG" || true
+xdotool mousemove 1500 500 2>>"$XDOTOOL_LOG" || true
+global_cancel_x=0; global_cancel_y=0
+if wait_new_window "$wins_before" 10; then
+    global_conflict=yes
+    global_conflict_win=$NEW_WIN
+    global_conflict_geom=$NEW_GEOM
+    global_conflict_ms=$NEW_MS
+    glob_x=$NEW_X; glob_y=$NEW_Y; glob_w=$NEW_W; glob_h=$NEW_H
+    sleep 1
+    import -window root "$CONFLICT_GLOBAL_SHOT" 2>>/tmp/xinm-import.log || true
+    crop_region "$CONFLICT_GLOBAL_SHOT" "$CONFLICT_GLOBAL_CROP" "$glob_x" "$glob_y" "$glob_w" "$glob_h"
+    glob_buttons=$(conflict_buttons "$CONFLICT_GLOBAL_SHOT" "$glob_x" "$glob_y" "$glob_w" "$glob_h")
+    read -r global_cancel_x global_cancel_y global_continue_x global_continue_y glob_acc_l glob_acc_r <<<"$glob_buttons"
+    if [ "${global_cancel_x:-0}" -gt 0 ]; then
+        xdotool mousemove "$global_cancel_x" "$global_cancel_y" click 1 2>>"$XDOTOOL_LOG" || true
+    else
+        xdotool mousemove $(( glob_x + glob_w / 2 )) $(( glob_y + 24 )) click 1 2>>"$XDOTOOL_LOG" || true
+        sleep 0.3
+        xdotool key Escape 2>>"$XDOTOOL_LOG" || true
+    fi
+    xdotool mousemove 1500 500 2>>"$XDOTOOL_LOG" || true
+    wait_window_gone "$global_conflict_win" 8 || true
+    global_conflict_close_ms=$WIN_CLOSED_MS
+fi
+sleep 1
+xdotool mousemove 1500 500 2>>"$XDOTOOL_LOG" || true
+import -window root "$POLL" 2>>/tmp/xinm-import.log || true
+global_conflict_restored=$(dialog_diff "$SHORTCUTS_SHOT" "$POLL")
+config_after_global_cancel=$(activate_shortcut_config)
+kga_infos_global=$(gdbus call --session --dest org.kde.kglobalaccel --object-path /component/plasmashell \
+    --method org.kde.kglobalaccel.Component.allShortcutInfos 2>/dev/null || true)
+printf '%s\n' "$kga_infos_global" > /tmp/xinm-kga-applet-global-cancel.txt
+kga_after_global_cancel=$(kga_applet_summary /tmp/xinm-kga-applet-global-cancel.txt)
+global_conflict_dialog_open=$([ -n "$(dialog_window)" ] && echo yes || echo no)
+echo "global_conflict=$global_conflict global_conflict_geometry=${global_conflict_geom:-none} global_conflict_detect_ms=${global_conflict_ms:-timeout}"
+echo "global_conflict_cancel_at=${global_cancel_x:-0},${global_cancel_y:-0} global_conflict_continue_at=${global_continue_x:-0},${global_continue_y:-0} accents=${glob_acc_l:-0},${glob_acc_r:-0}"
+echo "global_conflict_close_wait_ms=${global_conflict_close_ms:-timeout} global_conflict_restored_pixels=${global_conflict_restored:-0}"
+echo "global_conflict_dialog_open=$global_conflict_dialog_open config_after_global_cancel=${config_after_global_cancel:-unknown} kglobalaccel_after_global_cancel=${kga_after_global_cancel:-none}"
 # ------------------------------------------------------------- About page --
 xdotool mousemove "$side_x" "$about_y" click 1 2>>"$XDOTOOL_LOG" || true
 wait_page_switch "$SHORTCUTS_SHOT" 1500
@@ -1124,6 +1508,29 @@ case "${kga_after_apply:-}" in *"ctrl_alt_k=yes"*) ;; *) fail="$fail shortcut-no
 [ "${shortcut_cleared_diff:-0}" -lt 100 ] && fail="$fail shortcut-not-cleared"
 case "${shortcut_after_clear:-}" in *"Ctrl+Alt+K"*|"") fail="$fail shortcut-not-reverted" ;; esac
 case "${kga_after_clear:-}" in *"ctrl_alt_k=yes"*) fail="$fail shortcut-not-released-by-kglobalaccel" ;; esac
+[ "$std_conflict" != yes ] && fail="$fail std-conflict-dialog-missing"
+[ "${std_cancel_btn_x:-0}" -le 0 ] && fail="$fail std-conflict-buttons-not-found"
+[ -z "${std_conflict_close_ms:-}" ] && fail="$fail std-conflict-dialog-not-dismissed"
+[ "${std_conflict_reject_restored:-0}" -gt 50 ] && fail="$fail std-conflict-reject-not-restored"
+case "${config_after_conflict_cancel:-}" in unset|*=none) ;; *) fail="$fail std-conflict-reject-changed-config" ;; esac
+[ "$std_accept_conflict" != yes ] && fail="$fail std-conflict-not-shown-again"
+[ "${std_accept_continue_x:-0}" -le 0 ] && fail="$fail std-conflict-continue-not-found"
+[ -z "${std_accept_close_ms:-}" ] && fail="$fail std-conflict-not-accepted"
+[ "${conflict_accepted_row:-0}" -lt 100 ] && fail="$fail conflict-accepted-not-recorded"
+[ "${conflict_accepted_apply:-0}" -lt 20 ] && fail="$fail apply-not-enabled-after-conflict-accept"
+case "${config_after_conflict_accepted:-}" in unset|*=none) ;; *) fail="$fail conflict-accepted-saved-before-apply" ;; esac
+case "${shortcut_after_conflict_apply:-}" in *"Ctrl+C"*) ;; *) fail="$fail conflict-shortcut-not-saved" ;; esac
+case "${kga_after_conflict_apply:-}" in *"ctrl_c=yes"*) ;; *) fail="$fail conflict-shortcut-not-registered" ;; esac
+[ "${conflict_cleared_diff:-0}" -lt 100 ] && fail="$fail conflict-shortcut-not-cleared"
+case "${shortcut_after_conflict_clear:-}" in *"Ctrl+C"*|""|unset) fail="$fail conflict-shortcut-not-reverted" ;; esac
+case "${kga_after_conflict_clear:-}" in *"ctrl_c=yes"*) fail="$fail conflict-shortcut-not-released" ;; esac
+[ "${conflict_page_restored:-0}" -gt 50 ] && fail="$fail conflict-page-not-restored"
+[ "$global_conflict" != yes ] && fail="$fail global-conflict-dialog-missing"
+[ "${global_cancel_x:-0}" -le 0 ] && fail="$fail global-conflict-buttons-not-found"
+[ -z "${global_conflict_close_ms:-}" ] && fail="$fail global-conflict-dialog-not-dismissed"
+[ "${global_conflict_restored:-0}" -gt 50 ] && fail="$fail global-conflict-reject-not-restored"
+case "${config_after_global_cancel:-}" in unset|*=none) ;; *) fail="$fail global-conflict-reject-changed-config" ;; esac
+case "${kga_after_global_cancel:-}" in *"ctrl_alt_k=yes"*|*"ctrl_c=yes"*) fail="$fail global-conflict-reject-changed-kglobalaccel" ;; esac
 [ "$reopen1_ok" != yes ] && fail="$fail ok-reopen-failed"
 [ "${reopened_general:-0}" -gt 3000 ] && fail="$fail reopen-general-mismatch"
 [ -z "${reopen1_ms:-}" ] && [ "$reopen1_ok" = yes ] && fail="$fail reopen-entries-page-timeout"

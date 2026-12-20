@@ -420,6 +420,21 @@ clicking OK must both close the dialog (no "Apply Settings?" prompt, because
 the panel; reopening, unticking and clicking OK must write the key back out
 and restore the panel and the whole desktop to the baseline (dialog region of
 the reopened General and Entries pages is compared against the first pass);
+after returning to the baseline it exercises the two shortcut conflict prompts:
+recording `Ctrl+C` opens the frameless 602x90 `KMessageDialog` saying the
+combination is also used for the standard action "Copy"; the prompt has no
+caption, so the script locates it as the new visible window of the plasmashell
+process (`xdotool search --onlyvisible --pid`), scans the bottom button band of
+a root screenshot for the Continue/Cancel blocks and clicks Cancel - the
+prompt must close while the button row, Apply sensitivity, the settings dialog
+and `kglobalshortcutsrc` stay at baseline; recording `Ctrl+C` again and
+clicking Continue must update the row to `Ctrl+C`, enable Apply, and Apply
+must write `activate widget 6=Ctrl+C` and register key `67108931`
+(`Qt::CTRL | Qt::Key_C`) in kglobalaccel, with clear + Apply restoring `none`,
+`keys=[0]` and the baseline page; finally recording `Ctrl+F12` opens the
+"Found Conflict" prompt for plasmashell's own "Show Desktop" action and
+Cancel must leave `activate widget 6=none` and kglobalaccel `keys=[0]`
+untouched;
 `scripts/notifications-test.sh` checks that `org.freedesktop.Notifications` is
 answered by Plasma, then sends a toast with `notify-send` and verifies it by
 pixel bounding box, because the applet can be present yet fail to host the
