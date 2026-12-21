@@ -80,6 +80,22 @@
 #      context; releasing Ctrl+Alt emits globalShortcutPressed for the applet
 #      action. Clearing + Apply removes the registration and the release no
 #      longer triggers.
+#  16. global conflict acceptance (reassign): recording Ctrl+F12 again and
+#      clicking Continue in the "Found Conflict" dialog makes
+#      KeySequenceHelper::updateKeySequence() call
+#      KGlobalAccel::stealShortcutSystemwide(Ctrl+F12) before Apply: the
+#      active key is stripped from plasmashell's "show dashboard" action
+#      (kglobalshortcutsrc "show dashboard=none,Ctrl+F12,Show Desktop",
+#      kglobalaccel keys=[]), the dialog shows Ctrl+F12 and enables Apply.
+#      Apply writes "activate widget 6=Ctrl+F12" and registers 83886139; a
+#      real Ctrl+F12 press fires only the applet action (the show dashboard
+#      action no longer triggers). Clearing + Apply returns the applet to
+#      none and leaves Ctrl+F12 dead until the test restores "show dashboard"
+#      through org.kde.KGlobalAccel.setForeignShortcutKeys; real presses
+#      then fire Show Desktop again and not the applet (the checkable
+#      dashboard QAction toggles showingDesktop, so the script presses twice
+#      to leave the desktop in its original state), leaving the stock
+#      mapping for the session's system-shortcuts pass.
 #
 # usage: tray-settings-dialog-test.sh SHOT_DIR [SCREENSHOT]
 set -uo pipefail
@@ -110,6 +126,8 @@ CONFLICT_GLOBAL_SHOT="$SHOT_DIR/xinm-plasma-tray-settings-shortcut-conflict-glob
 CONFLICT_GLOBAL_CROP="$SHOT_DIR/xinm-plasma-tray-settings-shortcut-conflict-global-crop.png"
 CONFLICT_ACCEPTED_SHOT="$SHOT_DIR/xinm-plasma-tray-settings-shortcut-conflict-accepted.png"
 CONFLICT_ACCEPTED_CROP="$SHOT_DIR/xinm-plasma-tray-settings-shortcut-conflict-accepted-crop.png"
+GLOBAL_ACCEPT_SHOT="$SHOT_DIR/xinm-plasma-tray-settings-shortcut-conflict-global-accepted.png"
+GLOBAL_ACCEPT_CROP="$SHOT_DIR/xinm-plasma-tray-settings-shortcut-conflict-global-accepted-crop.png"
 LICENSE_SHOT="$SHOT_DIR/xinm-plasma-tray-settings-about-license.png"
 LICENSE_CROP="$SHOT_DIR/xinm-plasma-tray-settings-about-license-crop.png"
 LICENSE_SCROLLED_SHOT="$SHOT_DIR/xinm-plasma-tray-settings-about-license-scrolled.png"
@@ -128,6 +146,7 @@ CAPTURING_SHOT=/tmp/xinm-tray-settings-capturing.png
 CLEARED_SHOT=/tmp/xinm-tray-settings-cleared.png
 MULTIKEY_CLEARED=/tmp/xinm-tray-settings-multikey-cleared.png
 MODONLY_CLEARED=/tmp/xinm-tray-settings-modonly-cleared.png
+GLOBAL_ACCEPT_CLEARED=/tmp/xinm-tray-settings-global-accepted-cleared.png
 REOPENED_SHOT=/tmp/xinm-tray-reopened.png
 REOPENED_ENTRIES=/tmp/xinm-tray-reopened-entries.png
 REOPENED_TOGGLED=/tmp/xinm-tray-reopened-toggled.png
@@ -883,10 +902,11 @@ wait_showall_change() {
     done
 }
 
-# Active keys of the System Tray activation shortcut, read from the
-# KGlobalAccel database: [plasmashell] "activate widget <id>". Prints "unset"
-# when the action is not in the file, otherwise "<key>=<active>"; an empty or
-# "none" active shortcut is normalised to "none".
+# Active keys of a [plasmashell] global shortcut action, read from the
+# KGlobalAccel database. $1 selects the action line prefix: "activate widget "
+# for the System Tray activation shortcut, "show dashboard=" for Show
+# Desktop. Prints "unset" when no such action is in the file, otherwise
+# "<key>=<active>"; an empty or "none" active shortcut is normalised to "none".
 #
 # The value column is a KConfig string list (kconfiggroup.cpp serializeList:
 # items joined by ",", literal commas escaped as "\,") that additionally went
@@ -897,8 +917,9 @@ wait_showall_change() {
 # back therefore needs both layers, like KConfig does: first the ini value
 # unescape, then split the list on unescaped commas and unescape "\x" -> "x".
 # (Splitting the raw line on the first comma gave "Ctrl+K\" in r17a.)
-activate_shortcut_config() {
-    python3 - "$SHORTCUT_CFG" <<'PY'
+shortcut_config_active() {
+    local prefix="${1:-activate widget }"
+    python3 - "$SHORTCUT_CFG" "$prefix" <<'PY'
 import sys
 
 def ini_unescape(value):
@@ -948,6 +969,7 @@ def kconfig_list(value):
     return items
 
 path = sys.argv[1]
+action_prefix = sys.argv[2]
 try:
     lines = open(path, encoding="utf-8", errors="replace").read().splitlines()
 except OSError:
@@ -958,7 +980,7 @@ for line in lines:
     s = line.strip()
     if s.startswith("[") and s.endswith("]"):
         sec = s[1:-1]
-    elif sec == "plasmashell" and s.startswith("activate widget ") and "=" in s:
+    elif sec == "plasmashell" and s.startswith(action_prefix) and "=" in s:
         k, v = s.split("=", 1)
         active = kconfig_list(v)[0].strip()
         if active in ("", "none"):
@@ -967,6 +989,10 @@ for line in lines:
 print(";".join(entries) if entries else "unset")
 PY
 }
+# Active keys of the System Tray activation shortcut ("activate widget <id>").
+activate_shortcut_config() { shortcut_config_active "activate widget "; }
+# Active keys of ShellCorona's "show dashboard" action (Show Desktop).
+show_dashboard_config() { shortcut_config_active "show dashboard="; }
 
 # Summarise Component.allShortcutInfos output (saved to $1) for the System
 # Tray activation action. Keys travel over D-Bus as integers (Qt key codes):
@@ -975,10 +1001,12 @@ PY
 #   Ctrl+K     = Qt::CTRL|'K'                  = 67108939 (first chord)
 #   Ctrl+L     = Qt::CTRL|'L'                  = 67108940
 #   Ctrl+Alt   = Qt::CTRL|Qt::ALT|Qt::Key_Alt  = 83886115 (modifier-only)
+#   Ctrl+F12   = Qt::CTRL|Qt::Key_F12          = 83886139 (key 0x0100003b
+#                already carries bit 0x01000000, so combined = 0x0500003b)
 # Note: KGlobalShortcutInfo::operator<< serialises only key[0] of every
 # QKeySequence, so a multi-key shortcut shows its first chord here; the full
 # two-chord value is asserted in kglobalshortcutsrc.
-# Prints "activate widget <id> keys=[...] ctrl_alt_k=... ctrl_c=... ctrl_k=... mod_ctrl_alt=...".
+# Prints "activate widget <id> keys=[...] ctrl_alt_k=... ctrl_c=... ctrl_k=... mod_ctrl_alt=... ctrl_f12=...".
 kga_applet_summary() {
     python3 - "$1" <<'PY'
 import re
@@ -990,15 +1018,40 @@ except OSError:
     text = ""
 m = re.search(r"\('activate widget (\d+)',[^)]*\[([0-9, ]*)\], \[([0-9, ]*)\]\)", text)
 if not m:
-    print("none keys=[] ctrl_alt_k=no ctrl_c=no ctrl_k=no mod_ctrl_alt=no")
+    print("none keys=[] ctrl_alt_k=no ctrl_c=no ctrl_k=no mod_ctrl_alt=no ctrl_f12=no")
 else:
     cur = [int(v) for v in m.group(2).split(",") if v.strip()]
-    print("activate widget %s keys=%s ctrl_alt_k=%s ctrl_c=%s ctrl_k=%s mod_ctrl_alt=%s"
+    print("activate widget %s keys=%s ctrl_alt_k=%s ctrl_c=%s ctrl_k=%s mod_ctrl_alt=%s ctrl_f12=%s"
           % (m.group(1), cur,
              "yes" if 201326667 in cur else "no",
              "yes" if 67108931 in cur else "no",
              "yes" if 67108939 in cur else "no",
-             "yes" if 83886115 in cur else "no"))
+             "yes" if 83886115 in cur else "no",
+             "yes" if 83886139 in cur else "no"))
+PY
+}
+
+# Summarise any action of a Component.allShortcutInfos dump (saved to $1):
+# prints "<action> keys=[...] has_ctrl_f12=yes|no". KGlobalShortcutInfo is
+# serialised as (uniqueName, friendlyName, componentUnique, componentFriendly,
+# contextUnique, contextFriendly, keys, defaultKeys); the regex skips the six
+# strings and captures the current-keys and default-keys int arrays.
+kga_action_keys() {
+    python3 - "$1" "$2" <<'PY'
+import re
+import sys
+
+try:
+    text = open(sys.argv[1], encoding="utf-8", errors="replace").read()
+except OSError:
+    text = ""
+action = sys.argv[2]
+m = re.search(r"\('" + re.escape(action) + r"',[^)]*\[([0-9, ]*)\], \[([0-9, ]*)\]\)", text)
+if not m:
+    print("%s keys=[] has_ctrl_f12=no" % action)
+else:
+    cur = [int(v) for v in m.group(1).split(",") if v.strip()]
+    print("%s keys=%s has_ctrl_f12=%s" % (action, cur, "yes" if 83886139 in cur else "no"))
 PY
 }
 
@@ -1033,6 +1086,13 @@ kga_trigger_count() {
     n=$(grep -c "globalShortcutPressed.*activate widget " "$1" 2>/dev/null || true)
     echo "${n:-0}"
 }
+# Count Component.globalShortcutPressed signals of the "plasmashell" action
+# "$2" in a gdbus monitor log "$1" (fixed-string match on the signal payload).
+kga_action_trigger_count() {
+    local n
+    n=$(grep -cF "globalShortcutPressed ('plasmashell', '$2'" "$1" 2>/dev/null || true)
+    echo "${n:-0}"
+}
 
 # Poll kglobalshortcutsrc until the activation shortcut changes from $1.
 # kglobalacceld batches its config write (scheduleWriteSettings), so the file
@@ -1043,6 +1103,22 @@ wait_shortcut_change() {
         val=$(activate_shortcut_config)
         SHORTCUT_MS=$(( ticks * 250 ))
         SHORTCUT_VAL="$val"
+        [ "$val" != "$prev" ] && return 0
+        [ "$ticks" -ge $(( limit * 4 )) ] && return 1
+        sleep 0.25
+        ticks=$(( ticks + 1 ))
+    done
+}
+
+# Poll kglobalshortcutsrc until the active keys of action prefix "$1" change
+# from "$2" (e.g. "show dashboard=" while kglobalacceld flushes the steal or
+# the restore through scheduleWriteSettings). Sets WAIT_CFG_MS / WAIT_CFG_VAL.
+wait_config_change() {
+    local prefix="$1" prev="$2" limit="${3:-12}" ticks=0 val
+    while :; do
+        val=$(shortcut_config_active "$prefix")
+        WAIT_CFG_MS=$(( ticks * 250 ))
+        WAIT_CFG_VAL="$val"
         [ "$val" != "$prev" ] && return 0
         [ "$ticks" -ge $(( limit * 4 )) ] && return 1
         sleep 0.25
@@ -1868,7 +1944,199 @@ global_conflict_dialog_open=$([ -n "$(dialog_window)" ] && echo yes || echo no)
 echo "global_conflict=$global_conflict global_conflict_geometry=${global_conflict_geom:-none} global_conflict_detect_ms=${global_conflict_ms:-timeout}"
 echo "global_conflict_cancel_at=${global_cancel_x:-0},${global_cancel_y:-0} global_conflict_continue_at=${global_continue_x:-0},${global_continue_y:-0} accents=${glob_acc_l:-0},${glob_acc_r:-0}"
 echo "global_conflict_close_wait_ms=${global_conflict_close_ms:-timeout} global_conflict_restored_pixels=${global_conflict_restored:-0}"
-echo "global_conflict_dialog_open=$global_conflict_dialog_open config_after_global_cancel=${config_after_global_cancel:-unknown} kglobalaccel_after_global_cancel=${kga_after_global_cancel:-none}"
+echo "global_conflict_dialog_open=$global_conflict_dialog_open config_after_global_cancel=${config_after_global_cancel:-unknown} kglobalaccel_after_global_cancel=${kga_after_global_cancel:-unknown}"
+
+# (d) Record Ctrl+F12 again and click Continue in the "Found Conflict"
+# dialog: accepting reassigns the shortcut. KeySequenceValidator::accept()
+# -> finished(Ctrl+F12) -> KeySequenceHelper::updateKeySequence() calls
+# KGlobalAccel::stealShortcutSystemwide(Ctrl+F12) BEFORE Apply, which strips
+# Ctrl+F12 from plasmashell's "show dashboard" action through
+# setForeignShortcutKeys (KConfig: show dashboard=,Ctrl+F12,Show Desktop).
+# The main dialog then shows Ctrl+F12 and enables Apply; Apply writes
+# "activate widget 6=Ctrl+F12" and registers 83886139 in kglobalaccel.
+# A real Ctrl+F12 press now emits globalShortcutPressed for the applet
+# action only. Clearing + Apply removes the applet shortcut (Ctrl+F12 is
+# then dead: nothing triggers). Finally the test gives "show dashboard" its
+# Ctrl+F12 back through org.kde.KGlobalAccel.setForeignShortcutKeys and
+# proves with another real press that Show Desktop responds again, so the
+# later system-shortcuts pass still sees the stock mapping.
+show_dash_before=$(show_dashboard_config)
+gdbus call --session --dest org.kde.kglobalaccel --object-path /component/plasmashell \
+    --method org.kde.kglobalaccel.Component.allShortcutInfos > /tmp/xinm-kga-applet-global-baseline.txt 2>&1 || true
+kga_dash_before=$(kga_action_keys /tmp/xinm-kga-applet-global-baseline.txt "show dashboard")
+echo "show_dashboard_config_before=${show_dash_before:-unknown} kglobalaccel_show_dashboard_before=${kga_dash_before:-unknown}"
+
+global_accept=no; ga_win=""; ga_geom=""; ga_close_ms=""; ga_ms=""
+ga_cancel_x=0; ga_cancel_y=0; ga_continue_x=0; ga_continue_y=0
+global_accept_row=""; global_accept_apply=""
+global_accept_steal_ms=""; show_dash_after_accept=""
+ga_kga_preapply=""; ga_dash_preapply=""
+ga_apply_ms=""; shortcut_after_global_accept=""
+ga_kga_after=""; ga_dash_after_apply=""; show_dash_after_apply=""
+ga_triggers=""; ga_dash_triggers=""
+ga_clear_x=0; ga_clear_y=0; ga_cleared_diff=""; ga_clear_ms=""
+shortcut_after_global_accept_clear=""; ga_page_restored=""; ga_kga_after_clear=""
+ga_cleared_triggers=""; ga_cleared_dash_triggers=""
+ga_restore_ms=""; show_dash_after_restore=""; ga_kga_dash_after_restore=""
+ga_kga_applet_after_restore=""; ga_restore_applet_triggers=""; ga_restore_dash_triggers=""
+
+xdotool mousemove 1500 500 2>>"$XDOTOOL_LOG" || true
+sleep 0.4
+ga_wins_before=$(plasmashell_windows)
+xdotool mousemove "$keyseq_x" "$keyseq_y" click 1 2>>"$XDOTOOL_LOG" || true
+sleep 1
+xdotool keydown ctrl 2>>"$XDOTOOL_LOG" || true; sleep 0.15
+xdotool key F12 2>>"$XDOTOOL_LOG" || true; sleep 0.2
+xdotool keyup ctrl 2>>"$XDOTOOL_LOG" || true
+xdotool mousemove 1500 500 2>>"$XDOTOOL_LOG" || true
+if wait_new_window "$ga_wins_before" 10; then
+    global_accept=yes
+    ga_win=$NEW_WIN
+    ga_geom=$NEW_GEOM
+    ga_ms=$NEW_MS
+    ga_x=$NEW_X; ga_y=$NEW_Y; ga_w=$NEW_W; ga_h=$NEW_H
+    sleep 1
+    import -window root /tmp/xinm-conflict-global-accept-dialog.png 2>>/tmp/xinm-import.log || true
+    ga_buttons=$(conflict_buttons /tmp/xinm-conflict-global-accept-dialog.png "$ga_x" "$ga_y" "$ga_w" "$ga_h")
+    read -r ga_cancel_x ga_cancel_y ga_continue_x ga_continue_y ga_acc_l ga_acc_r <<<"$ga_buttons"
+    if [ "${ga_continue_x:-0}" -gt 0 ]; then
+        xdotool mousemove "$ga_continue_x" "$ga_continue_y" click 1 2>>"$XDOTOOL_LOG" || true
+    else
+        # Fallback: focus the dialog and activate the default button (Continue).
+        xdotool mousemove $(( ga_x + ga_w / 2 )) $(( ga_y + 24 )) click 1 2>>"$XDOTOOL_LOG" || true
+        sleep 0.3
+        xdotool key Return 2>>"$XDOTOOL_LOG" || true
+    fi
+    xdotool mousemove 1500 500 2>>"$XDOTOOL_LOG" || true
+    wait_window_gone "$ga_win" 8 || true
+    ga_close_ms=$WIN_CLOSED_MS
+fi
+sleep 1.5
+xdotool mousemove 1500 500 2>>"$XDOTOOL_LOG" || true
+import -window root "$GLOBAL_ACCEPT_SHOT" 2>>/tmp/xinm-import.log || true
+crop_dialog "$GLOBAL_ACCEPT_SHOT" "$GLOBAL_ACCEPT_CROP"
+global_accept_row=$(diff_region "$SHORTCUTS_SHOT" "$GLOBAL_ACCEPT_SHOT" \
+    $(( X + WIDTH * 130 / 720 )) $(( Y + HEIGHT * 62 / 540 )) \
+    $(( WIDTH * 190 / 720 )) $(( HEIGHT * 38 / 540 )))
+global_accept_apply=$(diff_region "$SHORTCUTS_SHOT" "$GLOBAL_ACCEPT_SHOT" \
+    $(( X + WIDTH * 540 / 720 )) $(( Y + HEIGHT * 505 / 540 )) \
+    $(( WIDTH * 90 / 720 )) $(( HEIGHT * 33 / 540 )))
+config_after_global_accept=$(activate_shortcut_config)
+ga_dialog_open=$([ -n "$(dialog_window)" ] && echo yes || echo no)
+wait_config_change "show dashboard=" "$show_dash_before" 12 || true
+global_accept_steal_ms=$WAIT_CFG_MS
+show_dash_after_accept=$WAIT_CFG_VAL
+gdbus call --session --dest org.kde.kglobalaccel --object-path /component/plasmashell \
+    --method org.kde.kglobalaccel.Component.allShortcutInfos > /tmp/xinm-kga-applet-global-accept-preapply.txt 2>&1 || true
+ga_kga_preapply=$(kga_applet_summary /tmp/xinm-kga-applet-global-accept-preapply.txt)
+ga_dash_preapply=$(kga_action_keys /tmp/xinm-kga-applet-global-accept-preapply.txt "show dashboard")
+echo "global_accept_conflict=$global_accept global_accept_geometry=${ga_geom:-none} global_accept_detect_ms=${ga_ms:-timeout}"
+echo "global_accept_cancel_at=${ga_cancel_x:-0},${ga_cancel_y:-0} global_accept_continue_at=${ga_continue_x:-0},${ga_continue_y:-0} accents=${ga_acc_l:-0},${ga_acc_r:-0}"
+echo "global_accept_close_wait_ms=${ga_close_ms:-timeout} global_accept_row_changed_pixels=${global_accept_row:-0} global_accept_apply_changed_pixels=${global_accept_apply:-0}"
+echo "global_accept_dialog_open=$ga_dialog_open config_after_global_accept=${config_after_global_accept:-unknown}"
+echo "global_accept_steal_wait_ms=${global_accept_steal_ms:-timeout} show_dashboard_config_after_accept=${show_dash_after_accept:-unknown}"
+echo "kglobalaccel_after_global_accept_preapply=${ga_kga_preapply:-none} kglobalaccel_show_dashboard_after_accept=${ga_dash_preapply:-none}"
+
+# Apply: activate widget 6 becomes Ctrl+F12 (83886139); Show Desktop stays
+# without a shortcut.
+xdotool mousemove "$apply_x" "$apply_y" click 1 2>>"$XDOTOOL_LOG" || true
+wait_shortcut_change "$config_after_global_accept" 12 || true
+ga_apply_ms=$SHORTCUT_MS
+shortcut_after_global_accept=$SHORTCUT_VAL
+echo "global_accept_apply_wait_ms=${ga_apply_ms:-timeout}"
+echo "shortcut_config_after_global_accept=${shortcut_after_global_accept:-unknown}"
+sleep 1
+xdotool mousemove 1500 500 2>>"$XDOTOOL_LOG" || true
+ga_apply_dialog_open=$([ -n "$(dialog_window)" ] && echo yes || echo no)
+gdbus call --session --dest org.kde.kglobalaccel --object-path /component/plasmashell \
+    --method org.kde.kglobalaccel.Component.allShortcutInfos > /tmp/xinm-kga-applet-global-accept.txt 2>&1 || true
+ga_kga_after=$(kga_applet_summary /tmp/xinm-kga-applet-global-accept.txt)
+ga_dash_after_apply=$(kga_action_keys /tmp/xinm-kga-applet-global-accept.txt "show dashboard")
+show_dash_after_apply=$(show_dashboard_config)
+echo "global_accept_apply_dialog_open=$ga_apply_dialog_open"
+echo "kglobalaccel_after_global_accept=${ga_kga_after:-none}"
+echo "kglobalaccel_show_dashboard_after_apply=${ga_dash_after_apply:-none} show_dashboard_config_after_apply=${show_dash_after_apply:-unknown}"
+
+# Real Ctrl+F12 press: only the applet action may fire.
+kga_monitor_start /tmp/xinm-kga-mon-global-accept.log
+xdotool key --clearmodifiers ctrl+F12 2>>"$XDOTOOL_LOG" || true
+sleep 1.5
+kga_monitor_stop
+ga_triggers=$(kga_trigger_count /tmp/xinm-kga-mon-global-accept.log)
+ga_dash_triggers=$(kga_action_trigger_count /tmp/xinm-kga-mon-global-accept.log "show dashboard")
+echo "global_accept_triggers=$ga_triggers global_accept_show_dashboard_triggers=$ga_dash_triggers"
+
+# Clear + Apply: activate widget 6 returns to none; Ctrl+F12 is dead until
+# Show Desktop is restored.
+ga_clear_pos=$(find_clear_button "$GLOBAL_ACCEPT_SHOT" "$X" "$Y" "$WIDTH" "$HEIGHT")
+read -r ga_clear_x ga_clear_y <<<"$ga_clear_pos"
+echo "global_accept_clear_button_at=${ga_clear_x:-0},${ga_clear_y:-0}"
+if [ "${ga_clear_x:-0}" -gt 0 ]; then
+    xdotool mousemove "$ga_clear_x" "$ga_clear_y" click 1 2>>"$XDOTOOL_LOG" || true
+    sleep 1
+    import -window root "$GLOBAL_ACCEPT_CLEARED" 2>>/tmp/xinm-import.log || true
+    ga_cleared_diff=$(diff_region "$GLOBAL_ACCEPT_SHOT" "$GLOBAL_ACCEPT_CLEARED" \
+        $(( X + WIDTH * 130 / 720 )) $(( Y + HEIGHT * 62 / 540 )) \
+        $(( WIDTH * 250 / 720 )) $(( HEIGHT * 38 / 540 )))
+    xdotool mousemove "$apply_x" "$apply_y" click 1 2>>"$XDOTOOL_LOG" || true
+    wait_shortcut_change "$shortcut_after_global_accept" 12 || true
+    ga_clear_ms=$SHORTCUT_MS
+    shortcut_after_global_accept_clear=$SHORTCUT_VAL
+fi
+echo "global_accept_cleared_row_changed_pixels=${ga_cleared_diff:-0}"
+echo "global_accept_clear_wait_ms=${ga_clear_ms:-timeout}"
+echo "shortcut_config_after_global_accept_clear=${shortcut_after_global_accept_clear:-unknown}"
+sleep 1
+xdotool mousemove 1500 500 2>>"$XDOTOOL_LOG" || true
+import -window root "$POLL" 2>>/tmp/xinm-import.log || true
+ga_page_restored=$(dialog_diff "$SHORTCUTS_SHOT" "$POLL")
+gdbus call --session --dest org.kde.kglobalaccel --object-path /component/plasmashell \
+    --method org.kde.kglobalaccel.Component.allShortcutInfos > /tmp/xinm-kga-applet-global-accept-after-clear.txt 2>&1 || true
+ga_kga_after_clear=$(kga_applet_summary /tmp/xinm-kga-applet-global-accept-after-clear.txt)
+show_dash_after_clear=$(show_dashboard_config)
+echo "global_accept_page_restored_pixels=${ga_page_restored:-0}"
+echo "kglobalaccel_after_global_accept_clear=${ga_kga_after_clear:-none} show_dashboard_config_after_clear=${show_dash_after_clear:-unknown}"
+kga_monitor_start /tmp/xinm-kga-mon-global-cleared.log
+xdotool key --clearmodifiers ctrl+F12 2>>"$XDOTOOL_LOG" || true
+sleep 1.5
+kga_monitor_stop
+ga_cleared_triggers=$(kga_trigger_count /tmp/xinm-kga-mon-global-cleared.log)
+ga_cleared_dash_triggers=$(kga_action_trigger_count /tmp/xinm-kga-mon-global-cleared.log "show dashboard")
+echo "global_accept_cleared_triggers=$ga_cleared_triggers global_accept_cleared_show_dashboard_triggers=$ga_cleared_dash_triggers"
+
+# Give "show dashboard" its stock Ctrl+F12 back (what the user would do in
+# System Settings > Shortcuts): setForeignShortcutKeys writes the active key
+# and kglobalacceld flushes kglobalshortcutsrc; a real press must fire the
+# Show Desktop action again and no longer the applet action.
+gdbus call --session --dest org.kde.kglobalaccel --object-path /kglobalaccel \
+    --method org.kde.KGlobalAccel.setForeignShortcutKeys \
+    "['plasmashell', 'show dashboard', 'plasmashell', 'Show Desktop']" \
+    "[([83886139, 0, 0, 0],)]" > /tmp/xinm-kga-global-restore-call.txt 2>&1 || true
+wait_config_change "show dashboard=" "$show_dash_after_clear" 12 || true
+ga_restore_ms=$WAIT_CFG_MS
+show_dash_after_restore=$WAIT_CFG_VAL
+sleep 1
+gdbus call --session --dest org.kde.kglobalaccel --object-path /component/plasmashell \
+    --method org.kde.kglobalaccel.Component.allShortcutInfos > /tmp/xinm-kga-applet-global-restore.txt 2>&1 || true
+ga_kga_dash_after_restore=$(kga_action_keys /tmp/xinm-kga-applet-global-restore.txt "show dashboard")
+ga_kga_applet_after_restore=$(kga_applet_summary /tmp/xinm-kga-applet-global-restore.txt)
+echo "show_dashboard_restore_wait_ms=${ga_restore_ms:-timeout} show_dashboard_config_after_restore=${show_dash_after_restore:-unknown}"
+echo "kglobalaccel_show_dashboard_after_restore=${ga_kga_dash_after_restore:-none} kglobalaccel_applet_after_restore=${ga_kga_applet_after_restore:-none}"
+# A real press now fires the Show Desktop action again (and not the applet
+# action). "show dashboard" is a checkable QAction connected to
+# ShellCorona::setDashboardShown(bool), so every trigger toggles
+# KWindowSystem::showingDesktop(): press twice to leave the desktop in its
+# original non-showing state (the later system-shortcuts pass then observes
+# _NET_SHOWING_DESKTOP data=[1, 0, 0, 0, 0] again).
+kga_monitor_start /tmp/xinm-kga-mon-global-restore.log
+xdotool key --clearmodifiers ctrl+F12 2>>"$XDOTOOL_LOG" || true
+sleep 1.5
+xdotool key --clearmodifiers ctrl+F12 2>>"$XDOTOOL_LOG" || true
+sleep 1.5
+kga_monitor_stop
+ga_restore_applet_triggers=$(kga_trigger_count /tmp/xinm-kga-mon-global-restore.log)
+ga_restore_dash_triggers=$(kga_action_trigger_count /tmp/xinm-kga-mon-global-restore.log "show dashboard")
+echo "global_accept_restore_applet_triggers=$ga_restore_applet_triggers global_accept_restore_show_dashboard_triggers=$ga_restore_dash_triggers"
 # ------------------------------------------------------------- About page --
 xdotool mousemove "$side_x" "$about_y" click 1 2>>"$XDOTOOL_LOG" || true
 wait_page_switch "$SHORTCUTS_SHOT" 1500
@@ -2352,6 +2620,30 @@ case "${kga_after_conflict_clear:-}" in *"ctrl_c=yes"*) fail="$fail conflict-sho
 [ "${global_conflict_restored:-0}" -gt 50 ] && fail="$fail global-conflict-reject-not-restored"
 case "${config_after_global_cancel:-}" in unset|*=none) ;; *) fail="$fail global-conflict-reject-changed-config" ;; esac
 case "${kga_after_global_cancel:-}" in *"ctrl_alt_k=yes"*|*"ctrl_c=yes"*) fail="$fail global-conflict-reject-changed-kglobalaccel" ;; esac
+[ "$global_accept" != yes ] && fail="$fail global-accept-dialog-missing"
+[ "${ga_continue_x:-0}" -le 0 ] && fail="$fail global-accept-continue-not-found"
+[ -z "${ga_close_ms:-}" ] && fail="$fail global-accept-not-accepted"
+[ "${global_accept_row:-0}" -lt 100 ] && fail="$fail global-accept-not-recorded"
+[ "${global_accept_apply:-0}" -lt 20 ] && fail="$fail global-accept-apply-not-enabled"
+case "${config_after_global_accept:-}" in unset|*=none) ;; *) fail="$fail global-accept-saved-before-apply" ;; esac
+case "${show_dash_after_accept:-}" in "show dashboard=none"|unset) ;; *) fail="$fail global-accept-steal-not-saved" ;; esac
+case "${ga_dash_preapply:-}" in *"has_ctrl_f12=no"*) ;; *) fail="$fail global-accept-steal-not-live" ;; esac
+case "${shortcut_after_global_accept:-}" in *"=Ctrl+F12"*) ;; *) fail="$fail global-accept-shortcut-not-saved" ;; esac
+case "${ga_kga_after:-}" in *"ctrl_f12=yes"*) ;; *) fail="$fail global-accept-shortcut-not-registered" ;; esac
+case "${ga_dash_after_apply:-}" in *"has_ctrl_f12=no"*) ;; *) fail="$fail global-accept-show-dashboard-still-active" ;; esac
+[ "${ga_triggers:-0}" -lt 1 ] && fail="$fail global-accept-not-triggered"
+[ "${ga_dash_triggers:-0}" -ne 0 ] && fail="$fail global-accept-show-dashboard-also-triggered"
+[ "${ga_cleared_diff:-0}" -lt 100 ] && fail="$fail global-accept-shortcut-not-cleared"
+case "${shortcut_after_global_accept_clear:-}" in *"Ctrl+F12"*|""|unset) fail="$fail global-accept-not-reverted" ;; esac
+case "${ga_kga_after_clear:-}" in *"ctrl_f12=yes"*) fail="$fail global-accept-not-released" ;; esac
+[ "${ga_page_restored:-0}" -gt 50 ] && fail="$fail global-accept-page-not-restored"
+[ "${ga_cleared_triggers:-0}" -ne 0 ] && fail="$fail global-accept-triggered-after-clear"
+[ "${ga_cleared_dash_triggers:-0}" -ne 0 ] && fail="$fail global-accept-show-dashboard-triggered-after-clear"
+case "${show_dash_after_restore:-}" in *"=Ctrl+F12"*) ;; *) fail="$fail global-accept-restore-not-saved" ;; esac
+case "${ga_kga_dash_after_restore:-}" in *"has_ctrl_f12=yes"*) ;; *) fail="$fail global-accept-restore-not-registered" ;; esac
+case "${ga_kga_applet_after_restore:-}" in *"ctrl_f12=no"*) ;; *) fail="$fail global-accept-restore-applet-still-has-key" ;; esac
+[ "${ga_restore_dash_triggers:-0}" -lt 2 ] && fail="$fail global-accept-restore-not-triggered"
+[ "${ga_restore_applet_triggers:-0}" -ne 0 ] && fail="$fail global-accept-restore-applet-triggered"
 [ "$reopen1_ok" != yes ] && fail="$fail ok-reopen-failed"
 [ "${reopened_general:-0}" -gt 3000 ] && fail="$fail reopen-general-mismatch"
 [ -z "${reopen1_ms:-}" ] && [ "$reopen1_ok" = yes ] && fail="$fail reopen-entries-page-timeout"

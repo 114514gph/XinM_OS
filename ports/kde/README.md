@@ -484,6 +484,28 @@ deliberately refuses to XGrab modifier-only keys ("don't grab modifier only
 keys"), so the release is observed through its XRecord context and must emit
 one `globalShortcutPressed` for `activate widget 6`, with clear + Apply
 removing the registration and the release staying silent afterwards;
+recording `Ctrl+F12` once more and clicking Continue in that "Found
+Conflict" prompt reassigns the shortcut: `KeySequenceValidator::accept()`
+-> `finished(Ctrl+F12)` -> `KeySequenceHelper::updateKeySequence()` calls
+`KGlobalAccel::stealShortcutSystemwide(Ctrl+F12)` before Apply, which
+strips the active key from plasmashell's own "show dashboard" action -
+the script polls `kglobalshortcutsrc` for
+`show dashboard=none,Ctrl+F12,Show Desktop` and `allShortcutInfos` for
+`show dashboard keys=[0]` while `activate widget 6` is still `none`; the
+dialog row then shows `Ctrl+F12` and Apply becomes enabled. Apply writes
+`activate widget 6=Ctrl+F12` and registers key `83886139`
+(`Qt::CTRL | Qt::Key_F12`); under `gdbus monitor` a real `Ctrl+F12` press
+must emit exactly one `globalShortcutPressed` for `activate widget 6` and
+none for `show dashboard`. Clear + Apply returns the applet to `none` and
+a `Ctrl+F12` press is then silent for both actions; the script restores
+"show dashboard" to `Ctrl+F12` through
+`org.kde.KGlobalAccel.setForeignShortcutKeys` (`a(ai)` argument
+`[([83886139, 0, 0, 0],)]`), polls `show dashboard=Ctrl+F12` and
+`keys=[83886139]`, and two real `Ctrl+F12` presses must fire the Show
+Desktop action twice and the applet action zero times - the dashboard
+action is a checkable QAction toggling `KWindowSystem::showingDesktop()`,
+so pressing twice leaves the desktop as it was for the later
+system-shortcuts pass;
 `scripts/notifications-test.sh` checks that `org.freedesktop.Notifications` is
 answered by Plasma, then sends a toast with `notify-send` and verifies it by
 pixel bounding box, because the applet can be present yet fail to host the
