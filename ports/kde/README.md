@@ -463,6 +463,27 @@ the top-right corner of the purple card body, `1162,337`) and a click on
 the dimmed area outside the card (`630,300`, the template's sheetHandler
 MouseArea closes on release) must both dismiss the sheet with the dialog
 staying open and the About page restored;
+it then checks multi-key sequences and modifier-only shortcuts on the same
+page: recording `Ctrl+K, Ctrl+L` (two chords inside KKeySequenceRecorder's
+600 ms idle window) must show the two-chord text, enable Apply and raise no
+conflict dialog; Apply stores it as one escaped KConfig list item - the file
+holds `activate widget 6=Ctrl+K\\, Ctrl+L` (list escaping `\,` plus the ini
+layer's `\\`; the script reads it back through ini unescape + list split,
+after r17a showed a naive first-comma split gives `Ctrl+K\`) - and
+kglobalaccel reports key `67108939` (`Qt::CTRL | Qt::Key_K`; D-Bus
+`KGlobalShortcutInfo` only serialises the first chord). Real key presses are
+watched with `gdbus monitor --session --dest org.kde.kglobalaccel`: `Ctrl+K`
+alone must emit no `Component.globalShortcutPressed` for `activate widget 6`
+and `Ctrl+L` completing the sequence must emit exactly one; clear + Apply
+reverts config, keys and page pixels and the same chord pair no longer
+triggers. Recording `Ctrl+Alt` (both modifiers held, then released within
+the recorder's 200 ms threshold; `modifierOnlyAllowed` comes from
+ConfigurationShortcuts) must save `activate widget 6=Ctrl+Alt` and register
+key `83886115` (`Qt::CTRL | Qt::ALT | Qt::Key_Alt`); the xcb backend
+deliberately refuses to XGrab modifier-only keys ("don't grab modifier only
+keys"), so the release is observed through its XRecord context and must emit
+one `globalShortcutPressed` for `activate widget 6`, with clear + Apply
+removing the registration and the release staying silent afterwards;
 `scripts/notifications-test.sh` checks that `org.freedesktop.Notifications` is
 answered by Plasma, then sends a toast with `notify-send` and verifies it by
 pixel bounding box, because the applet can be present yet fail to host the

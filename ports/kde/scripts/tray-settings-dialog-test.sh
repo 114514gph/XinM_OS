@@ -64,6 +64,22 @@
 #      the long GPL text scrolls with the mouse wheel while the sheet stays
 #      open, and clicking the dimmed area outside the card dismisses the
 #      sheet with the dialog staying open and the About page restored.
+#  14. multi-key sequences: recording "Ctrl+K, Ctrl+L" (two chords recorded by
+#      KKeySequenceRecorder inside its 600 ms idle window) shows the two-chord
+#      text, enables Apply and raises no conflict dialog; Apply stores it as
+#      one escaped KConfig list item (Ctrl+K\, Ctrl+L), kglobalaccel holds both
+#      key codes, and real key presses prove chord semantics: Ctrl+K alone
+#      emits no Component.globalShortcutPressed signal, Ctrl+L completing the
+#      sequence does; clearing + Apply reverts config/D-Bus/pixels and the
+#      same presses no longer trigger.
+#  15. modifier-only shortcuts: recording Ctrl+Alt (both modifiers held, then
+#      released within the recorder's 200 ms threshold; ConfigurationShortcuts
+#      sets modifierOnlyAllowed) saves "Ctrl+Alt" in kglobalshortcutsrc and
+#      registers key code 83886115 in kglobalaccel. The xcb backend refuses to
+#      XGrab modifier-only keys, so the press is observed through its XRecord
+#      context; releasing Ctrl+Alt emits globalShortcutPressed for the applet
+#      action. Clearing + Apply removes the registration and the release no
+#      longer triggers.
 #
 # usage: tray-settings-dialog-test.sh SHOT_DIR [SCREENSHOT]
 set -uo pipefail
@@ -82,6 +98,10 @@ ABOUT_CROP="$SHOT_DIR/xinm-plasma-tray-settings-about-crop.png"
 APPLIED_SHOT="$SHOT_DIR/xinm-plasma-tray-settings-applied.png"
 RECORDED_SHOT="$SHOT_DIR/xinm-plasma-tray-settings-shortcut-recorded.png"
 RECORDED_CROP="$SHOT_DIR/xinm-plasma-tray-settings-shortcut-recorded-crop.png"
+MULTIKEY_SHOT="$SHOT_DIR/xinm-plasma-tray-settings-shortcut-multikey.png"
+MULTIKEY_CROP="$SHOT_DIR/xinm-plasma-tray-settings-shortcut-multikey-crop.png"
+MODONLY_SHOT="$SHOT_DIR/xinm-plasma-tray-settings-shortcut-modonly.png"
+MODONLY_CROP="$SHOT_DIR/xinm-plasma-tray-settings-shortcut-modonly-crop.png"
 OK_APPLIED_SHOT="$SHOT_DIR/xinm-plasma-tray-settings-ok-applied.png"
 OK_REVERTED_SHOT="$SHOT_DIR/xinm-plasma-tray-settings-ok-reverted.png"
 CONFLICT_STD_SHOT="$SHOT_DIR/xinm-plasma-tray-settings-shortcut-conflict.png"
@@ -106,6 +126,8 @@ TOGGLED_SHOT=/tmp/xinm-tray-settings-toggled.png
 RESTORED_SHOT=/tmp/xinm-tray-settings-restored.png
 CAPTURING_SHOT=/tmp/xinm-tray-settings-capturing.png
 CLEARED_SHOT=/tmp/xinm-tray-settings-cleared.png
+MULTIKEY_CLEARED=/tmp/xinm-tray-settings-multikey-cleared.png
+MODONLY_CLEARED=/tmp/xinm-tray-settings-modonly-cleared.png
 REOPENED_SHOT=/tmp/xinm-tray-reopened.png
 REOPENED_ENTRIES=/tmp/xinm-tray-reopened-entries.png
 REOPENED_TOGGLED=/tmp/xinm-tray-reopened-toggled.png
@@ -865,9 +887,65 @@ wait_showall_change() {
 # KGlobalAccel database: [plasmashell] "activate widget <id>". Prints "unset"
 # when the action is not in the file, otherwise "<key>=<active>"; an empty or
 # "none" active shortcut is normalised to "none".
+#
+# The value column is a KConfig string list (kconfiggroup.cpp serializeList:
+# items joined by ",", literal commas escaped as "\,") that additionally went
+# through the ini layer (kconfigini.cpp stringToPrintable: "\" -> "\\",
+# tab -> "\t", newline -> "\n"; printableToString leaves "\," as two chars).
+# A multi-key shortcut such as Ctrl+K, Ctrl+L is ONE list item that lands in
+# the file as "Ctrl+K\\, Ctrl+L" (two backslashes, see r17a). Reading it
+# back therefore needs both layers, like KConfig does: first the ini value
+# unescape, then split the list on unescaped commas and unescape "\x" -> "x".
+# (Splitting the raw line on the first comma gave "Ctrl+K\" in r17a.)
 activate_shortcut_config() {
     python3 - "$SHORTCUT_CFG" <<'PY'
 import sys
+
+def ini_unescape(value):
+    out, i, n = [], 0, len(value)
+    while i < n:
+        c = value[i]
+        if c != "\\":
+            out.append(c); i += 1; continue
+        i += 1
+        if i >= n:
+            out.append("\\"); break
+        e = value[i]; i += 1
+        if e == "s":
+            out.append(" ")
+        elif e == "t":
+            out.append("\t")
+        elif e == "n":
+            out.append("\n")
+        elif e == "r":
+            out.append("\r")
+        elif e == "\\":
+            out.append("\\")
+        elif e in (";", ","):
+            out.append("\\" + e)
+        elif e == "x" and i + 2 <= n:
+            out.append(chr(int(value[i:i + 2], 16))); i += 2
+        else:
+            out.append("\\")  # invalid escape: backslash kept, char dropped
+    return "".join(out)
+
+def kconfig_list(value):
+    value = ini_unescape(value)
+    if value == "":
+        return []
+    if value == "\\0":
+        return [""]
+    items, cur, i, n = [], [], 0, len(value)
+    while i < n:
+        c = value[i]
+        if c == "\\" and i + 1 < n:
+            cur.append(value[i + 1]); i += 2
+        elif c == ",":
+            items.append("".join(cur)); cur = []; i += 1
+        else:
+            cur.append(c); i += 1
+    items.append("".join(cur))
+    return items
 
 path = sys.argv[1]
 try:
@@ -882,7 +960,7 @@ for line in lines:
         sec = s[1:-1]
     elif sec == "plasmashell" and s.startswith("activate widget ") and "=" in s:
         k, v = s.split("=", 1)
-        active = v.split(",", 1)[0].strip()
+        active = kconfig_list(v)[0].strip()
         if active in ("", "none"):
             active = "none"
         entries.append("%s=%s" % (k.strip(), active))
@@ -892,8 +970,15 @@ PY
 
 # Summarise Component.allShortcutInfos output (saved to $1) for the System
 # Tray activation action. Keys travel over D-Bus as integers (Qt key codes):
-# Ctrl+Alt+K = Qt::CTRL (0x04000000) | Qt::ALT (0x08000000) | 'K' (0x4B)
-# = 201326667. Prints "activate widget <id> keys=[...] ctrl_alt_k=yes|no".
+#   Ctrl+Alt+K = Qt::CTRL|Qt::ALT|'K'          = 201326667
+#   Ctrl+C     = Qt::CTRL|'C'                  = 67108931
+#   Ctrl+K     = Qt::CTRL|'K'                  = 67108939 (first chord)
+#   Ctrl+L     = Qt::CTRL|'L'                  = 67108940
+#   Ctrl+Alt   = Qt::CTRL|Qt::ALT|Qt::Key_Alt  = 83886115 (modifier-only)
+# Note: KGlobalShortcutInfo::operator<< serialises only key[0] of every
+# QKeySequence, so a multi-key shortcut shows its first chord here; the full
+# two-chord value is asserted in kglobalshortcutsrc.
+# Prints "activate widget <id> keys=[...] ctrl_alt_k=... ctrl_c=... ctrl_k=... mod_ctrl_alt=...".
 kga_applet_summary() {
     python3 - "$1" <<'PY'
 import re
@@ -905,14 +990,48 @@ except OSError:
     text = ""
 m = re.search(r"\('activate widget (\d+)',[^)]*\[([0-9, ]*)\], \[([0-9, ]*)\]\)", text)
 if not m:
-    print("none keys=[] ctrl_alt_k=no ctrl_c=no")
+    print("none keys=[] ctrl_alt_k=no ctrl_c=no ctrl_k=no mod_ctrl_alt=no")
 else:
     cur = [int(v) for v in m.group(2).split(",") if v.strip()]
-    print("activate widget %s keys=%s ctrl_alt_k=%s ctrl_c=%s"
+    print("activate widget %s keys=%s ctrl_alt_k=%s ctrl_c=%s ctrl_k=%s mod_ctrl_alt=%s"
           % (m.group(1), cur,
              "yes" if 201326667 in cur else "no",
-             "yes" if 67108931 in cur else "no"))
+             "yes" if 67108931 in cur else "no",
+             "yes" if 67108939 in cur else "no",
+             "yes" if 83886115 in cur else "no"))
 PY
+}
+
+# Watch org.kde.kglobalaccel on the session bus (gdbus monitor) and count
+# Component.globalShortcutPressed signals for the System Tray activation
+# action. A signal is printed as one line:
+#   /component/plasmashell: org.kde.kglobalaccel.Component.globalShortcutPressed ('plasmashell', 'activate widget 6', int64 ...)
+# stdbuf -oL keeps the redirected log line-flushed so counts taken while the
+# monitor is still running are exact.
+KGA_MON_PID=""
+kga_monitor_start() {
+    local out="$1"
+    kga_monitor_stop
+    : > "$out"
+    if command -v stdbuf >/dev/null 2>&1; then
+        stdbuf -oL gdbus monitor --session --dest org.kde.kglobalaccel > "$out" 2>&1 &
+    else
+        gdbus monitor --session --dest org.kde.kglobalaccel > "$out" 2>&1 &
+    fi
+    KGA_MON_PID=$!
+    sleep 1
+}
+kga_monitor_stop() {
+    if [ -n "${KGA_MON_PID:-}" ]; then
+        kill "$KGA_MON_PID" 2>/dev/null || true
+        wait "$KGA_MON_PID" 2>/dev/null || true
+        KGA_MON_PID=""
+    fi
+}
+kga_trigger_count() {
+    local n
+    n=$(grep -c "globalShortcutPressed.*activate widget " "$1" 2>/dev/null || true)
+    echo "${n:-0}"
 }
 
 # Poll kglobalshortcutsrc until the activation shortcut changes from $1.
@@ -1314,6 +1433,230 @@ kga_infos_after=$(gdbus call --session --dest org.kde.kglobalaccel --object-path
 printf '%s\n' "$kga_infos_after" > /tmp/xinm-kga-applet-after-clear.txt
 kga_after_clear=$(kga_applet_summary /tmp/xinm-kga-applet-after-clear.txt)
 echo "kglobalaccel_after_clear=${kga_after_clear:-none}"
+
+# ------------------------------- Keyboard Shortcuts multi-key sequence test --
+# (d) Chord sequences ("Ctrl+K, Ctrl+L"): ConfigurationShortcuts allows
+# multi-key shortcuts (KeySequenceItem default multiKeyShortcutsAllowed).
+# KKeySequenceRecorder appends the first chord when its modifiers are released
+# and starts a 600 ms idle timer; the second chord arrives well inside that
+# window (one xdotool invocation, 150 ms apart), so the recorder keeps going
+# and finishes 600 ms after the second chord. No conflict dialog is expected
+# (KeySequenceValidator finds no other owner of the sequence). Apply passes
+# the two-element QKeySequence to KGlobalAccel, which writes it as one
+# escaped KConfig list item ("Ctrl+K\, Ctrl+L") and grabs both chords.
+# kglobalacceld's registry only fires on the complete sequence: Ctrl+K alone
+# must not emit Component.globalShortcutPressed, Ctrl+L while the registry
+# still holds Ctrl+K completes [Ctrl+K, Ctrl+L] and triggers the action.
+multikey_prev=$shortcut_after_clear
+xdotool mousemove 1500 500 2>>"$XDOTOOL_LOG" || true
+sleep 0.4
+wins_before=$(plasmashell_windows)
+xdotool mousemove "$keyseq_x" "$keyseq_y" click 1 2>>"$XDOTOOL_LOG" || true
+sleep 1
+import -window root "$POLL" 2>>/tmp/xinm-import.log || true
+multikey_capturing_diff=$(dialog_diff "$SHORTCUTS_SHOT" "$POLL")
+echo "multikey_capture_changed_pixels=${multikey_capturing_diff:-0}"
+xdotool keydown ctrl sleep 0.05 key k sleep 0.05 keyup ctrl sleep 0.15 \
+    keydown ctrl sleep 0.05 key l sleep 0.05 keyup ctrl 2>>"$XDOTOOL_LOG" || true
+xdotool mousemove 1500 500 2>>"$XDOTOOL_LOG" || true
+sleep 2.5
+import -window root "$MULTIKEY_SHOT" 2>>/tmp/xinm-import.log || true
+multikey_changed=$(dialog_diff "$SHORTCUTS_SHOT" "$MULTIKEY_SHOT")
+multikey_row_changed=$(diff_region "$SHORTCUTS_SHOT" "$MULTIKEY_SHOT" \
+    $(( X + WIDTH * 130 / 720 )) $(( Y + HEIGHT * 62 / 540 )) \
+    $(( WIDTH * 190 / 720 )) $(( HEIGHT * 38 / 540 )))
+multikey_apply_changed=$(diff_region "$SHORTCUTS_SHOT" "$MULTIKEY_SHOT" \
+    $(( X + WIDTH * 540 / 720 )) $(( Y + HEIGHT * 505 / 540 )) \
+    $(( WIDTH * 90 / 720 )) $(( HEIGHT * 33 / 540 )))
+crop_dialog "$MULTIKEY_SHOT" "$MULTIKEY_CROP"
+multikey_conflict=no
+if [ "$(plasmashell_windows)" != "$wins_before" ]; then
+    multikey_conflict=yes
+fi
+echo "multikey_recorded_changed_pixels=${multikey_changed:-0} multikey_row_changed_pixels=${multikey_row_changed:-0} multikey_apply_changed_pixels=${multikey_apply_changed:-0}"
+echo "multikey_conflict_dialog=$multikey_conflict"
+
+xdotool mousemove "$apply_x" "$apply_y" click 1 2>>"$XDOTOOL_LOG" || true
+wait_shortcut_change "$multikey_prev" 12 || true
+multikey_apply_ms=$SHORTCUT_MS
+shortcut_after_multikey_apply=$SHORTCUT_VAL
+echo "multikey_apply_wait_ms=${multikey_apply_ms:-timeout}"
+echo "shortcut_config_after_multikey_apply=${shortcut_after_multikey_apply:-unknown}"
+sleep 1
+multikey_dialog_open=$([ -n "$(dialog_window)" ] && echo yes || echo no)
+echo "multikey_apply_dialog_open=$multikey_dialog_open"
+kga_infos_multikey=$(gdbus call --session --dest org.kde.kglobalaccel --object-path /component/plasmashell \
+    --method org.kde.kglobalaccel.Component.allShortcutInfos 2>/dev/null || true)
+printf '%s\n' "$kga_infos_multikey" > /tmp/xinm-kga-applet-multikey.txt
+kga_after_multikey_apply=$(kga_applet_summary /tmp/xinm-kga-applet-multikey.txt)
+echo "kglobalaccel_after_multikey_apply=${kga_after_multikey_apply:-none}"
+
+# Real key presses against the registered two-chord shortcut (pointer parked
+# at 1500,500 the whole time).
+KGA_MON_MULTI=/tmp/xinm-kga-mon-multikey.log
+kga_monitor_start "$KGA_MON_MULTI"
+sleep 0.5
+xdotool keydown ctrl sleep 0.05 key k sleep 0.05 keyup ctrl 2>>"$XDOTOOL_LOG" || true
+sleep 1
+multikey_first_chord_triggers=$(kga_trigger_count "$KGA_MON_MULTI")
+xdotool keydown ctrl sleep 0.05 key l sleep 0.05 keyup ctrl 2>>"$XDOTOOL_LOG" || true
+sleep 1.5
+multikey_complete_triggers=$(kga_trigger_count "$KGA_MON_MULTI")
+kga_monitor_stop
+echo "multikey_triggers_first_chord=${multikey_first_chord_triggers:-0} multikey_triggers_complete=${multikey_complete_triggers:-0}"
+
+# Clear the recorded sequence again (the wider two-chord button shifts the
+# clear button, so locate it in the multikey frame) and Apply: config back to
+# none, no Ctrl+K code in kglobalaccel, the page back on baseline pixels and
+# Ctrl+K then Ctrl+L no longer trigger anything.
+xdotool mousemove 1500 500 2>>"$XDOTOOL_LOG" || true
+sleep 0.4
+multikey_clear_pos=$(find_clear_button "$MULTIKEY_SHOT" "$X" "$Y" "$WIDTH" "$HEIGHT")
+read -r multikey_clear_x multikey_clear_y <<<"$multikey_clear_pos"
+echo "multikey_clear_button_at=${multikey_clear_x:-0},${multikey_clear_y:-0}"
+multikey_cleared_diff=0
+if [ "${multikey_clear_x:-0}" -gt 0 ]; then
+    xdotool mousemove "$multikey_clear_x" "$multikey_clear_y" click 1 2>>"$XDOTOOL_LOG" || true
+    sleep 1
+    import -window root "$MULTIKEY_CLEARED" 2>>/tmp/xinm-import.log || true
+    multikey_cleared_diff=$(diff_region "$MULTIKEY_SHOT" "$MULTIKEY_CLEARED" \
+        $(( X + WIDTH * 130 / 720 )) $(( Y + HEIGHT * 62 / 540 )) \
+        $(( WIDTH * 250 / 720 )) $(( HEIGHT * 38 / 540 )))
+    xdotool mousemove "$apply_x" "$apply_y" click 1 2>>"$XDOTOOL_LOG" || true
+    wait_shortcut_change "$shortcut_after_multikey_apply" 12 || true
+    multikey_clear_wait_ms=$SHORTCUT_MS
+    shortcut_after_multikey_clear=$SHORTCUT_VAL
+fi
+echo "multikey_cleared_row_changed_pixels=${multikey_cleared_diff:-0}"
+echo "multikey_clear_wait_ms=${multikey_clear_wait_ms:-timeout}"
+echo "shortcut_config_after_multikey_clear=${shortcut_after_multikey_clear:-unknown}"
+sleep 1
+xdotool mousemove 1500 500 2>>"$XDOTOOL_LOG" || true
+import -window root "$POLL" 2>>/tmp/xinm-import.log || true
+multikey_page_restored=$(dialog_diff "$SHORTCUTS_SHOT" "$POLL")
+kga_infos_multikey_clear=$(gdbus call --session --dest org.kde.kglobalaccel --object-path /component/plasmashell \
+    --method org.kde.kglobalaccel.Component.allShortcutInfos 2>/dev/null || true)
+printf '%s\n' "$kga_infos_multikey_clear" > /tmp/xinm-kga-applet-multikey-after-clear.txt
+kga_after_multikey_clear=$(kga_applet_summary /tmp/xinm-kga-applet-multikey-after-clear.txt)
+echo "multikey_page_restored_pixels=${multikey_page_restored:-0}"
+echo "kglobalaccel_after_multikey_clear=${kga_after_multikey_clear:-none}"
+KGA_MON_MULTI_CLEAR=/tmp/xinm-kga-mon-multikey-cleared.log
+kga_monitor_start "$KGA_MON_MULTI_CLEAR"
+sleep 0.5
+xdotool keydown ctrl sleep 0.05 key k sleep 0.05 keyup ctrl sleep 0.2 \
+    keydown ctrl sleep 0.05 key l sleep 0.05 keyup ctrl 2>>"$XDOTOOL_LOG" || true
+sleep 1.5
+multikey_cleared_triggers=$(kga_trigger_count "$KGA_MON_MULTI_CLEAR")
+kga_monitor_stop
+echo "multikey_triggers_after_clear=${multikey_cleared_triggers:-0}"
+
+# ----------------------------------- Keyboard Shortcuts modifier-only test --
+# (e) Modifier-only shortcut Ctrl+Alt: ConfigurationShortcuts sets
+# modifierOnlyAllowed, so holding Ctrl and Alt and releasing both inside the
+# recorder's 200 ms threshold records "Ctrl+Alt" (prettifyModifierOnly →
+# Ctrl+Alt, QKeyCombination Qt::CTRL|Qt::ALT|Qt::Key_Alt = 83886115). Apply
+# stores the plain "Ctrl+Alt" active key and registers it; the xcb backend
+# refuses to XGrab modifier-only keys ("don't grab modifier only keys") and
+# instead observes them through its XRecord context: releasing the modifiers
+# maps the release state to processKey(m_currentModifiers), which matches the
+# registered key and emits Component.globalShortcutPressed.
+modonly_prev=$shortcut_after_multikey_clear
+xdotool mousemove 1500 500 2>>"$XDOTOOL_LOG" || true
+sleep 0.4
+wins_before=$(plasmashell_windows)
+xdotool mousemove "$keyseq_x" "$keyseq_y" click 1 2>>"$XDOTOOL_LOG" || true
+sleep 1
+import -window root "$POLL" 2>>/tmp/xinm-import.log || true
+modonly_capturing_diff=$(dialog_diff "$SHORTCUTS_SHOT" "$POLL")
+echo "modonly_capture_changed_pixels=${modonly_capturing_diff:-0}"
+xdotool keydown ctrl sleep 0.06 keydown alt sleep 0.06 keyup alt sleep 0.02 keyup ctrl 2>>"$XDOTOOL_LOG" || true
+xdotool mousemove 1500 500 2>>"$XDOTOOL_LOG" || true
+sleep 2.5
+import -window root "$MODONLY_SHOT" 2>>/tmp/xinm-import.log || true
+modonly_changed=$(dialog_diff "$SHORTCUTS_SHOT" "$MODONLY_SHOT")
+modonly_row_changed=$(diff_region "$SHORTCUTS_SHOT" "$MODONLY_SHOT" \
+    $(( X + WIDTH * 130 / 720 )) $(( Y + HEIGHT * 62 / 540 )) \
+    $(( WIDTH * 190 / 720 )) $(( HEIGHT * 38 / 540 )))
+modonly_apply_changed=$(diff_region "$SHORTCUTS_SHOT" "$MODONLY_SHOT" \
+    $(( X + WIDTH * 540 / 720 )) $(( Y + HEIGHT * 505 / 540 )) \
+    $(( WIDTH * 90 / 720 )) $(( HEIGHT * 33 / 540 )))
+crop_dialog "$MODONLY_SHOT" "$MODONLY_CROP"
+modonly_conflict=no
+if [ "$(plasmashell_windows)" != "$wins_before" ]; then
+    modonly_conflict=yes
+fi
+echo "modonly_recorded_changed_pixels=${modonly_changed:-0} modonly_row_changed_pixels=${modonly_row_changed:-0} modonly_apply_changed_pixels=${modonly_apply_changed:-0}"
+echo "modonly_conflict_dialog=$modonly_conflict"
+
+xdotool mousemove "$apply_x" "$apply_y" click 1 2>>"$XDOTOOL_LOG" || true
+wait_shortcut_change "$modonly_prev" 12 || true
+modonly_apply_ms=$SHORTCUT_MS
+shortcut_after_modonly_apply=$SHORTCUT_VAL
+echo "modonly_apply_wait_ms=${modonly_apply_ms:-timeout}"
+echo "shortcut_config_after_modonly_apply=${shortcut_after_modonly_apply:-unknown}"
+sleep 1
+modonly_dialog_open=$([ -n "$(dialog_window)" ] && echo yes || echo no)
+echo "modonly_apply_dialog_open=$modonly_dialog_open"
+kga_infos_modonly=$(gdbus call --session --dest org.kde.kglobalaccel --object-path /component/plasmashell \
+    --method org.kde.kglobalaccel.Component.allShortcutInfos 2>/dev/null || true)
+printf '%s\n' "$kga_infos_modonly" > /tmp/xinm-kga-applet-modonly.txt
+kga_after_modonly_apply=$(kga_applet_summary /tmp/xinm-kga-applet-modonly.txt)
+echo "kglobalaccel_after_modonly_apply=${kga_after_modonly_apply:-none}"
+
+# Real Ctrl+Alt press/release observed through kglobalacceld's XRecord path.
+KGA_MON_MOD=/tmp/xinm-kga-mon-modonly.log
+kga_monitor_start "$KGA_MON_MOD"
+sleep 0.5
+xdotool keydown ctrl sleep 0.06 keydown alt sleep 0.06 keyup alt sleep 0.02 keyup ctrl 2>>"$XDOTOOL_LOG" || true
+sleep 1.5
+modonly_triggers=$(kga_trigger_count "$KGA_MON_MOD")
+kga_monitor_stop
+echo "modonly_triggers=${modonly_triggers:-0}"
+
+# Clear + Apply so the modifier-only registration does not linger (a stale
+# Ctrl+Alt would otherwise show up in the later system-shortcut regression).
+xdotool mousemove 1500 500 2>>"$XDOTOOL_LOG" || true
+sleep 0.4
+modonly_clear_pos=$(find_clear_button "$MODONLY_SHOT" "$X" "$Y" "$WIDTH" "$HEIGHT")
+read -r modonly_clear_x modonly_clear_y <<<"$modonly_clear_pos"
+echo "modonly_clear_button_at=${modonly_clear_x:-0},${modonly_clear_y:-0}"
+modonly_cleared_diff=0
+if [ "${modonly_clear_x:-0}" -gt 0 ]; then
+    xdotool mousemove "$modonly_clear_x" "$modonly_clear_y" click 1 2>>"$XDOTOOL_LOG" || true
+    sleep 1
+    import -window root "$MODONLY_CLEARED" 2>>/tmp/xinm-import.log || true
+    modonly_cleared_diff=$(diff_region "$MODONLY_SHOT" "$MODONLY_CLEARED" \
+        $(( X + WIDTH * 130 / 720 )) $(( Y + HEIGHT * 62 / 540 )) \
+        $(( WIDTH * 250 / 720 )) $(( HEIGHT * 38 / 540 )))
+    xdotool mousemove "$apply_x" "$apply_y" click 1 2>>"$XDOTOOL_LOG" || true
+    wait_shortcut_change "$shortcut_after_modonly_apply" 12 || true
+    modonly_clear_wait_ms=$SHORTCUT_MS
+    shortcut_after_modonly_clear=$SHORTCUT_VAL
+fi
+echo "modonly_cleared_row_changed_pixels=${modonly_cleared_diff:-0}"
+echo "modonly_clear_wait_ms=${modonly_clear_wait_ms:-timeout}"
+echo "shortcut_config_after_modonly_clear=${shortcut_after_modonly_clear:-unknown}"
+sleep 1
+xdotool mousemove 1500 500 2>>"$XDOTOOL_LOG" || true
+import -window root "$POLL" 2>>/tmp/xinm-import.log || true
+modonly_page_restored=$(dialog_diff "$SHORTCUTS_SHOT" "$POLL")
+kga_infos_modonly_clear=$(gdbus call --session --dest org.kde.kglobalaccel --object-path /component/plasmashell \
+    --method org.kde.kglobalaccel.Component.allShortcutInfos 2>/dev/null || true)
+printf '%s\n' "$kga_infos_modonly_clear" > /tmp/xinm-kga-applet-modonly-after-clear.txt
+kga_after_modonly_clear=$(kga_applet_summary /tmp/xinm-kga-applet-modonly-after-clear.txt)
+echo "modonly_page_restored_pixels=${modonly_page_restored:-0}"
+echo "kglobalaccel_after_modonly_clear=${kga_after_modonly_clear:-none}"
+KGA_MON_MOD_CLEAR=/tmp/xinm-kga-mon-modonly-cleared.log
+kga_monitor_start "$KGA_MON_MOD_CLEAR"
+sleep 0.5
+xdotool keydown ctrl sleep 0.06 keydown alt sleep 0.06 keyup alt sleep 0.02 keyup ctrl 2>>"$XDOTOOL_LOG" || true
+sleep 1.5
+modonly_cleared_triggers=$(kga_trigger_count "$KGA_MON_MOD_CLEAR")
+kga_monitor_stop
+echo "modonly_triggers_after_clear=${modonly_cleared_triggers:-0}"
+# From here on the page, the config and kglobalaccel are back on the state
+# the single-chord section left behind ($shortcut_after_clear = none).
+echo "shortcut_config_after_extra=${shortcut_after_modonly_clear:-unknown}"
 
 # ------------------------------------------- Keyboard Shortcuts conflicts --
 # KeySequenceValidator checks a newly recorded sequence before accepting it.
@@ -1961,6 +2304,31 @@ case "${kga_after_apply:-}" in *"ctrl_alt_k=yes"*) ;; *) fail="$fail shortcut-no
 [ "${shortcut_cleared_diff:-0}" -lt 100 ] && fail="$fail shortcut-not-cleared"
 case "${shortcut_after_clear:-}" in *"Ctrl+Alt+K"*|"") fail="$fail shortcut-not-reverted" ;; esac
 case "${kga_after_clear:-}" in *"ctrl_alt_k=yes"*) fail="$fail shortcut-not-released-by-kglobalaccel" ;; esac
+[ "${multikey_capturing_diff:-0}" -lt 100 ] && fail="$fail multikey-capture-mode-not-entered"
+[ "${multikey_row_changed:-0}" -lt 100 ] && fail="$fail multikey-not-recorded"
+[ "${multikey_apply_changed:-0}" -lt 20 ] && fail="$fail multikey-apply-not-enabled"
+[ "$multikey_conflict" != no ] && fail="$fail multikey-unexpected-conflict-dialog"
+case "${shortcut_after_multikey_apply:-}" in *"=Ctrl+K, Ctrl+L"*) ;; *) fail="$fail multikey-not-saved" ;; esac
+case "${kga_after_multikey_apply:-}" in *"ctrl_k=yes"*) ;; *) fail="$fail multikey-not-registered-with-kglobalaccel" ;; esac
+[ "${multikey_first_chord_triggers:-0}" -ne 0 ] && fail="$fail multikey-first-chord-triggered"
+[ "${multikey_complete_triggers:-0}" -lt 1 ] && fail="$fail multikey-not-triggered"
+[ "${multikey_cleared_diff:-0}" -lt 100 ] && fail="$fail multikey-not-cleared"
+case "${shortcut_after_multikey_clear:-}" in *"Ctrl+K"*|""|unset) fail="$fail multikey-not-reverted" ;; esac
+case "${kga_after_multikey_clear:-}" in *"ctrl_k=yes"*) fail="$fail multikey-not-released-by-kglobalaccel" ;; esac
+[ "${multikey_page_restored:-0}" -gt 50 ] && fail="$fail multikey-page-not-restored"
+[ "${multikey_cleared_triggers:-0}" -ne 0 ] && fail="$fail multikey-triggered-after-clear"
+[ "${modonly_capturing_diff:-0}" -lt 100 ] && fail="$fail modonly-capture-mode-not-entered"
+[ "${modonly_row_changed:-0}" -lt 100 ] && fail="$fail modonly-not-recorded"
+[ "${modonly_apply_changed:-0}" -lt 20 ] && fail="$fail modonly-apply-not-enabled"
+[ "$modonly_conflict" != no ] && fail="$fail modonly-unexpected-conflict-dialog"
+case "${shortcut_after_modonly_apply:-}" in *"=Ctrl+Alt") ;; *) fail="$fail modonly-not-saved" ;; esac
+case "${kga_after_modonly_apply:-}" in *"mod_ctrl_alt=yes"*) ;; *) fail="$fail modonly-not-registered-with-kglobalaccel" ;; esac
+[ "${modonly_triggers:-0}" -lt 1 ] && fail="$fail modonly-not-triggered"
+[ "${modonly_cleared_diff:-0}" -lt 100 ] && fail="$fail modonly-not-cleared"
+case "${shortcut_after_modonly_clear:-}" in *"Ctrl+Alt"*|""|unset) fail="$fail modonly-not-reverted" ;; esac
+case "${kga_after_modonly_clear:-}" in *"mod_ctrl_alt=yes"*) fail="$fail modonly-not-released-by-kglobalaccel" ;; esac
+[ "${modonly_page_restored:-0}" -gt 50 ] && fail="$fail modonly-page-not-restored"
+[ "${modonly_cleared_triggers:-0}" -ne 0 ] && fail="$fail modonly-triggered-after-clear"
 [ "$std_conflict" != yes ] && fail="$fail std-conflict-dialog-missing"
 [ "${std_cancel_btn_x:-0}" -le 0 ] && fail="$fail std-conflict-buttons-not-found"
 [ -z "${std_conflict_close_ms:-}" ] && fail="$fail std-conflict-dialog-not-dismissed"
