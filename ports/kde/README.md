@@ -443,13 +443,26 @@ the author mail ToolButton and "Report a Bug..." each go through
 `/tmp/xinm-xdg-open.log` - while the dialog and the About page stay pixel
 identical; the license LinkButton ("GPL-2.0+") opens a Kirigami OverlaySheet
 inside the dialog window (30% dim overlay over the whole dialog plus a
-450x486 `View`-coloured card with the GPL v2 text), Escape must dismiss only
-the sheet and restore the page (upstream about-plugin had no keyboard focus
-on the sheet, so the key bubbled to `AppletConfiguration`'s
+450x486 card painted undimmed on top). The card takes the dialog's Window
+color set (`Kirigami.Theme.colorSet: Kirigami.Theme.Window` on the sheet,
+`patches/plasma-desktop-xinm-about-license-sheet-theme.patch` applied after
+the focus patch), so instead of the template's `View`-gray `#1a1c1e` it is
+the XinM deep purple `#2B1450` with white GPL v2 text and a 1 px light
+border; the script asserts the purple card body pixel count (`186211 px`),
+that `View`-gray card pixels are gone (`106 px` stray), and that the 30% dim
+overlay paints the Window background `(30,14,56)` around the card
+(`96264 px`). The mouse wheel over the card scrolls the long GPL text (the
+ScrollView inside the sheet) while the card stays in place; Escape must
+dismiss only the sheet and restore the page (upstream about-plugin had no
+keyboard focus on the sheet, so the key bubbled to `AppletConfiguration`'s
 `Keys.onEscapePressed` and ran `cancelAction`, closing the whole settings
 dialog; fixed by `focus: true` on the sheet,
-`patches/plasma-desktop-xinm-about-license-sheet-focus.patch`), and so must
-the sheet's own header close button located from the card bounding box;
+`patches/plasma-desktop-xinm-about-license-sheet-focus.patch`); the sheet's
+own header close button (rose `#DA4453` negative icon, located by colour in
+the top-right corner of the purple card body, `1162,337`) and a click on
+the dimmed area outside the card (`630,300`, the template's sheetHandler
+MouseArea closes on release) must both dismiss the sheet with the dialog
+staying open and the About page restored;
 `scripts/notifications-test.sh` checks that `org.freedesktop.Notifications` is
 answered by Plasma, then sends a toast with `notify-send` and verifies it by
 pixel bounding box, because the applet can be present yet fail to host the

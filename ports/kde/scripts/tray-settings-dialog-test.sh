@@ -58,6 +58,12 @@
 #      opens a Kirigami OverlaySheet inside the dialog window (dialog dims,
 #      sheet card painted undimmed on top); Escape and the sheet's header
 #      close button both dismiss it and restore the About page.
+#  13. license sheet theme + interactions: the OverlaySheet card takes the
+#      dialog's Window color set instead of the template's View color set
+#      (undimmed #2B1450 purple card; no View gray #1a1c1e card pixels left),
+#      the long GPL text scrolls with the mouse wheel while the sheet stays
+#      open, and clicking the dimmed area outside the card dismisses the
+#      sheet with the dialog staying open and the About page restored.
 #
 # usage: tray-settings-dialog-test.sh SHOT_DIR [SCREENSHOT]
 set -uo pipefail
@@ -86,12 +92,16 @@ CONFLICT_ACCEPTED_SHOT="$SHOT_DIR/xinm-plasma-tray-settings-shortcut-conflict-ac
 CONFLICT_ACCEPTED_CROP="$SHOT_DIR/xinm-plasma-tray-settings-shortcut-conflict-accepted-crop.png"
 LICENSE_SHOT="$SHOT_DIR/xinm-plasma-tray-settings-about-license.png"
 LICENSE_CROP="$SHOT_DIR/xinm-plasma-tray-settings-about-license-crop.png"
+LICENSE_SCROLLED_SHOT="$SHOT_DIR/xinm-plasma-tray-settings-about-license-scrolled.png"
+LICENSE_SCROLLED_CROP="$SHOT_DIR/xinm-plasma-tray-settings-about-license-scrolled-crop.png"
 ABOUT_LINK_SHOT=/tmp/xinm-tray-settings-about-website-click.png
 ABOUT_BUG_SHOT=/tmp/xinm-tray-settings-about-bug-click.png
 ABOUT_MAIL_SHOT=/tmp/xinm-tray-settings-about-mail-click.png
 LICENSE_CLOSED_SHOT=/tmp/xinm-tray-settings-about-license-escape.png
 LICENSE_SHOT2=/tmp/xinm-tray-settings-about-license-2.png
 LICENSE_CLOSED2_SHOT=/tmp/xinm-tray-settings-about-license-closed.png
+LICENSE_SHOT3=/tmp/xinm-tray-settings-about-license-3.png
+LICENSE_CLOSED3_SHOT=/tmp/xinm-tray-settings-about-license-outside.png
 TOGGLED_SHOT=/tmp/xinm-tray-settings-toggled.png
 RESTORED_SHOT=/tmp/xinm-tray-settings-restored.png
 CAPTURING_SHOT=/tmp/xinm-tray-settings-capturing.png
@@ -639,7 +649,18 @@ PY
 # Prints: changed pixels at max-channel-diff > 8, at > 24, then the pixels
 # that got BRIGHTER than the baseline (sum of RGB up by > 18): the modal
 # OverlaySheet dims the whole dialog (everything gets darker) while its card
-# is painted undimmed on top, so the brighter pixels are exactly the sheet.
+# is painted undimmed on top, so the brighter pixels are exactly the sheet's
+# text / border / icons on the card.
+# Then the card body colour: pixels of the current frame that match the
+# undimmed Window background #2B1450 (43,20,80, +-4) versus the stock View card
+# colour #1a1c1e (26,28,30, +-4), and the dimmed Window background
+# (30,14,56, +-4) that the 30% modal overlay paints around the card. With
+# Kirigami.Theme.colorSet = Window the purple pixels are the card body and the
+# gray ones must be gone, plus the bbox of the purple body (px0 py0 px1 py1)
+# to aim at card-relative buttons: rows/columns need at least 20 purple
+# pixels so seven stray anti-aliased pixels on the dialog frame cannot drag
+# the bbox outside the card (they did move it to 652,302..1227,809 in r16a).
+# Output: chg8 chg24 bright bx0 by0 bx1 by1 purple gray px0 py0 px1 py1 dim
 about_sheet_metrics() {
     python3 - "$1" "$2" "$X" "$Y" "$WIDTH" "$HEIGHT" <<'PY'
 import sys
@@ -651,6 +672,9 @@ x, y, w, h = (int(v) for v in sys.argv[3:7])
 chg8 = chg24 = bright = 0
 bx0 = by0 = 10**9
 bx1 = by1 = -1
+purple = gray = dim = 0
+rows_p = {}
+cols_p = {}
 for py in range(y, y + h):
     for px in range(x, x + w):
         a = base.getpixel((px, py))
@@ -666,9 +690,54 @@ for py in range(y, y + h):
             bx1 = max(bx1, px)
             by0 = min(by0, py)
             by1 = max(by1, py)
+        if abs(b[0] - 43) <= 4 and abs(b[1] - 20) <= 4 and abs(b[2] - 80) <= 4:
+            purple += 1
+            rows_p[py] = rows_p.get(py, 0) + 1
+            cols_p[px] = cols_p.get(px, 0) + 1
+        elif abs(b[0] - 26) <= 4 and abs(b[1] - 28) <= 4 and abs(b[2] - 30) <= 4:
+            gray += 1
+        elif abs(b[0] - 30) <= 4 and abs(b[1] - 14) <= 4 and abs(b[2] - 56) <= 4:
+            dim += 1
 if bright == 0:
     bx0 = by0 = bx1 = by1 = 0
-print(chg8, chg24, bright, bx0, by0, bx1, by1)
+prows = [k for k, v in rows_p.items() if v >= 20]
+pcols = [k for k, v in cols_p.items() if v >= 20]
+if purple == 0 or not prows or not pcols:
+    px0 = py0 = px1 = py1 = 0
+else:
+    px0, px1 = min(pcols), max(pcols)
+    py0, py1 = min(prows), max(prows)
+print(chg8, chg24, bright, bx0, by0, bx1, by1, purple, gray, px0, py0, px1, py1, dim)
+PY
+}
+
+# Locate the rose header close button of the opened license sheet. The
+# OverlaySheet header close button is a negative-coloured icon
+# (Kirigami.Theme.negative #DA4453 = 218,68,83) painted undimmed on the card;
+# the dimmed copies of the same colour elsewhere in the dialog (e.g. Cancel)
+# stay below r=200. Scans the top-right corner of the purple card body
+# (x = px1-90..px1+4, y = py0-4..py0+56) for pixels with r>=200, r-g>=80,
+# b<140 and prints "x y count" (screen px; "0 0 0" when none is found).
+rose_close_button() {
+    python3 - "$1" "$2" "$3" <<'PY'
+import sys
+from PIL import Image
+
+img = Image.open(sys.argv[1]).convert("RGB")
+px1, py0 = int(sys.argv[2]), int(sys.argv[3])
+x0, x1 = max(0, px1 - 90), min(img.size[0], px1 + 4)
+y0, y1 = max(0, py0 - 4), min(img.size[1], py0 + 56)
+xs, ys = [], []
+for py in range(y0, y1):
+    for px in range(x0, x1):
+        r, g, b = img.getpixel((px, py))
+        if r >= 200 and r - g >= 80 and b < 140:
+            xs.append(px)
+            ys.append(py)
+if not xs:
+    print("0 0 0")
+else:
+    print((min(xs) + max(xs)) // 2, (min(ys) + max(ys)) // 2, len(xs))
 PY
 }
 
@@ -1550,12 +1619,39 @@ if [ "${lic_x:-0}" -gt 0 ]; then
     crop_dialog "$LICENSE_SHOT" "$LICENSE_CROP"
 fi
 sheet_chg8=0; sheet_chg24=0; sheet_bright=0; sheet_bx0=0; sheet_by0=0; sheet_bx1=0; sheet_by1=0
+sheet_purple=0; sheet_gray=0; sheet_px0=0; sheet_py0=0; sheet_px1=0; sheet_py1=0; sheet_dim=0
 if [ "$lic_clicked" = yes ]; then
-    read -r sheet_chg8 sheet_chg24 sheet_bright sheet_bx0 sheet_by0 sheet_bx1 sheet_by1 <<<"$(about_sheet_metrics "$ABOUT_SHOT" "$LICENSE_SHOT")"
+    read -r sheet_chg8 sheet_chg24 sheet_bright sheet_bx0 sheet_by0 sheet_bx1 sheet_by1 sheet_purple sheet_gray sheet_px0 sheet_py0 sheet_px1 sheet_py1 sheet_dim <<<"$(about_sheet_metrics "$ABOUT_SHOT" "$LICENSE_SHOT")"
 fi
 sheet_dialog_open=$([ -n "$(dialog_window)" ] && echo yes || echo no)
 read -r sheet_light sheet_bands <<<"$(text_metrics "$LICENSE_SHOT" 2>/dev/null || echo '0 0')"
 echo "about_license_click_at=${lic_x:-0},${lic_y:-0} sheet_changed_pixels_thr8=${sheet_chg8:-0} sheet_changed_pixels_thr24=${sheet_chg24:-0} sheet_bright_pixels=${sheet_bright:-0} sheet_bright_bbox=${sheet_bx0:-0},${sheet_by0:-0}..${sheet_bx1:-0},${sheet_by1:-0} sheet_light_pixels=${sheet_light:-0} sheet_text_bands=${sheet_bands:-0} sheet_dialog_open=$sheet_dialog_open"
+echo "sheet_card_purple_pixels=${sheet_purple:-0} sheet_card_gray_pixels=${sheet_gray:-0} sheet_card_purple_bbox=${sheet_px0:-0},${sheet_py0:-0}..${sheet_px1:-0},${sheet_py1:-0} sheet_dim_pixels=${sheet_dim:-0}"
+
+# The GPL-2.0+ text is much longer than the 450x486 card: the ScrollView
+# inside the OverlaySheet must scroll it with the mouse wheel while the sheet
+# stays open in place (same card, same dialog, text lines moved).
+sheet_scroll_diff=0; sheet_scroll_dialog_open=no; sheet_scroll_bright=0; sheet_scroll_purple=0
+sheet_scroll_px0=0; sheet_scroll_py0=0; sheet_scroll_px1=0; sheet_scroll_py1=0
+if [ "$lic_clicked" = yes ] && [ "${sheet_bx0:-0}" -gt 0 ]; then
+    card_cx=$(( (sheet_bx0 + sheet_bx1) / 2 ))
+    card_cy=$(( (sheet_by0 + sheet_by1) / 2 ))
+    xdotool mousemove "$card_cx" "$card_cy" 2>>"$XDOTOOL_LOG" || true
+    sleep 0.3
+    for _ in 1 2 3 4 5 6 7 8; do
+        xdotool click 5 2>>"$XDOTOOL_LOG" || true
+        sleep 0.08
+    done
+    sleep 0.8
+    xdotool mousemove 1500 500 2>>"$XDOTOOL_LOG" || true
+    sleep 0.3
+    import -window root "$LICENSE_SCROLLED_SHOT" 2>>/tmp/xinm-import.log || true
+    crop_dialog "$LICENSE_SCROLLED_SHOT" "$LICENSE_SCROLLED_CROP"
+    sheet_scroll_diff=$(dialog_diff "$LICENSE_SHOT" "$LICENSE_SCROLLED_SHOT")
+    read -r _ _ sheet_scroll_bright _ _ _ _ sheet_scroll_purple _ sheet_scroll_px0 sheet_scroll_py0 sheet_scroll_px1 sheet_scroll_py1 _ <<<"$(about_sheet_metrics "$ABOUT_SHOT" "$LICENSE_SCROLLED_SHOT")"
+    sheet_scroll_dialog_open=$([ -n "$(dialog_window)" ] && echo yes || echo no)
+fi
+echo "sheet_scroll_changed_pixels=${sheet_scroll_diff:-0} sheet_scroll_dialog_open=$sheet_scroll_dialog_open sheet_scroll_bright_pixels=${sheet_scroll_bright:-0} sheet_scroll_purple_pixels=${sheet_scroll_purple:-0} sheet_scroll_purple_bbox=${sheet_scroll_px0:-0},${sheet_scroll_py0:-0}..${sheet_scroll_px1:-0},${sheet_scroll_py1:-0}"
 
 # Escape must dismiss the sheet and bring the About page back.
 sheet_escape_diff=999999; sheet_esc_chg8=999999; sheet_escape_dialog_open=no
@@ -1571,27 +1667,40 @@ if [ "$lic_clicked" = yes ]; then
 fi
 echo "sheet_escape_restored_pixels=${sheet_escape_diff:-999999} sheet_escape_changed_thr8=${sheet_esc_chg8:-999999} sheet_escape_dialog_open=$sheet_escape_dialog_open"
 
-# (e) reopen the sheet and close it with its header close button. Measured on
-# the archived OpenSheet frame: the 450x486 card spans x 735..1184,
-# y 324..809 and the rose close icon (window-close) sits at 1162,337, i.e.
-# 22 px in from the right edge and 13 px down from the top edge.
-sheet_close_x=0; sheet_close_y=0
+# (e) reopen the sheet and close it with its header close button. The close
+# icon is located by colour (rose Kirigami negative #DA4453 undimmed on the
+# card) in the top-right corner of the purple card body; its measured bbox on
+# the archived frames is 1157..1168 x 332..343, centre 1162,337, i.e. 22 px
+# in from the right edge of the 450x486 card body (735..1184 x 324..808) and
+# 13 px down from its top edge - the same offsets as the r15 View-gray card.
+# r16a mis-aimed at 1205,315 because seven stray purple pixels widened the
+# purple bbox; rows/columns now need >= 20 purple pixels, so the bbox is the
+# real body and the formula and the rose locator agree (1162,337).
+sheet_close_x=0; sheet_close_y=0; close_rose_px=0
 sheet2_bright=0; sheet2_bx0=0; sheet2_by0=0; sheet2_bx1=0; sheet2_by1=0
+sheet2_purple=0; sheet2_px0=0; sheet2_py0=0; sheet2_px1=0; sheet2_py1=0
 if [ "$lic_clicked" = yes ]; then
     xdotool mousemove "$lic_x" "$lic_y" click 1 2>>"$XDOTOOL_LOG" || true
     sleep 1.5
     xdotool mousemove 1500 500 2>>"$XDOTOOL_LOG" || true
     sleep 0.3
     import -window root "$LICENSE_SHOT2" 2>>/tmp/xinm-import.log || true
-    read -r _ _ sheet2_bright sheet2_bx0 sheet2_by0 sheet2_bx1 sheet2_by1 <<<"$(about_sheet_metrics "$ABOUT_SHOT" "$LICENSE_SHOT2")"
+    read -r _ _ sheet2_bright sheet2_bx0 sheet2_by0 sheet2_bx1 sheet2_by1 sheet2_purple _ sheet2_px0 sheet2_py0 sheet2_px1 sheet2_py1 _ <<<"$(about_sheet_metrics "$ABOUT_SHOT" "$LICENSE_SHOT2")"
     if [ "${sheet2_bright:-0}" -gt 0 ]; then
-        sheet_close_x=$(( sheet2_bx1 - 22 ))
-        sheet_close_y=$(( sheet2_by0 + 13 ))
-        xdotool mousemove "$sheet_close_x" "$sheet_close_y" click 1 2>>"$XDOTOOL_LOG" || true
-        sleep 1.2
-        xdotool mousemove 1500 500 2>>"$XDOTOOL_LOG" || true
-        sleep 0.3
-        import -window root "$LICENSE_CLOSED2_SHOT" 2>>/tmp/xinm-import.log || true
+        if [ "${sheet2_purple:-0}" -gt 0 ]; then
+            read -r sheet_close_x sheet_close_y close_rose_px <<<"$(rose_close_button "$LICENSE_SHOT2" "$sheet2_px1" "$sheet2_py0")"
+        fi
+        if [ "${sheet_close_x:-0}" -le 0 ] && [ "${sheet2_px1:-0}" -gt 0 ]; then
+            sheet_close_x=$(( sheet2_px1 - 22 ))
+            sheet_close_y=$(( sheet2_py0 + 13 ))
+        fi
+        if [ "${sheet_close_x:-0}" -gt 0 ]; then
+            xdotool mousemove "$sheet_close_x" "$sheet_close_y" click 1 2>>"$XDOTOOL_LOG" || true
+            sleep 1.2
+            xdotool mousemove 1500 500 2>>"$XDOTOOL_LOG" || true
+            sleep 0.3
+            import -window root "$LICENSE_CLOSED2_SHOT" 2>>/tmp/xinm-import.log || true
+        fi
     fi
 fi
 sheet_close_diff=999999; sheet_close_dialog_open=no
@@ -1599,8 +1708,36 @@ if [ "${sheet_close_x:-0}" -gt 0 ]; then
     sheet_close_diff=$(dialog_diff "$ABOUT_SHOT" "$LICENSE_CLOSED2_SHOT")
     sheet_close_dialog_open=$([ -n "$(dialog_window)" ] && echo yes || echo no)
 fi
-echo "license_sheet_close_at=${sheet_close_x:-0},${sheet_close_y:-0} sheet2_bright_pixels=${sheet2_bright:-0} sheet2_bright_bbox=${sheet2_bx0:-0},${sheet2_by0:-0}..${sheet2_bx1:-0},${sheet2_by1:-0}"
+echo "license_sheet_close_at=${sheet_close_x:-0},${sheet_close_y:-0} license_sheet_close_rose_pixels=${close_rose_px:-0} sheet2_bright_pixels=${sheet2_bright:-0} sheet2_bright_bbox=${sheet2_bx0:-0},${sheet2_by0:-0}..${sheet2_bx1:-0},${sheet2_by1:-0} sheet2_purple_pixels=${sheet2_purple:-0} sheet2_purple_bbox=${sheet2_px0:-0},${sheet2_py0:-0}..${sheet2_px1:-0},${sheet2_py1:-0}"
 echo "sheet_close_button_restored_pixels=${sheet_close_diff:-999999} sheet_close_button_dialog_open=$sheet_close_dialog_open"
+
+# (f) clicking the dimmed area outside the card also dismisses the sheet:
+# the OverlaySheet template's full-window sheetHandler MouseArea closes the
+# popup on release when the pointer did not drag, so the dialog must stay
+# open and the About page come back unchanged.
+sheet3_bright=0; outer_x=0; outer_y=0; sheet_outside_diff=999999; sheet_outside_dialog_open=no
+if [ "$lic_clicked" = yes ]; then
+    xdotool mousemove "$lic_x" "$lic_y" click 1 2>>"$XDOTOOL_LOG" || true
+    sleep 1.5
+    xdotool mousemove 1500 500 2>>"$XDOTOOL_LOG" || true
+    sleep 0.3
+    import -window root "$LICENSE_SHOT3" 2>>/tmp/xinm-import.log || true
+    read -r _ _ sheet3_bright _ _ _ _ _ <<<"$(about_sheet_metrics "$ABOUT_SHOT" "$LICENSE_SHOT3")"
+    if [ "${sheet3_bright:-0}" -gt 0 ]; then
+        outer_x=$(( X + 30 ))
+        outer_y=$(( Y + 30 ))
+        xdotool mousemove "$outer_x" "$outer_y" click 1 2>>"$XDOTOOL_LOG" || true
+        sleep 1.2
+        xdotool mousemove 1500 500 2>>"$XDOTOOL_LOG" || true
+        sleep 0.3
+        import -window root "$LICENSE_CLOSED3_SHOT" 2>>/tmp/xinm-import.log || true
+    fi
+    if [ "${outer_x:-0}" -gt 0 ] && [ -f "$LICENSE_CLOSED3_SHOT" ]; then
+        sheet_outside_diff=$(dialog_diff "$ABOUT_SHOT" "$LICENSE_CLOSED3_SHOT")
+        sheet_outside_dialog_open=$([ -n "$(dialog_window)" ] && echo yes || echo no)
+    fi
+fi
+echo "license_sheet3_bright_pixels=${sheet3_bright:-0} sheet_outside_click_at=${outer_x:-0},${outer_y:-0} sheet_outside_restored_pixels=${sheet_outside_diff:-999999} sheet_outside_dialog_open=$sheet_outside_dialog_open"
 
 # Back to Entries: Apply/Cancel are hidden on the About page, so return to a
 # page that has them before the Cancel click below.
@@ -1787,8 +1924,9 @@ case "${mail_open_request:-}" in *"mailto:mart@kde.org"*) ;; *) fail="$fail abou
 [ "${mail_bands:-0}" -lt 3 ] && fail="$fail about-mail-blank-after-click"
 [ "${mail_diff:-0}" -gt 3000 ] && fail="$fail about-mail-damaged-page"
 [ "$lic_clicked" != yes ] && fail="$fail about-license-not-clicked"
-[ "${sheet_chg8:-0}" -lt 300000 ] && fail="$fail about-license-sheet-not-shown"
-[ "${sheet_chg24:-0}" -lt 150000 ] && fail="$fail about-license-sheet-dim-missing"
+[ "${sheet_chg8:-0}" -lt 150000 ] && fail="$fail about-license-sheet-not-shown"
+[ "${sheet_chg24:-0}" -lt 30000 ] && fail="$fail about-license-sheet-not-shown"
+[ "${sheet_dim:-0}" -lt 50000 ] && fail="$fail about-license-sheet-dim-missing"
 [ "${sheet_bright:-0}" -lt 15000 ] && fail="$fail about-license-sheet-card-missing"
 [ "$(( ${sheet_bx1:-0} - ${sheet_bx0:-0} ))" -lt 400 ] && fail="$fail about-license-sheet-card-missing"
 [ "$(( ${sheet_by1:-0} - ${sheet_by0:-0} ))" -lt 400 ] && fail="$fail about-license-sheet-card-missing"
@@ -1799,9 +1937,19 @@ case "${mail_open_request:-}" in *"mailto:mart@kde.org"*) ;; *) fail="$fail abou
 [ "${sheet_esc_chg8:-999999}" -gt 1000 ] && fail="$fail about-license-sheet-escape-residue"
 [ "$sheet_escape_dialog_open" != yes ] && fail="$fail about-license-escape-closed-dialog"
 [ "${sheet_close_x:-0}" -le 0 ] && fail="$fail about-license-sheet-not-reopened"
+[ "${close_rose_px:-0}" -lt 20 ] && fail="$fail about-license-close-button-not-found"
 [ "${sheet2_bright:-0}" -lt 15000 ] && fail="$fail about-license-sheet-not-reopened"
 [ "${sheet_close_diff:-999999}" -gt 1000 ] && fail="$fail about-license-sheet-not-dismissed-by-button"
 [ "$sheet_close_dialog_open" != yes ] && fail="$fail about-license-button-closed-dialog"
+[ "${sheet_purple:-0}" -lt 100000 ] && fail="$fail about-license-card-not-purple"
+[ "${sheet_gray:-0}" -gt 3000 ] && fail="$fail about-license-card-still-view-gray"
+[ "${sheet_scroll_diff:-0}" -lt 1500 ] && fail="$fail about-license-text-not-scrolled"
+[ "${sheet_scroll_purple:-0}" -lt 100000 ] && fail="$fail about-license-scroll-lost-card"
+[ "$sheet_scroll_dialog_open" != yes ] && fail="$fail about-license-scroll-closed-dialog"
+[ "${sheet2_purple:-0}" -lt 100000 ] && fail="$fail about-license-reopened-card-not-purple"
+[ "${sheet3_bright:-0}" -lt 15000 ] && fail="$fail about-license-sheet-not-reopened-for-outside"
+[ "${sheet_outside_diff:-999999}" -gt 1000 ] && fail="$fail about-license-sheet-not-dismissed-by-outside-click"
+[ "$sheet_outside_dialog_open" != yes ] && fail="$fail about-license-outside-click-closed-dialog"
 [ -n "$still" ] && fail="$fail dialog-did-not-close"
 [ "${closed_diff:-0}" -gt 2000 ] && fail="$fail desktop-not-restored"
 [ "$kglobalaccel_running" != yes ] && fail="$fail kglobalaccel-not-running"

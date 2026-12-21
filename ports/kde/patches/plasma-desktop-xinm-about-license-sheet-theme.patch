@@ -1,0 +1,16 @@
+--- a/plasma-desktop/desktoppackage/contents/configuration/AboutPlugin.qml
++++ b/plasma-desktop/desktoppackage/contents/configuration/AboutPlugin.qml
+@@ -87,6 +87,13 @@
+             // unsaved changes instead of dismissing the sheet.
+             focus: true
+ 
++            // The Kirigami.OverlaySheet template pins its own theme color set
++            // to Kirigami.Theme.View (dark gray #1a1c1e), which clashes with
++            // the deep purple Window surface (#2B1450) of this settings dialog.
++            // Take the dialog's color set so the license card, title, text
++            // and close button follow the XinM purple theme.
++            Kirigami.Theme.colorSet: Kirigami.Theme.Window
++
+             onClosed: destroy()
+ 
+             Kirigami.SelectableLabel {
