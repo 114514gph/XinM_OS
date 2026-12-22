@@ -543,7 +543,21 @@ emits `globalShortcutPressed` for the applet once while `Ctrl+C` stays
 silent; the same holds after the Shadowing error (config `Ctrl+K, Ctrl+L`,
 `keys=[67108939]`, a real `Ctrl+K` then `Ctrl+L` sequence still triggers the
 applet); Clear + Apply after each case returns the action to `none`/`keys=[0]`
-and the presses then stay silent;
+and the presses then stay silent; the multi-key boundary cases are covered
+too: recording `Ctrl+K, Ctrl+C` (whose second chord is the standard Copy
+shortcut) raises no "Conflict with Standard Application Shortcut" prompt
+because `KeySequenceValidator::validateStandardShortcut()` calls
+`KStandardShortcut::find()` on the whole sequence and the standard shortcut
+table only stores single chords, Apply stores `Ctrl+K\, Ctrl+C` and
+kglobalaccel fires only when `Ctrl+K` is followed by `Ctrl+C` (`Ctrl+C`
+alone and `Ctrl+K` alone stay silent); recording the three-chord sequence
+`Ctrl+K, Ctrl+L, Ctrl+J` within `KKeySequenceRecorder`'s 600 ms idle window
+(and `MaxKeyCount=4`) also succeeds silently, is written as three escaped
+KConfig chords and only triggers after the third chord; both are cleared +
+Applied back to `none` and pressed again to prove the grab is gone. The
+"Global Shortcut Shadowing" (shadowed) error dialog is dismissed with
+Escape in this pass (`Return` only as fallback, `shadowed_dismiss_via=escape`)
+so both the default-button and `QDialog::rejected` paths are exercised;
 `scripts/notifications-test.sh` checks that `org.freedesktop.Notifications` is
 answered by Plasma, then sends a toast with `notify-send` and verifies it by
 pixel bounding box, because the applet can be present yet fail to host the

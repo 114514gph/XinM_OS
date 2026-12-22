@@ -105,7 +105,9 @@
 #      registration (kglobalshortcutsrc rewritten to none, D-Bus keys=[],
 #      real press silent) while the UI still showed the old shortcut. Fixed
 #      in patches/kdeclarative-keysequence-reject-keep-shortcut.patch (only
-#      steal a sequence that differs from currentKeySequence()). The test
+#      steal a sequence that differs from the last stable key sequence; the
+#      recorder holds the candidate while finishing, so the accepted path
+#      updates lastStable explicitly). The test
 #      applies Ctrl+Alt+K, records Ctrl+C, cancels the standard conflict
 #      dialog and verifies config, kglobalaccel and a real Ctrl+Alt+K press
 #      still fire, then clears + Apply back to baseline.
@@ -126,7 +128,19 @@
 #      none, show dashboard stays Ctrl+F12 in config and kglobalaccel, and
 #      _NET_SHOWING_DESKTOP is left at its pre-test value (pressing the
 #      registered Ctrl+F12 had toggled it, the script presses it again to
-#      toggle back).
+#      toggle back). The error dialog is dismissed with Escape here (Return is
+#      only a fallback), proving the QDialog::rejected -> KeySequenceValidator
+#      reject path keeps the state too.
+#  20. multi-key boundary cases: recording "Ctrl+K, Ctrl+C" (second chord is
+#      KStandardShortcut::Copy) raises no conflict dialog because
+#      KStandardShortcut::find() matches whole single-chord sequences only;
+#      Apply writes Ctrl+K\, Ctrl+C, kglobalaccel fires only when Ctrl+K is
+#      followed by Ctrl+C (Ctrl+C alone and Ctrl+K alone stay silent).
+#      Recording the three-chord sequence "Ctrl+K, Ctrl+L, Ctrl+J" (within
+#      KKeySequenceRecorder's MaxKeyCount=4 and 600 ms idle window) also
+#      succeeds with no dialog, writes three escaped chords, and kglobalaccel
+#      fires only after the third chord. Both are cleared + Applied back to
+#      baseline and pressed again to prove the registration is gone.
 #
 # usage: tray-settings-dialog-test.sh SHOT_DIR [SCREENSHOT]
 set -uo pipefail
@@ -149,6 +163,10 @@ MULTIKEY_SHOT="$SHOT_DIR/xinm-plasma-tray-settings-shortcut-multikey.png"
 MULTIKEY_CROP="$SHOT_DIR/xinm-plasma-tray-settings-shortcut-multikey-crop.png"
 MODONLY_SHOT="$SHOT_DIR/xinm-plasma-tray-settings-shortcut-modonly.png"
 MODONLY_CROP="$SHOT_DIR/xinm-plasma-tray-settings-shortcut-modonly-crop.png"
+STD2_SHOT="$SHOT_DIR/xinm-plasma-tray-settings-shortcut-multikey-std.png"
+STD2_CROP="$SHOT_DIR/xinm-plasma-tray-settings-shortcut-multikey-std-crop.png"
+TRIPLE_SHOT="$SHOT_DIR/xinm-plasma-tray-settings-shortcut-triple.png"
+TRIPLE_CROP="$SHOT_DIR/xinm-plasma-tray-settings-shortcut-triple-crop.png"
 OK_APPLIED_SHOT="$SHOT_DIR/xinm-plasma-tray-settings-ok-applied.png"
 OK_REVERTED_SHOT="$SHOT_DIR/xinm-plasma-tray-settings-ok-reverted.png"
 CONFLICT_STD_SHOT="$SHOT_DIR/xinm-plasma-tray-settings-shortcut-conflict.png"
@@ -187,6 +205,8 @@ CAPTURING_SHOT=/tmp/xinm-tray-settings-capturing.png
 CLEARED_SHOT=/tmp/xinm-tray-settings-cleared.png
 MULTIKEY_CLEARED=/tmp/xinm-tray-settings-multikey-cleared.png
 MODONLY_CLEARED=/tmp/xinm-tray-settings-modonly-cleared.png
+STD2_CLEARED=/tmp/xinm-tray-settings-multikey-std-cleared.png
+TRIPLE_CLEARED=/tmp/xinm-tray-settings-triple-cleared.png
 GLOBAL_ACCEPT_CLEARED=/tmp/xinm-tray-settings-global-accepted-cleared.png
 REOPENED_SHOT=/tmp/xinm-tray-reopened.png
 REOPENED_ENTRIES=/tmp/xinm-tray-reopened-entries.png
@@ -1049,7 +1069,7 @@ show_dashboard_config() { shortcut_config_active "show dashboard="; }
 #                already carries bit 0x01000000, so combined = 0x0500003b)
 # Note: KGlobalShortcutInfo::operator<< serialises only key[0] of every
 # QKeySequence, so a multi-key shortcut shows its first chord here; the full
-# two-chord value is asserted in kglobalshortcutsrc.
+# multi-chord value is asserted in kglobalshortcutsrc.
 # Prints "activate widget <id> keys=[...] ctrl_alt_k=... ctrl_c=... ctrl_k=... mod_ctrl_alt=... ctrl_f12=...".
 kga_applet_summary() {
     python3 - "$1" <<'PY'
@@ -1790,6 +1810,234 @@ echo "modonly_triggers_after_clear=${modonly_cleared_triggers:-0}"
 # the single-chord section left behind ($shortcut_after_clear = none).
 echo "shortcut_config_after_extra=${shortcut_after_modonly_clear:-unknown}"
 
+# ------------- Keyboard Shortcuts multi-key boundary tests (h1 / h2) ------
+# (h1) Second chord is a standard application shortcut ("Ctrl+K, Ctrl+C"):
+# KeySequenceValidator::validateStandardShortcut() passes the whole
+# QKeySequence to KStandardShortcut::find(), whose per-action cut lists only
+# contain single chords, so a two-chord sequence cannot match Copy exactly.
+# No "Conflict with Standard Application Shortcut" dialog is expected;
+# Apply stores "Ctrl+K, Ctrl+C" and kglobalaccel must fire only on the
+# complete pair: Ctrl+C alone emits nothing, Ctrl+K alone emits nothing
+# (pending first chord), Ctrl+K then Ctrl+C completes and triggers once.
+ms_prev=$shortcut_after_modonly_clear
+ms_conflict=no; ms_dialog_open=""; ms_clear_wait_ms=""; ms_cleared_diff=0
+shortcut_after_multikey_std_apply=""; shortcut_after_multikey_std_clear=""
+xdotool mousemove 1500 500 2>>"$XDOTOOL_LOG" || true
+sleep 0.4
+wins_before=$(plasmashell_windows)
+xdotool mousemove "$keyseq_x" "$keyseq_y" click 1 2>>"$XDOTOOL_LOG" || true
+sleep 1
+import -window root "$POLL" 2>>/tmp/xinm-import.log || true
+ms_capturing_diff=$(dialog_diff "$SHORTCUTS_SHOT" "$POLL")
+echo "multikey_std_capture_changed_pixels=${ms_capturing_diff:-0}"
+# Ctrl+K, then 150 ms later Ctrl+C while the recorder's 600 ms idle timer is
+# still running, so both chords land in one QKeySequence.
+xdotool keydown ctrl sleep 0.05 key k sleep 0.05 keyup ctrl sleep 0.15 \
+    keydown ctrl sleep 0.05 key c sleep 0.05 keyup ctrl 2>>"$XDOTOOL_LOG" || true
+xdotool mousemove 1500 500 2>>"$XDOTOOL_LOG" || true
+sleep 2.5
+import -window root "$STD2_SHOT" 2>>/tmp/xinm-import.log || true
+ms_changed=$(dialog_diff "$SHORTCUTS_SHOT" "$STD2_SHOT")
+ms_row_changed=$(diff_region "$SHORTCUTS_SHOT" "$STD2_SHOT" \
+    $(( X + WIDTH * 130 / 720 )) $(( Y + HEIGHT * 62 / 540 )) \
+    $(( WIDTH * 250 / 720 )) $(( HEIGHT * 38 / 540 )))
+ms_apply_changed=$(diff_region "$SHORTCUTS_SHOT" "$STD2_SHOT" \
+    $(( X + WIDTH * 540 / 720 )) $(( Y + HEIGHT * 505 / 540 )) \
+    $(( WIDTH * 90 / 720 )) $(( HEIGHT * 33 / 540 )))
+crop_dialog "$STD2_SHOT" "$STD2_CROP"
+if [ "$(plasmashell_windows)" != "$wins_before" ]; then
+    ms_conflict=yes
+    xdotool key Escape 2>>"$XDOTOOL_LOG" || true
+    sleep 1
+fi
+echo "multikey_std_recorded_changed_pixels=${ms_changed:-0} multikey_std_row_changed_pixels=${ms_row_changed:-0} multikey_std_apply_changed_pixels=${ms_apply_changed:-0}"
+echo "multikey_std_conflict_dialog=$ms_conflict"
+
+xdotool mousemove "$apply_x" "$apply_y" click 1 2>>"$XDOTOOL_LOG" || true
+wait_shortcut_change "$ms_prev" 12 || true
+ms_apply_ms=$SHORTCUT_MS
+shortcut_after_multikey_std_apply=$SHORTCUT_VAL
+echo "multikey_std_apply_wait_ms=${ms_apply_ms:-timeout}"
+echo "shortcut_config_after_multikey_std_apply=${shortcut_after_multikey_std_apply:-unknown}"
+sleep 1
+ms_dialog_open=$([ -n "$(dialog_window)" ] && echo yes || echo no)
+echo "multikey_std_apply_dialog_open=$ms_dialog_open"
+kga_infos_ms=$(gdbus call --session --dest org.kde.kglobalaccel --object-path /component/plasmashell \
+    --method org.kde.kglobalaccel.Component.allShortcutInfos 2>/dev/null || true)
+printf '%s\n' "$kga_infos_ms" > /tmp/xinm-kga-applet-multikey-std.txt
+kga_after_multikey_std_apply=$(kga_applet_summary /tmp/xinm-kga-applet-multikey-std.txt)
+echo "kglobalaccel_after_multikey_std_apply=${kga_after_multikey_std_apply:-none}"
+
+# Real presses against the registered Ctrl+K, Ctrl+C sequence: the order is
+# deliberate - second chord alone first (must not match any registered
+# sequence), then the first chord (pending, silent), then the second chord
+# (completes the pair and fires once).
+KGA_MON_MULTI_STD=/tmp/xinm-kga-mon-multikey-std.log
+kga_monitor_start "$KGA_MON_MULTI_STD"
+sleep 0.5
+xdotool keydown ctrl sleep 0.05 key c sleep 0.05 keyup ctrl 2>>"$XDOTOOL_LOG" || true
+sleep 1
+ms_c_alone_triggers=$(kga_trigger_count "$KGA_MON_MULTI_STD")
+xdotool keydown ctrl sleep 0.05 key k sleep 0.05 keyup ctrl 2>>"$XDOTOOL_LOG" || true
+sleep 0.8
+ms_first_triggers=$(kga_trigger_count "$KGA_MON_MULTI_STD")
+xdotool keydown ctrl sleep 0.05 key c sleep 0.05 keyup ctrl 2>>"$XDOTOOL_LOG" || true
+sleep 1.5
+ms_complete_triggers=$(kga_trigger_count "$KGA_MON_MULTI_STD")
+kga_monitor_stop
+echo "multikey_std_triggers_second_chord_alone=${ms_c_alone_triggers:-0} multikey_std_triggers_first_chord=${ms_first_triggers:-0} multikey_std_triggers_complete=${ms_complete_triggers:-0}"
+
+xdotool mousemove 1500 500 2>>"$XDOTOOL_LOG" || true
+sleep 0.4
+ms_clear_pos=$(find_clear_button "$STD2_SHOT" "$X" "$Y" "$WIDTH" "$HEIGHT")
+read -r ms_clear_x ms_clear_y <<<"$ms_clear_pos"
+echo "multikey_std_clear_button_at=${ms_clear_x:-0},${ms_clear_y:-0}"
+if [ "${ms_clear_x:-0}" -gt 0 ]; then
+    xdotool mousemove "$ms_clear_x" "$ms_clear_y" click 1 2>>"$XDOTOOL_LOG" || true
+    sleep 1
+    import -window root "$STD2_CLEARED" 2>>/tmp/xinm-import.log || true
+    ms_cleared_diff=$(diff_region "$STD2_SHOT" "$STD2_CLEARED" \
+        $(( X + WIDTH * 130 / 720 )) $(( Y + HEIGHT * 62 / 540 )) \
+        $(( WIDTH * 250 / 720 )) $(( HEIGHT * 38 / 540 )))
+    xdotool mousemove "$apply_x" "$apply_y" click 1 2>>"$XDOTOOL_LOG" || true
+    wait_shortcut_change "$shortcut_after_multikey_std_apply" 12 || true
+    ms_clear_wait_ms=$SHORTCUT_MS
+    shortcut_after_multikey_std_clear=$SHORTCUT_VAL
+fi
+echo "multikey_std_cleared_row_changed_pixels=${ms_cleared_diff:-0}"
+echo "multikey_std_clear_wait_ms=${ms_clear_wait_ms:-timeout}"
+echo "shortcut_config_after_multikey_std_clear=${shortcut_after_multikey_std_clear:-unknown}"
+sleep 1
+xdotool mousemove 1500 500 2>>"$XDOTOOL_LOG" || true
+import -window root "$POLL" 2>>/tmp/xinm-import.log || true
+ms_page_restored=$(dialog_diff "$SHORTCUTS_SHOT" "$POLL")
+kga_infos_ms_clear=$(gdbus call --session --dest org.kde.kglobalaccel --object-path /component/plasmashell \
+    --method org.kde.kglobalaccel.Component.allShortcutInfos 2>/dev/null || true)
+printf '%s\n' "$kga_infos_ms_clear" > /tmp/xinm-kga-applet-multikey-std-after-clear.txt
+kga_after_multikey_std_clear=$(kga_applet_summary /tmp/xinm-kga-applet-multikey-std-after-clear.txt)
+echo "multikey_std_page_restored_pixels=${ms_page_restored:-0}"
+echo "kglobalaccel_after_multikey_std_clear=${kga_after_multikey_std_clear:-none}"
+KGA_MON_MULTI_STD_CLEAR=/tmp/xinm-kga-mon-multikey-std-cleared.log
+kga_monitor_start "$KGA_MON_MULTI_STD_CLEAR"
+sleep 0.5
+xdotool keydown ctrl sleep 0.05 key k sleep 0.05 keyup ctrl sleep 0.2 \
+    keydown ctrl sleep 0.05 key c sleep 0.05 keyup ctrl 2>>"$XDOTOOL_LOG" || true
+sleep 1.5
+ms_cleared_triggers=$(kga_trigger_count "$KGA_MON_MULTI_STD_CLEAR")
+kga_monitor_stop
+echo "multikey_std_triggers_after_clear=${ms_cleared_triggers:-0}"
+
+# (h2) Three chords ("Ctrl+K, Ctrl+L, Ctrl+J"): KKeySequenceRecorder allows up
+# to four chords (MaxKeyCount=4, 600 ms idle gap between chords), so a third
+# chord must be recorded, written as one escaped KConfig list item with two
+# escaped commas, and matched incrementally by kglobalaccel: Ctrl+K and
+# Ctrl+K, Ctrl+L stay silent, Ctrl+J completes the sequence and triggers.
+t3_prev=$shortcut_after_multikey_std_clear
+t3_conflict=no; t3_dialog_open=""; t3_clear_wait_ms=""; t3_cleared_diff=0
+shortcut_after_triple_apply=""; shortcut_after_triple_clear=""
+xdotool mousemove 1500 500 2>>"$XDOTOOL_LOG" || true
+sleep 0.4
+wins_before=$(plasmashell_windows)
+xdotool mousemove "$keyseq_x" "$keyseq_y" click 1 2>>"$XDOTOOL_LOG" || true
+sleep 1
+import -window root "$POLL" 2>>/tmp/xinm-import.log || true
+t3_capturing_diff=$(dialog_diff "$SHORTCUTS_SHOT" "$POLL")
+echo "triple_capture_changed_pixels=${t3_capturing_diff:-0}"
+xdotool keydown ctrl sleep 0.05 key k sleep 0.05 keyup ctrl sleep 0.15 \
+    keydown ctrl sleep 0.05 key l sleep 0.05 keyup ctrl sleep 0.15 \
+    keydown ctrl sleep 0.05 key j sleep 0.05 keyup ctrl 2>>"$XDOTOOL_LOG" || true
+xdotool mousemove 1500 500 2>>"$XDOTOOL_LOG" || true
+sleep 2.5
+import -window root "$TRIPLE_SHOT" 2>>/tmp/xinm-import.log || true
+t3_changed=$(dialog_diff "$SHORTCUTS_SHOT" "$TRIPLE_SHOT")
+t3_row_changed=$(diff_region "$SHORTCUTS_SHOT" "$TRIPLE_SHOT" \
+    $(( X + WIDTH * 130 / 720 )) $(( Y + HEIGHT * 62 / 540 )) \
+    $(( WIDTH * 250 / 720 )) $(( HEIGHT * 38 / 540 )))
+t3_apply_changed=$(diff_region "$SHORTCUTS_SHOT" "$TRIPLE_SHOT" \
+    $(( X + WIDTH * 540 / 720 )) $(( Y + HEIGHT * 505 / 540 )) \
+    $(( WIDTH * 90 / 720 )) $(( HEIGHT * 33 / 540 )))
+crop_dialog "$TRIPLE_SHOT" "$TRIPLE_CROP"
+if [ "$(plasmashell_windows)" != "$wins_before" ]; then
+    t3_conflict=yes
+    xdotool key Escape 2>>"$XDOTOOL_LOG" || true
+    sleep 1
+fi
+echo "triple_recorded_changed_pixels=${t3_changed:-0} triple_row_changed_pixels=${t3_row_changed:-0} triple_apply_changed_pixels=${t3_apply_changed:-0}"
+echo "triple_conflict_dialog=$t3_conflict"
+
+xdotool mousemove "$apply_x" "$apply_y" click 1 2>>"$XDOTOOL_LOG" || true
+wait_shortcut_change "$t3_prev" 12 || true
+t3_apply_ms=$SHORTCUT_MS
+shortcut_after_triple_apply=$SHORTCUT_VAL
+echo "triple_apply_wait_ms=${t3_apply_ms:-timeout}"
+echo "shortcut_config_after_triple_apply=${shortcut_after_triple_apply:-unknown}"
+sleep 1
+t3_dialog_open=$([ -n "$(dialog_window)" ] && echo yes || echo no)
+echo "triple_apply_dialog_open=$t3_dialog_open"
+kga_infos_t3=$(gdbus call --session --dest org.kde.kglobalaccel --object-path /component/plasmashell \
+    --method org.kde.kglobalaccel.Component.allShortcutInfos 2>/dev/null || true)
+printf '%s\n' "$kga_infos_t3" > /tmp/xinm-kga-applet-triple.txt
+kga_after_triple_apply=$(kga_applet_summary /tmp/xinm-kga-applet-triple.txt)
+echo "kglobalaccel_after_triple_apply=${kga_after_triple_apply:-none}"
+
+KGA_MON_TRIPLE=/tmp/xinm-kga-mon-triple.log
+kga_monitor_start "$KGA_MON_TRIPLE"
+sleep 0.5
+xdotool keydown ctrl sleep 0.05 key k sleep 0.05 keyup ctrl 2>>"$XDOTOOL_LOG" || true
+sleep 0.6
+t3_first_triggers=$(kga_trigger_count "$KGA_MON_TRIPLE")
+xdotool keydown ctrl sleep 0.05 key l sleep 0.05 keyup ctrl 2>>"$XDOTOOL_LOG" || true
+sleep 0.6
+t3_two_triggers=$(kga_trigger_count "$KGA_MON_TRIPLE")
+xdotool keydown ctrl sleep 0.05 key j sleep 0.05 keyup ctrl 2>>"$XDOTOOL_LOG" || true
+sleep 1.5
+t3_complete_triggers=$(kga_trigger_count "$KGA_MON_TRIPLE")
+kga_monitor_stop
+echo "triple_triggers_first_chord=${t3_first_triggers:-0} triple_triggers_two_chords=${t3_two_triggers:-0} triple_triggers_complete=${t3_complete_triggers:-0}"
+
+xdotool mousemove 1500 500 2>>"$XDOTOOL_LOG" || true
+sleep 0.4
+t3_clear_pos=$(find_clear_button "$TRIPLE_SHOT" "$X" "$Y" "$WIDTH" "$HEIGHT")
+read -r t3_clear_x t3_clear_y <<<"$t3_clear_pos"
+echo "triple_clear_button_at=${t3_clear_x:-0},${t3_clear_y:-0}"
+if [ "${t3_clear_x:-0}" -gt 0 ]; then
+    xdotool mousemove "$t3_clear_x" "$t3_clear_y" click 1 2>>"$XDOTOOL_LOG" || true
+    sleep 1
+    import -window root "$TRIPLE_CLEARED" 2>>/tmp/xinm-import.log || true
+    t3_cleared_diff=$(diff_region "$TRIPLE_SHOT" "$TRIPLE_CLEARED" \
+        $(( X + WIDTH * 130 / 720 )) $(( Y + HEIGHT * 62 / 540 )) \
+        $(( WIDTH * 250 / 720 )) $(( HEIGHT * 38 / 540 )))
+    xdotool mousemove "$apply_x" "$apply_y" click 1 2>>"$XDOTOOL_LOG" || true
+    wait_shortcut_change "$shortcut_after_triple_apply" 12 || true
+    t3_clear_wait_ms=$SHORTCUT_MS
+    shortcut_after_triple_clear=$SHORTCUT_VAL
+fi
+echo "triple_cleared_row_changed_pixels=${t3_cleared_diff:-0}"
+echo "triple_clear_wait_ms=${t3_clear_wait_ms:-timeout}"
+echo "shortcut_config_after_triple_clear=${shortcut_after_triple_clear:-unknown}"
+sleep 1
+xdotool mousemove 1500 500 2>>"$XDOTOOL_LOG" || true
+import -window root "$POLL" 2>>/tmp/xinm-import.log || true
+t3_page_restored=$(dialog_diff "$SHORTCUTS_SHOT" "$POLL")
+kga_infos_t3_clear=$(gdbus call --session --dest org.kde.kglobalaccel --object-path /component/plasmashell \
+    --method org.kde.kglobalaccel.Component.allShortcutInfos 2>/dev/null || true)
+printf '%s\n' "$kga_infos_t3_clear" > /tmp/xinm-kga-applet-triple-after-clear.txt
+kga_after_triple_clear=$(kga_applet_summary /tmp/xinm-kga-applet-triple-after-clear.txt)
+echo "triple_page_restored_pixels=${t3_page_restored:-0}"
+echo "kglobalaccel_after_triple_clear=${kga_after_triple_clear:-none}"
+KGA_MON_TRIPLE_CLEAR=/tmp/xinm-kga-mon-triple-cleared.log
+kga_monitor_start "$KGA_MON_TRIPLE_CLEAR"
+sleep 0.5
+xdotool keydown ctrl sleep 0.05 key k sleep 0.05 keyup ctrl sleep 0.2 \
+    keydown ctrl sleep 0.05 key l sleep 0.05 keyup ctrl sleep 0.2 \
+    keydown ctrl sleep 0.05 key j sleep 0.05 keyup ctrl 2>>"$XDOTOOL_LOG" || true
+sleep 1.5
+t3_cleared_triggers=$(kga_trigger_count "$KGA_MON_TRIPLE_CLEAR")
+kga_monitor_stop
+echo "triple_triggers_after_clear=${t3_cleared_triggers:-0}"
+# Back on the baseline state (shortcut none, page restored) for the conflict
+# section below.
+
 # ------------------------------------------- Keyboard Shortcuts conflicts --
 # KeySequenceValidator checks a newly recorded sequence before accepting it.
 # Ctrl+C is KStandardShortcut::Copy -> "Conflict with Standard Application
@@ -2453,6 +2701,7 @@ echo "shadow_cleared_triggers=$sh_cleared_triggers"
 sd_before_prop=$(showing_desktop_state)
 sd_before_config=$(activate_shortcut_config)
 sd_conflict=no; sd_win=""; sd_geom=""; sd_ms=""; sd_title=""; sd_close_ms=""
+sd_dismiss_via="none"
 xdotool mousemove 1500 500 2>>"$XDOTOOL_LOG" || true
 sleep 0.4
 wins_before=$(plasmashell_windows)
@@ -2471,11 +2720,21 @@ if wait_new_window "$wins_before" 10 40; then
     import -window root "$SHADOWED_SHOT" 2>>/tmp/xinm-import.log || true
     crop_region "$SHADOWED_SHOT" "$SHADOWED_CROP" "$sd_x" "$sd_y" "$sd_w" "$sd_h"
     sd_title=$(xdotool getwindowname "$sd_win" 2>/dev/null || true)
-    xdotool key Return 2>>"$XDOTOOL_LOG" || true
+    # Dismiss the single-OK error dialog with Escape (QDialog::Escape maps to
+    # KMessageDialog::Cancel -> KeySequenceValidator::reject()), the keyboard
+    # path that is independent of the focused default button. Return is kept
+    # only as a fallback so a failed Escape cannot wedge the rest of the run.
+    xdotool key Escape 2>>"$XDOTOOL_LOG" || true
     sleep 0.5
-    if ! wait_window_gone "$sd_win" 2; then
-        xdotool key Escape 2>>"$XDOTOOL_LOG" || true
-        wait_window_gone "$sd_win" 4 || true
+    if wait_window_gone "$sd_win" 2; then
+        sd_dismiss_via=escape
+    else
+        sd_dismiss_via=return-fallback
+        xdotool key Return 2>>"$XDOTOOL_LOG" || true
+        sleep 0.5
+        if ! wait_window_gone "$sd_win" 2; then
+            wait_window_gone "$sd_win" 4 || true
+        fi
     fi
     sd_close_ms=$WIN_CLOSED_MS
 else
@@ -2502,10 +2761,11 @@ for _ in 1 2 3; do
     sd_after_prop=$(showing_desktop_state)
 done
 echo "shadowed_conflict=$sd_conflict shadowed_geometry=${sd_geom:-none} shadowed_detect_ms=${sd_ms:-timeout} shadowed_title=${sd_title:-none}"
-echo "shadowed_close_wait_ms=${sd_close_ms:-timeout} shadowed_restored_pixels=${sd_restored:-0} shadowed_dialog_open=$sd_dialog_open"
+echo "shadowed_close_wait_ms=${sd_close_ms:-timeout} shadowed_dismiss_via=$sd_dismiss_via shadowed_restored_pixels=${sd_restored:-0} shadowed_dialog_open=$sd_dialog_open"
 echo "shadowed_config_before=${sd_before_config:-unknown} shadowed_config_after=${sd_config_after:-unknown}"
 echo "kglobalaccel_shadowed_after=${sd_kga_after:-none} kglobalaccel_show_dashboard_after_shadowed=${sd_dash_after:-none} show_dashboard_config_after_shadowed=${sd_showdash_after:-unknown}"
-echo "shadowed_showing_desktop_before=${sd_before_prop:-none} shadowed_showing_desktop_after=${sd_after_prop:-none} shadowed_norm_presses=$sd_norm_presses"# ------------------------------------------------------------- About page --
+echo "shadowed_showing_desktop_before=${sd_before_prop:-none} shadowed_showing_desktop_after=${sd_after_prop:-none} shadowed_norm_presses=$sd_norm_presses"
+# ------------------------------------------------------------- About page --
 xdotool mousemove "$side_x" "$about_y" click 1 2>>"$XDOTOOL_LOG" || true
 wait_page_switch "$SHORTCUTS_SHOT" 1500
 about_ms=$PAGE_MS
@@ -2965,6 +3225,36 @@ case "${shortcut_after_modonly_clear:-}" in *"Ctrl+Alt"*|""|unset) fail="$fail m
 case "${kga_after_modonly_clear:-}" in *"mod_ctrl_alt=yes"*) fail="$fail modonly-not-released-by-kglobalaccel" ;; esac
 [ "${modonly_page_restored:-0}" -gt 50 ] && fail="$fail modonly-page-not-restored"
 [ "${modonly_cleared_triggers:-0}" -ne 0 ] && fail="$fail modonly-triggered-after-clear"
+[ "${ms_capturing_diff:-0}" -lt 100 ] && fail="$fail multikey-std-capture-mode-not-entered"
+[ "${ms_row_changed:-0}" -lt 100 ] && fail="$fail multikey-std-not-recorded"
+[ "${ms_apply_changed:-0}" -lt 20 ] && fail="$fail multikey-std-apply-not-enabled"
+[ "$ms_conflict" != no ] && fail="$fail multikey-std-unexpected-conflict-dialog"
+case "${shortcut_after_multikey_std_apply:-}" in *"=Ctrl+K, Ctrl+C") ;; *) fail="$fail multikey-std-not-saved" ;; esac
+case "${kga_after_multikey_std_apply:-}" in *"ctrl_k=yes"*) ;; *) fail="$fail multikey-std-not-registered-with-kglobalaccel" ;; esac
+[ "$ms_dialog_open" != yes ] && fail="$fail multikey-std-closed-dialog"
+[ "${ms_c_alone_triggers:-0}" -ne 0 ] && fail="$fail multikey-std-second-chord-alone-triggered"
+[ "${ms_first_triggers:-0}" -ne 0 ] && fail="$fail multikey-std-first-chord-triggered"
+[ "${ms_complete_triggers:-0}" -lt 1 ] && fail="$fail multikey-std-not-triggered"
+[ "${ms_cleared_diff:-0}" -lt 100 ] && fail="$fail multikey-std-not-cleared"
+case "${shortcut_after_multikey_std_clear:-}" in *"Ctrl+K"*|""|unset) fail="$fail multikey-std-not-reverted" ;; esac
+[ "${ms_page_restored:-0}" -gt 50 ] && fail="$fail multikey-std-page-not-restored"
+case "${kga_after_multikey_std_clear:-}" in *"ctrl_k=yes"*) fail="$fail multikey-std-not-released-by-kglobalaccel" ;; esac
+[ "${ms_cleared_triggers:-0}" -ne 0 ] && fail="$fail multikey-std-triggered-after-clear"
+[ "${t3_capturing_diff:-0}" -lt 100 ] && fail="$fail triple-capture-mode-not-entered"
+[ "${t3_row_changed:-0}" -lt 100 ] && fail="$fail triple-not-recorded"
+[ "${t3_apply_changed:-0}" -lt 20 ] && fail="$fail triple-apply-not-enabled"
+[ "$t3_conflict" != no ] && fail="$fail triple-unexpected-conflict-dialog"
+case "${shortcut_after_triple_apply:-}" in *"=Ctrl+K, Ctrl+L, Ctrl+J") ;; *) fail="$fail triple-not-saved" ;; esac
+case "${kga_after_triple_apply:-}" in *"ctrl_k=yes"*) ;; *) fail="$fail triple-not-registered-with-kglobalaccel" ;; esac
+[ "$t3_dialog_open" != yes ] && fail="$fail triple-closed-dialog"
+[ "${t3_first_triggers:-0}" -ne 0 ] && fail="$fail triple-first-chord-triggered"
+[ "${t3_two_triggers:-0}" -ne 0 ] && fail="$fail triple-two-chords-triggered"
+[ "${t3_complete_triggers:-0}" -lt 1 ] && fail="$fail triple-not-triggered"
+[ "${t3_cleared_diff:-0}" -lt 100 ] && fail="$fail triple-not-cleared"
+case "${shortcut_after_triple_clear:-}" in *"Ctrl+K"*|""|unset) fail="$fail triple-not-reverted" ;; esac
+[ "${t3_page_restored:-0}" -gt 50 ] && fail="$fail triple-page-not-restored"
+case "${kga_after_triple_clear:-}" in *"ctrl_k=yes"*) fail="$fail triple-not-released-by-kglobalaccel" ;; esac
+[ "${t3_cleared_triggers:-0}" -ne 0 ] && fail="$fail triple-triggered-after-clear"
 [ "$std_conflict" != yes ] && fail="$fail std-conflict-dialog-missing"
 [ "${std_cancel_btn_x:-0}" -le 0 ] && fail="$fail std-conflict-buttons-not-found"
 [ -z "${std_conflict_close_ms:-}" ] && fail="$fail std-conflict-dialog-not-dismissed"
@@ -3040,6 +3330,7 @@ case "${sh_kga_after_clear:-}" in *"ctrl_k=yes"*) fail="$fail shadow-not-release
 [ "${sh_cleared_triggers:-0}" -ne 0 ] && fail="$fail shadow-triggered-after-clear"
 [ "$sd_conflict" != yes ] && fail="$fail shadowed-dialog-missing"
 [ -z "${sd_close_ms:-}" ] && fail="$fail shadowed-not-dismissed"
+[ "${sd_dismiss_via:-none}" != escape ] && fail="$fail shadowed-escape-did-not-close"
 [ "${sd_restored:-999999}" -gt 50 ] && fail="$fail shadowed-ui-changed"
 [ "$sd_dialog_open" != yes ] && fail="$fail shadowed-closed-dialog"
 case "${sd_config_after:-}" in *"Ctrl+K"*) fail="$fail shadowed-changed-applet-config" ;; esac
