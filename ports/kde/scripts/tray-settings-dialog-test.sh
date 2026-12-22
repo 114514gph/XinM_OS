@@ -96,6 +96,37 @@
 #      dashboard QAction toggles showingDesktop, so the script presses twice
 #      to leave the desktop in its original state), leaving the stock
 #      mapping for the session's system-shortcuts pass.
+#  17. rejecting a conflict keeps the edited action's own live shortcut:
+#      KeySequenceValidator::reject() emits finished() with the previous
+#      sequence and KeySequenceItem passes it to
+#      KeySequenceHelper::updateKeySequence(), which used to call
+#      KGlobalAccel::stealShortcutSystemwide() unconditionally. Because
+#      actionList(key) matches by key, that stripped the edited action's own
+#      registration (kglobalshortcutsrc rewritten to none, D-Bus keys=[],
+#      real press silent) while the UI still showed the old shortcut. Fixed
+#      in patches/kdeclarative-keysequence-reject-keep-shortcut.patch (only
+#      steal a sequence that differs from currentKeySequence()). The test
+#      applies Ctrl+Alt+K, records Ctrl+C, cancels the standard conflict
+#      dialog and verifies config, kglobalaccel and a real Ctrl+Alt+K press
+#      still fire, then clears + Apply back to baseline.
+#  18. "Global Shortcut Shadowing" (shadows) error dialog: with the applet's
+#      own two-chord shortcut Ctrl+K, Ctrl+L registered, recording the single
+#      chord Ctrl+K fails KGlobalAccel::isGlobalShortcutAvailable() (sequence
+#      shadowing), KGlobalAccel::globalShortcutsByKey(..., Shadows) finds the
+#      multi-chord action and KeySequenceValidator emits
+#      error("Global Shortcut Shadowing", ...) + Reject; KeySequenceHelper
+#      shows it as KMessageDialog(Error) with one OK button. The rejected
+#      sequence must not steal the applet's own Ctrl+K, Ctrl+L: config, D-Bus
+#      keys and a real Ctrl+K, Ctrl+L chord press keep working after the
+#      dialog is dismissed; clearing + Apply returns to baseline.
+#  19. "Global Shortcut Shadowing" (shadowed) error dialog: with show
+#      dashboard holding Ctrl+F12, recording Ctrl+F12, Ctrl+K fails
+#      availability, Equal lookup is empty and MatchType::Shadowed finds
+#      Show Desktop; the error dialog is shown, the applet shortcut stays
+#      none, show dashboard stays Ctrl+F12 in config and kglobalaccel, and
+#      _NET_SHOWING_DESKTOP is left at its pre-test value (pressing the
+#      registered Ctrl+F12 had toggled it, the script presses it again to
+#      toggle back).
 #
 # usage: tray-settings-dialog-test.sh SHOT_DIR [SCREENSHOT]
 set -uo pipefail
@@ -128,6 +159,16 @@ CONFLICT_ACCEPTED_SHOT="$SHOT_DIR/xinm-plasma-tray-settings-shortcut-conflict-ac
 CONFLICT_ACCEPTED_CROP="$SHOT_DIR/xinm-plasma-tray-settings-shortcut-conflict-accepted-crop.png"
 GLOBAL_ACCEPT_SHOT="$SHOT_DIR/xinm-plasma-tray-settings-shortcut-conflict-global-accepted.png"
 GLOBAL_ACCEPT_CROP="$SHOT_DIR/xinm-plasma-tray-settings-shortcut-conflict-global-accepted-crop.png"
+CANCEL_KEEPS_SHOT="$SHOT_DIR/xinm-plasma-tray-settings-shortcut-cancel-keeps.png"
+CANCEL_KEEPS_CROP="$SHOT_DIR/xinm-plasma-tray-settings-shortcut-cancel-keeps-crop.png"
+SHADOW_SHOT="$SHOT_DIR/xinm-plasma-tray-settings-shortcut-conflict-shadow.png"
+SHADOW_CROP="$SHOT_DIR/xinm-plasma-tray-settings-shortcut-conflict-shadow-crop.png"
+SHADOWED_SHOT="$SHOT_DIR/xinm-plasma-tray-settings-shortcut-conflict-shadowed.png"
+SHADOWED_CROP="$SHOT_DIR/xinm-plasma-tray-settings-shortcut-conflict-shadowed-crop.png"
+CANCEL_KEEPS_CLEARED=/tmp/xinm-tray-settings-cancel-keeps-cleared.png
+SHADOW_BASE=/tmp/xinm-tray-settings-shadow-base.png
+SHADOW_DISMISSED=/tmp/xinm-tray-settings-shadow-dismissed.png
+SHADOW_CLEARED=/tmp/xinm-tray-settings-shadow-cleared.png
 LICENSE_SHOT="$SHOT_DIR/xinm-plasma-tray-settings-about-license.png"
 LICENSE_CROP="$SHOT_DIR/xinm-plasma-tray-settings-about-license-crop.png"
 LICENSE_SCROLLED_SHOT="$SHOT_DIR/xinm-plasma-tray-settings-about-license-scrolled.png"
@@ -438,7 +479,7 @@ plasmashell_windows() {
 # "$1" and whose geometry is at least 180x80 (tooltips are smaller). Sets
 # NEW_WIN, NEW_GEOM, NEW_MS and NEW_X/Y/W/H; returns non-zero on timeout.
 wait_new_window() {
-    local baseline=" $1 " limit="${2:-10}" ticks=0 id ids info
+    local baseline=" $1 " limit="${2:-10}" min_h="${3:-80}" ticks=0 id ids info
     local X Y WIDTH HEIGHT SCREEN WINDOW
     NEW_WIN=""; NEW_GEOM=""; NEW_MS=""; NEW_X=0; NEW_Y=0; NEW_W=0; NEW_H=0
     while :; do
@@ -447,7 +488,10 @@ wait_new_window() {
             case "$baseline" in *" $id "*) continue ;; esac
             info=$(xdotool getwindowgeometry --shell "$id" 2>/dev/null || true)
             eval "$info"
-            if [ "${WIDTH:-0}" -ge 180 ] && [ "${HEIGHT:-0}" -ge 80 ]; then
+            # KMessageDialog(QuestionTwoActions) is ~90 px tall; the single
+            # OK button Error dialog ("Global Shortcut Shadowing") is a flat
+            # ~410x60 strip, so callers that expect an error dialog pass 40.
+            if [ "${WIDTH:-0}" -ge 180 ] && [ "${HEIGHT:-0}" -ge "$min_h" ]; then
                 NEW_WIN=$id
                 NEW_GEOM="${WIDTH}x${HEIGHT}+${X}+${Y}"
                 NEW_MS=$(( ticks * 250 ))
@@ -1092,6 +1136,18 @@ kga_action_trigger_count() {
     local n
     n=$(grep -cF "globalShortcutPressed ('plasmashell', '$2'" "$1" 2>/dev/null || true)
     echo "${n:-0}"
+}
+
+# _NET_SHOWING_DESKTOP on the root window as 0/1. The property is absent (or
+# 0) while no desktop is shown, so treat a missing property as 0 instead of
+# comparing raw xprop text across an absent -> "0" transition.
+showing_desktop_state() {
+    local v
+    v=$(xprop -root _NET_SHOWING_DESKTOP 2>/dev/null | sed -n 's/.*= *//p' | tr -d ' ' || true)
+    case "$v" in
+        1|*1*) echo 1 ;;
+        *) echo 0 ;;
+    esac
 }
 
 # Poll kglobalshortcutsrc until the activation shortcut changes from $1.
@@ -2137,7 +2193,319 @@ kga_monitor_stop
 ga_restore_applet_triggers=$(kga_trigger_count /tmp/xinm-kga-mon-global-restore.log)
 ga_restore_dash_triggers=$(kga_action_trigger_count /tmp/xinm-kga-mon-global-restore.log "show dashboard")
 echo "global_accept_restore_applet_triggers=$ga_restore_applet_triggers global_accept_restore_show_dashboard_triggers=$ga_restore_dash_triggers"
-# ------------------------------------------------------------- About page --
+# ------------------------------- Keyboard Shortcuts reject keeps own key --
+# (e) Rejecting a conflict dialog must keep the edited action's own live
+# shortcut. KeySequenceValidator::reject() emits finished(m_currentKeySequence)
+# with the *previous* sequence; KeySequenceItem's onFinished passes it to
+# KeySequenceHelper::updateKeySequence(), which used to call
+# KGlobalAccel::stealShortcutSystemwide(old) unconditionally. That stripped
+# the action's own registration in kglobalaccel (actionList(key) matches by
+# key, including the action being edited) and rewrote kglobalshortcutsrc to
+# none while the UI, Plasmoid.globalShortcut and Apply button still showed
+# the old shortcut. Fixed in patches/kdeclarative-keysequence-reject-keep-shortcut.patch
+# (only steal a sequence that differs from currentKeySequence()). Here:
+# apply Ctrl+Alt+K, record Ctrl+C, Cancel the standard conflict, then check
+# the action is still saved, registered and fires on a real press.
+ck_prev=$(activate_shortcut_config)
+xdotool mousemove 1500 500 2>>"$XDOTOOL_LOG" || true
+sleep 0.4
+xdotool mousemove "$keyseq_x" "$keyseq_y" click 1 2>>"$XDOTOOL_LOG" || true
+sleep 1
+xdotool keydown ctrl 2>>"$XDOTOOL_LOG" || true; sleep 0.15
+xdotool keydown alt 2>>"$XDOTOOL_LOG" || true; sleep 0.15
+xdotool key k 2>>"$XDOTOOL_LOG" || true; sleep 0.2
+xdotool keyup alt 2>>"$XDOTOOL_LOG" || true; sleep 0.1
+xdotool keyup ctrl 2>>"$XDOTOOL_LOG" || true
+xdotool mousemove 1500 500 2>>"$XDOTOOL_LOG" || true
+sleep 2.5
+xdotool mousemove "$apply_x" "$apply_y" click 1 2>>"$XDOTOOL_LOG" || true
+wait_shortcut_change "$ck_prev" 12 || true
+ck_apply_ms=$SHORTCUT_MS
+ck_after_apply=$SHORTCUT_VAL
+sleep 1
+xdotool mousemove 1500 500 2>>"$XDOTOOL_LOG" || true
+import -window root "$CANCEL_KEEPS_SHOT" 2>>/tmp/xinm-import.log || true
+crop_dialog "$CANCEL_KEEPS_SHOT" "$CANCEL_KEEPS_CROP"
+gdbus call --session --dest org.kde.kglobalaccel --object-path /component/plasmashell \
+    --method org.kde.kglobalaccel.Component.allShortcutInfos > /tmp/xinm-kga-applet-cancel-keeps-baseline.txt 2>&1 || true
+ck_kga_baseline=$(kga_applet_summary /tmp/xinm-kga-applet-cancel-keeps-baseline.txt)
+echo "cancel_keeps_apply_wait_ms=${ck_apply_ms:-timeout} cancel_keeps_config_after_apply=${ck_after_apply:-unknown}"
+echo "kglobalaccel_cancel_keeps_baseline=${ck_kga_baseline:-none}"
+
+# Record Ctrl+C (standard conflict) and click Cancel.
+ck_conflict=no; ck_conflict_win=""; ck_geom=""; ck_ms=""; ck_cancel_x=0; ck_cancel_y=0; ck_close_ms=""
+sleep 0.4
+wins_before=$(plasmashell_windows)
+xdotool mousemove "$keyseq_x" "$keyseq_y" click 1 2>>"$XDOTOOL_LOG" || true
+sleep 1
+xdotool keydown ctrl 2>>"$XDOTOOL_LOG" || true; sleep 0.15
+xdotool key c 2>>"$XDOTOOL_LOG" || true; sleep 0.2
+xdotool keyup ctrl 2>>"$XDOTOOL_LOG" || true
+xdotool mousemove 1500 500 2>>"$XDOTOOL_LOG" || true
+if wait_new_window "$wins_before" 10; then
+    ck_conflict=yes
+    ck_conflict_win=$NEW_WIN
+    ck_geom=$NEW_GEOM
+    ck_ms=$NEW_MS
+    ck_x=$NEW_X; ck_y=$NEW_Y; ck_w=$NEW_W; ck_h=$NEW_H
+    sleep 1
+    import -window root /tmp/xinm-conflict-cancel-keeps.png 2>>/tmp/xinm-import.log || true
+    ck_buttons=$(conflict_buttons /tmp/xinm-conflict-cancel-keeps.png "$ck_x" "$ck_y" "$ck_w" "$ck_h")
+    read -r ck_cancel_x ck_cancel_y ck_continue_x ck_continue_y ck_acc_l ck_acc_r <<<"$ck_buttons"
+    if [ "${ck_cancel_x:-0}" -gt 0 ]; then
+        xdotool mousemove "$ck_cancel_x" "$ck_cancel_y" click 1 2>>"$XDOTOOL_LOG" || true
+    else
+        xdotool mousemove $(( ck_x + ck_w / 2 )) $(( ck_y + 24 )) click 1 2>>"$XDOTOOL_LOG" || true
+        sleep 0.3
+        xdotool key Escape 2>>"$XDOTOOL_LOG" || true
+    fi
+    xdotool mousemove 1500 500 2>>"$XDOTOOL_LOG" || true
+    wait_window_gone "$ck_conflict_win" 8 || true
+    ck_close_ms=$WIN_CLOSED_MS
+fi
+sleep 2.5
+xdotool mousemove 1500 500 2>>"$XDOTOOL_LOG" || true
+import -window root "$POLL" 2>>/tmp/xinm-import.log || true
+ck_restored=$(dialog_diff "$CANCEL_KEEPS_SHOT" "$POLL")
+ck_dialog_open=$([ -n "$(dialog_window)" ] && echo yes || echo no)
+ck_config_after=$(activate_shortcut_config)
+gdbus call --session --dest org.kde.kglobalaccel --object-path /component/plasmashell \
+    --method org.kde.kglobalaccel.Component.allShortcutInfos > /tmp/xinm-kga-applet-cancel-keeps.txt 2>&1 || true
+ck_kga_after=$(kga_applet_summary /tmp/xinm-kga-applet-cancel-keeps.txt)
+kga_monitor_start /tmp/xinm-kga-mon-cancel-keeps.log
+xdotool key --clearmodifiers ctrl+alt+k 2>>"$XDOTOOL_LOG" || true
+sleep 1.5
+kga_monitor_stop
+ck_triggers=$(kga_trigger_count /tmp/xinm-kga-mon-cancel-keeps.log)
+ck_dash_triggers=$(kga_action_trigger_count /tmp/xinm-kga-mon-cancel-keeps.log "show dashboard")
+echo "cancel_keeps_conflict=$ck_conflict cancel_keeps_geometry=${ck_geom:-none} cancel_keeps_detect_ms=${ck_ms:-timeout}"
+echo "cancel_keeps_cancel_at=${ck_cancel_x:-0},${ck_cancel_y:-0} cancel_keeps_close_wait_ms=${ck_close_ms:-timeout}"
+echo "cancel_keeps_restored_pixels=${ck_restored:-0} cancel_keeps_dialog_open=$ck_dialog_open"
+echo "cancel_keeps_config_after=${ck_config_after:-unknown} kglobalaccel_cancel_keeps_after=${ck_kga_after:-none}"
+echo "cancel_keeps_triggers=$ck_triggers cancel_keeps_show_dashboard_triggers=$ck_dash_triggers"
+
+# Clear + Apply returns the page to baseline.
+ck_clear_pos=$(find_clear_button "$CANCEL_KEEPS_SHOT" "$X" "$Y" "$WIDTH" "$HEIGHT")
+read -r ck_clear_x ck_clear_y <<<"$ck_clear_pos"
+echo "cancel_keeps_clear_button_at=${ck_clear_x:-0},${ck_clear_y:-0}"
+ck_cleared_diff=0
+if [ "${ck_clear_x:-0}" -gt 0 ]; then
+    xdotool mousemove "$ck_clear_x" "$ck_clear_y" click 1 2>>"$XDOTOOL_LOG" || true
+    sleep 1
+    import -window root "$CANCEL_KEEPS_CLEARED" 2>>/tmp/xinm-import.log || true
+    ck_cleared_diff=$(diff_region "$CANCEL_KEEPS_SHOT" "$CANCEL_KEEPS_CLEARED" \
+        $(( X + WIDTH * 130 / 720 )) $(( Y + HEIGHT * 62 / 540 )) \
+        $(( WIDTH * 250 / 720 )) $(( HEIGHT * 38 / 540 )))
+    xdotool mousemove "$apply_x" "$apply_y" click 1 2>>"$XDOTOOL_LOG" || true
+    wait_shortcut_change "$ck_after_apply" 12 || true
+    ck_clear_ms=$SHORTCUT_MS
+    ck_after_clear=$SHORTCUT_VAL
+fi
+sleep 1
+xdotool mousemove 1500 500 2>>"$XDOTOOL_LOG" || true
+import -window root "$POLL" 2>>/tmp/xinm-import.log || true
+ck_page_restored=$(dialog_diff "$SHORTCUTS_SHOT" "$POLL")
+gdbus call --session --dest org.kde.kglobalaccel --object-path /component/plasmashell \
+    --method org.kde.kglobalaccel.Component.allShortcutInfos > /tmp/xinm-kga-applet-cancel-keeps-after-clear.txt 2>&1 || true
+ck_kga_after_clear=$(kga_applet_summary /tmp/xinm-kga-applet-cancel-keeps-after-clear.txt)
+echo "cancel_keeps_cleared_row_changed_pixels=${ck_cleared_diff:-0} cancel_keeps_clear_wait_ms=${ck_clear_ms:-timeout}"
+echo "cancel_keeps_config_after_clear=${ck_after_clear:-unknown} cancel_keeps_page_restored_pixels=${ck_page_restored:-0}"
+echo "kglobalaccel_cancel_keeps_after_clear=${ck_kga_after_clear:-none}"
+kga_monitor_start /tmp/xinm-kga-mon-cancel-keeps-cleared.log
+xdotool key --clearmodifiers ctrl+alt+k 2>>"$XDOTOOL_LOG" || true
+sleep 1.5
+kga_monitor_stop
+ck_cleared_triggers=$(kga_trigger_count /tmp/xinm-kga-mon-cancel-keeps-cleared.log)
+echo "cancel_keeps_cleared_triggers=$ck_cleared_triggers"
+
+# ------------------------------- Keyboard Shortcuts Shadow error dialog --
+# (f) "Global Shortcut Shadowing" (shadows): with a two-chord global
+# shortcut registered for this applet ("Ctrl+K, Ctrl+L"), recording the
+# single chord Ctrl+K fails KGlobalAccel::isGlobalShortcutAvailable()
+# (sequence shadowing), others (MatchType::Equal) is empty,
+# KGlobalAccel::globalShortcutsByKey(..., Shadows) finds the applet's own
+# multi-chord action, and KeySequenceValidator emits
+# error("Global Shortcut Shadowing", ...) + Reject. KeySequenceItem shows it
+# through KeySequenceHelper::showErrorDialog() as a KMessageDialog(Error)
+# with a single OK button. Reject must not steal Ctrl+K, Ctrl+L from the
+# applet itself: config, D-Bus keys and a real chord press keep working.
+sh_prev=${ck_after_clear:-none}
+xdotool mousemove 1500 500 2>>"$XDOTOOL_LOG" || true
+sleep 0.4
+xdotool mousemove "$keyseq_x" "$keyseq_y" click 1 2>>"$XDOTOOL_LOG" || true
+sleep 1
+xdotool keydown ctrl sleep 0.05 key k sleep 0.05 keyup ctrl sleep 0.15 \
+    keydown ctrl sleep 0.05 key l sleep 0.05 keyup ctrl 2>>"$XDOTOOL_LOG" || true
+xdotool mousemove 1500 500 2>>"$XDOTOOL_LOG" || true
+sleep 2.5
+xdotool mousemove "$apply_x" "$apply_y" click 1 2>>"$XDOTOOL_LOG" || true
+wait_shortcut_change "$sh_prev" 12 || true
+sh_apply_ms=$SHORTCUT_MS
+sh_after_apply=$SHORTCUT_VAL
+sleep 1
+xdotool mousemove 1500 500 2>>"$XDOTOOL_LOG" || true
+import -window root "$SHADOW_BASE" 2>>/tmp/xinm-import.log || true
+gdbus call --session --dest org.kde.kglobalaccel --object-path /component/plasmashell \
+    --method org.kde.kglobalaccel.Component.allShortcutInfos > /tmp/xinm-kga-applet-shadow-baseline.txt 2>&1 || true
+sh_kga_baseline=$(kga_applet_summary /tmp/xinm-kga-applet-shadow-baseline.txt)
+echo "shadow_apply_wait_ms=${sh_apply_ms:-timeout} shadow_config_after_apply=${sh_after_apply:-unknown}"
+echo "kglobalaccel_shadow_baseline=${sh_kga_baseline:-none}"
+
+# Record the single chord Ctrl+K while "Ctrl+K, Ctrl+L" is registered.
+sh_conflict=no; sh_win=""; sh_geom=""; sh_ms=""; sh_title=""; sh_close_ms=""
+sleep 0.4
+wins_before=$(plasmashell_windows)
+xdotool mousemove "$keyseq_x" "$keyseq_y" click 1 2>>"$XDOTOOL_LOG" || true
+sleep 1
+xdotool keydown ctrl sleep 0.05 key k sleep 0.05 keyup ctrl 2>>"$XDOTOOL_LOG" || true
+xdotool mousemove 1500 500 2>>"$XDOTOOL_LOG" || true
+if wait_new_window "$wins_before" 10 40; then
+    sh_conflict=yes
+    sh_win=$NEW_WIN
+    sh_geom=$NEW_GEOM
+    sh_ms=$NEW_MS
+    sh_x=$NEW_X; sh_y=$NEW_Y; sh_w=$NEW_W; sh_h=$NEW_H
+    sleep 1
+    import -window root "$SHADOW_SHOT" 2>>/tmp/xinm-import.log || true
+    crop_region "$SHADOW_SHOT" "$SHADOW_CROP" "$sh_x" "$sh_y" "$sh_w" "$sh_h"
+    sh_title=$(xdotool getwindowname "$sh_win" 2>/dev/null || true)
+    # The single OK button of KMessageDialog(Error) has focus: Return
+    # activates it; Escape is the fallback (QDialog::rejected -> Cancel ->
+    # KeySequenceHelper's finished handler emits questionDialogRejected).
+    xdotool key Return 2>>"$XDOTOOL_LOG" || true
+    sleep 0.5
+    if ! wait_window_gone "$sh_win" 2; then
+        xdotool key Escape 2>>"$XDOTOOL_LOG" || true
+        wait_window_gone "$sh_win" 4 || true
+    fi
+    sh_close_ms=$WIN_CLOSED_MS
+fi
+sleep 2.5
+xdotool mousemove 1500 500 2>>"$XDOTOOL_LOG" || true
+import -window root "$SHADOW_DISMISSED" 2>>/tmp/xinm-import.log || true
+sh_restored=$(dialog_diff "$SHADOW_BASE" "$SHADOW_DISMISSED")
+sh_row_after_error=$(diff_region "$SHADOW_BASE" "$SHADOW_DISMISSED" \
+    $(( X + WIDTH * 130 / 720 )) $(( Y + HEIGHT * 62 / 540 )) \
+    $(( WIDTH * 190 / 720 )) $(( HEIGHT * 38 / 540 )))
+sh_dialog_open=$([ -n "$(dialog_window)" ] && echo yes || echo no)
+sh_config_after=$(activate_shortcut_config)
+gdbus call --session --dest org.kde.kglobalaccel --object-path /component/plasmashell \
+    --method org.kde.kglobalaccel.Component.allShortcutInfos > /tmp/xinm-kga-applet-shadow.txt 2>&1 || true
+sh_kga_after=$(kga_applet_summary /tmp/xinm-kga-applet-shadow.txt)
+echo "shadow_conflict=$sh_conflict shadow_geometry=${sh_geom:-none} shadow_detect_ms=${sh_ms:-timeout} shadow_title=${sh_title:-none}"
+echo "shadow_close_wait_ms=${sh_close_ms:-timeout} shadow_restored_pixels=${sh_restored:-0} shadow_row_changed_pixels=${sh_row_after_error:-0} shadow_dialog_open=$sh_dialog_open"
+echo "shadow_config_after=${sh_config_after:-unknown} kglobalaccel_shadow_after=${sh_kga_after:-none}"
+kga_monitor_start /tmp/xinm-kga-mon-shadow.log
+sleep 0.5
+xdotool keydown ctrl sleep 0.05 key k sleep 0.05 keyup ctrl sleep 0.2 \
+    keydown ctrl sleep 0.05 key l sleep 0.05 keyup ctrl 2>>"$XDOTOOL_LOG" || true
+sleep 1.5
+kga_monitor_stop
+sh_triggers=$(kga_trigger_count /tmp/xinm-kga-mon-shadow.log)
+echo "shadow_triggers=$sh_triggers"
+
+# Clear + Apply returns the page to baseline and releases Ctrl+K, Ctrl+L.
+sh_clear_pos=$(find_clear_button "$SHADOW_DISMISSED" "$X" "$Y" "$WIDTH" "$HEIGHT")
+read -r sh_clear_x sh_clear_y <<<"$sh_clear_pos"
+echo "shadow_clear_button_at=${sh_clear_x:-0},${sh_clear_y:-0}"
+sh_cleared_diff=0
+if [ "${sh_clear_x:-0}" -gt 0 ]; then
+    xdotool mousemove "$sh_clear_x" "$sh_clear_y" click 1 2>>"$XDOTOOL_LOG" || true
+    sleep 1
+    import -window root "$SHADOW_CLEARED" 2>>/tmp/xinm-import.log || true
+    sh_cleared_diff=$(diff_region "$SHADOW_DISMISSED" "$SHADOW_CLEARED" \
+        $(( X + WIDTH * 130 / 720 )) $(( Y + HEIGHT * 62 / 540 )) \
+        $(( WIDTH * 250 / 720 )) $(( HEIGHT * 38 / 540 )))
+    xdotool mousemove "$apply_x" "$apply_y" click 1 2>>"$XDOTOOL_LOG" || true
+    wait_shortcut_change "$sh_after_apply" 12 || true
+    sh_clear_ms=$SHORTCUT_MS
+    sh_after_clear=$SHORTCUT_VAL
+fi
+sleep 1
+xdotool mousemove 1500 500 2>>"$XDOTOOL_LOG" || true
+import -window root "$POLL" 2>>/tmp/xinm-import.log || true
+sh_page_restored=$(dialog_diff "$SHORTCUTS_SHOT" "$POLL")
+gdbus call --session --dest org.kde.kglobalaccel --object-path /component/plasmashell \
+    --method org.kde.kglobalaccel.Component.allShortcutInfos > /tmp/xinm-kga-applet-shadow-after-clear.txt 2>&1 || true
+sh_kga_after_clear=$(kga_applet_summary /tmp/xinm-kga-applet-shadow-after-clear.txt)
+echo "shadow_cleared_row_changed_pixels=${sh_cleared_diff:-0} shadow_clear_wait_ms=${sh_clear_ms:-timeout}"
+echo "shadow_config_after_clear=${sh_after_clear:-unknown} shadow_page_restored_pixels=${sh_page_restored:-0}"
+echo "kglobalaccel_shadow_after_clear=${sh_kga_after_clear:-none}"
+kga_monitor_start /tmp/xinm-kga-mon-shadow-cleared.log
+sleep 0.5
+xdotool keydown ctrl sleep 0.05 key k sleep 0.05 keyup ctrl sleep 0.2 \
+    keydown ctrl sleep 0.05 key l sleep 0.05 keyup ctrl 2>>"$XDOTOOL_LOG" || true
+sleep 1.5
+kga_monitor_stop
+sh_cleared_triggers=$(kga_trigger_count /tmp/xinm-kga-mon-shadow-cleared.log)
+echo "shadow_cleared_triggers=$sh_cleared_triggers"
+
+# ---------------------------- Keyboard Shortcuts Shadowed error dialog --
+# (g) "Global Shortcut Shadowing" (shadowed): plasmashell's show dashboard
+# action holds the single-chord global shortcut Ctrl+F12. Recording the two-chord sequence
+# Ctrl+F12, Ctrl+K makes KGlobalAccel::isGlobalShortcutAvailable() fail,
+# MatchType::Equal empty and MatchType::Shadowed find Show Desktop ("shadowed
+# by following global actions"), so the error dialog is shown and the applet
+# shortcut stays none. Pressing Ctrl+F12 while recording may also toggle
+# KWindowSystem::showingDesktop() through the still-registered Show Desktop
+# action; the script reads _NET_SHOWING_DESKTOP before/after and presses
+# Ctrl+F12 again until the property is back at its pre-test value.
+sd_before_prop=$(showing_desktop_state)
+sd_before_config=$(activate_shortcut_config)
+sd_conflict=no; sd_win=""; sd_geom=""; sd_ms=""; sd_title=""; sd_close_ms=""
+xdotool mousemove 1500 500 2>>"$XDOTOOL_LOG" || true
+sleep 0.4
+wins_before=$(plasmashell_windows)
+xdotool mousemove "$keyseq_x" "$keyseq_y" click 1 2>>"$XDOTOOL_LOG" || true
+sleep 1
+xdotool keydown ctrl sleep 0.05 key F12 sleep 0.05 keyup ctrl sleep 0.15 \
+    keydown ctrl sleep 0.05 key k sleep 0.05 keyup ctrl 2>>"$XDOTOOL_LOG" || true
+xdotool mousemove 1500 500 2>>"$XDOTOOL_LOG" || true
+if wait_new_window "$wins_before" 10 40; then
+    sd_conflict=yes
+    sd_win=$NEW_WIN
+    sd_geom=$NEW_GEOM
+    sd_ms=$NEW_MS
+    sd_x=$NEW_X; sd_y=$NEW_Y; sd_w=$NEW_W; sd_h=$NEW_H
+    sleep 1
+    import -window root "$SHADOWED_SHOT" 2>>/tmp/xinm-import.log || true
+    crop_region "$SHADOWED_SHOT" "$SHADOWED_CROP" "$sd_x" "$sd_y" "$sd_w" "$sd_h"
+    sd_title=$(xdotool getwindowname "$sd_win" 2>/dev/null || true)
+    xdotool key Return 2>>"$XDOTOOL_LOG" || true
+    sleep 0.5
+    if ! wait_window_gone "$sd_win" 2; then
+        xdotool key Escape 2>>"$XDOTOOL_LOG" || true
+        wait_window_gone "$sd_win" 4 || true
+    fi
+    sd_close_ms=$WIN_CLOSED_MS
+else
+    xdotool key Escape 2>>"$XDOTOOL_LOG" || true
+fi
+sleep 2.5
+xdotool mousemove 1500 500 2>>"$XDOTOOL_LOG" || true
+import -window root "$POLL" 2>>/tmp/xinm-import.log || true
+sd_restored=$(dialog_diff "$SHORTCUTS_SHOT" "$POLL")
+sd_dialog_open=$([ -n "$(dialog_window)" ] && echo yes || echo no)
+sd_config_after=$(activate_shortcut_config)
+gdbus call --session --dest org.kde.kglobalaccel --object-path /component/plasmashell \
+    --method org.kde.kglobalaccel.Component.allShortcutInfos > /tmp/xinm-kga-applet-shadowed.txt 2>&1 || true
+sd_kga_after=$(kga_applet_summary /tmp/xinm-kga-applet-shadowed.txt)
+sd_dash_after=$(kga_action_keys /tmp/xinm-kga-applet-shadowed.txt "show dashboard")
+sd_showdash_after=$(show_dashboard_config)
+sd_after_prop=$(showing_desktop_state)
+sd_norm_presses=0
+for _ in 1 2 3; do
+    [ "$sd_after_prop" = "$sd_before_prop" ] && break
+    xdotool key --clearmodifiers ctrl+F12 2>>"$XDOTOOL_LOG" || true
+    sleep 1.2
+    sd_norm_presses=$(( sd_norm_presses + 1 ))
+    sd_after_prop=$(showing_desktop_state)
+done
+echo "shadowed_conflict=$sd_conflict shadowed_geometry=${sd_geom:-none} shadowed_detect_ms=${sd_ms:-timeout} shadowed_title=${sd_title:-none}"
+echo "shadowed_close_wait_ms=${sd_close_ms:-timeout} shadowed_restored_pixels=${sd_restored:-0} shadowed_dialog_open=$sd_dialog_open"
+echo "shadowed_config_before=${sd_before_config:-unknown} shadowed_config_after=${sd_config_after:-unknown}"
+echo "kglobalaccel_shadowed_after=${sd_kga_after:-none} kglobalaccel_show_dashboard_after_shadowed=${sd_dash_after:-none} show_dashboard_config_after_shadowed=${sd_showdash_after:-unknown}"
+echo "shadowed_showing_desktop_before=${sd_before_prop:-none} shadowed_showing_desktop_after=${sd_after_prop:-none} shadowed_norm_presses=$sd_norm_presses"# ------------------------------------------------------------- About page --
 xdotool mousemove "$side_x" "$about_y" click 1 2>>"$XDOTOOL_LOG" || true
 wait_page_switch "$SHORTCUTS_SHOT" 1500
 about_ms=$PAGE_MS
@@ -2644,6 +3012,42 @@ case "${ga_kga_dash_after_restore:-}" in *"has_ctrl_f12=yes"*) ;; *) fail="$fail
 case "${ga_kga_applet_after_restore:-}" in *"ctrl_f12=no"*) ;; *) fail="$fail global-accept-restore-applet-still-has-key" ;; esac
 [ "${ga_restore_dash_triggers:-0}" -lt 2 ] && fail="$fail global-accept-restore-not-triggered"
 [ "${ga_restore_applet_triggers:-0}" -ne 0 ] && fail="$fail global-accept-restore-applet-triggered"
+[ "$ck_conflict" != yes ] && fail="$fail cancel-keeps-conflict-missing"
+[ "${ck_cancel_x:-0}" -le 0 ] && fail="$fail cancel-keeps-cancel-not-found"
+[ -z "${ck_close_ms:-}" ] && fail="$fail cancel-keeps-not-rejected"
+[ "${ck_restored:-999999}" -gt 50 ] && fail="$fail cancel-keeps-ui-changed"
+[ "$ck_dialog_open" != yes ] && fail="$fail cancel-keeps-closed-dialog"
+case "${ck_config_after:-}" in *"=Ctrl+Alt+K") ;; *) fail="$fail cancel-keeps-config-lost" ;; esac
+case "${ck_kga_after:-}" in *"ctrl_alt_k=yes"*) ;; *) fail="$fail cancel-keeps-kglobalaccel-lost" ;; esac
+[ "${ck_triggers:-0}" -lt 1 ] && fail="$fail cancel-keeps-not-triggered"
+[ "${ck_dash_triggers:-0}" -ne 0 ] && fail="$fail cancel-keeps-show-dashboard-triggered"
+[ "${ck_cleared_diff:-0}" -lt 100 ] && fail="$fail cancel-keeps-not-cleared"
+case "${ck_after_clear:-}" in *"Ctrl+Alt+K"*|""|unset) fail="$fail cancel-keeps-clear-not-reverted" ;; esac
+[ "${ck_page_restored:-0}" -gt 50 ] && fail="$fail cancel-keeps-page-not-restored"
+case "${ck_kga_after_clear:-}" in *"ctrl_alt_k=yes"*) fail="$fail cancel-keeps-not-released" ;; esac
+[ "${ck_cleared_triggers:-0}" -ne 0 ] && fail="$fail cancel-keeps-triggered-after-clear"
+[ "$sh_conflict" != yes ] && fail="$fail shadow-dialog-missing"
+[ -z "${sh_close_ms:-}" ] && fail="$fail shadow-not-dismissed"
+[ "${sh_restored:-999999}" -gt 50 ] && fail="$fail shadow-ui-changed"
+[ "$sh_dialog_open" != yes ] && fail="$fail shadow-closed-dialog"
+case "${sh_config_after:-}" in *"=Ctrl+K, Ctrl+L") ;; *) fail="$fail shadow-config-lost" ;; esac
+case "${sh_kga_after:-}" in *"ctrl_k=yes"*) ;; *) fail="$fail shadow-kglobalaccel-lost" ;; esac
+[ "${sh_triggers:-0}" -lt 1 ] && fail="$fail shadow-not-triggered"
+[ "${sh_cleared_diff:-0}" -lt 100 ] && fail="$fail shadow-not-cleared"
+case "${sh_after_clear:-}" in *"Ctrl+K"*|""|unset) fail="$fail shadow-clear-not-reverted" ;; esac
+[ "${sh_page_restored:-0}" -gt 50 ] && fail="$fail shadow-page-not-restored"
+case "${sh_kga_after_clear:-}" in *"ctrl_k=yes"*) fail="$fail shadow-not-released" ;; esac
+[ "${sh_cleared_triggers:-0}" -ne 0 ] && fail="$fail shadow-triggered-after-clear"
+[ "$sd_conflict" != yes ] && fail="$fail shadowed-dialog-missing"
+[ -z "${sd_close_ms:-}" ] && fail="$fail shadowed-not-dismissed"
+[ "${sd_restored:-999999}" -gt 50 ] && fail="$fail shadowed-ui-changed"
+[ "$sd_dialog_open" != yes ] && fail="$fail shadowed-closed-dialog"
+case "${sd_config_after:-}" in *"Ctrl+K"*) fail="$fail shadowed-changed-applet-config" ;; esac
+case "${sd_config_after:-}" in *"=none"|unset) ;; *) fail="$fail shadowed-changed-applet-config" ;; esac
+case "${sd_showdash_after:-}" in *"=Ctrl+F12") ;; *) fail="$fail shadowed-changed-show-dashboard" ;; esac
+case "${sd_dash_after:-}" in *"has_ctrl_f12=yes"*) ;; *) fail="$fail shadowed-show-dashboard-unregistered" ;; esac
+case "${sd_kga_after:-}" in *"ctrl_k=yes"*|*"ctrl_f12=yes"*) fail="$fail shadowed-registered-applet-key" ;; esac
+[ "${sd_after_prop:-x}" != "${sd_before_prop:-y}" ] && fail="$fail shadowed-showing-desktop-changed"
 [ "$reopen1_ok" != yes ] && fail="$fail ok-reopen-failed"
 [ "${reopened_general:-0}" -gt 3000 ] && fail="$fail reopen-general-mismatch"
 [ -z "${reopen1_ms:-}" ] && [ "$reopen1_ok" = yes ] && fail="$fail reopen-entries-page-timeout"

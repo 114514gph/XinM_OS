@@ -1,0 +1,67 @@
+diff --git a/src/qmlcontrols/kquickcontrols/private/keysequencehelper.cpp b/src/qmlcontrols/kquickcontrols/private/keysequencehelper.cpp
+index 94c5650..55a194c 100644
+--- a/src/qmlcontrols/kquickcontrols/private/keysequencehelper.cpp
++++ b/src/qmlcontrols/kquickcontrols/private/keysequencehelper.cpp
+@@ -40,6 +40,10 @@ public:
+ 
+     //! Check the key sequence against KStandardShortcut::find()
+     KeySequenceHelper::ShortcutTypes checkAgainstShortcutTypes;
++
++    //! Last sequence committed while not recording (i.e. the sequence shown
++    //! on the button before the current recording session started).
++    QKeySequence lastStableKeySequence;
+ };
+ 
+ KeySequenceHelperPrivate::KeySequenceHelperPrivate(KeySequenceHelper *qq)
+@@ -52,6 +56,18 @@ KeySequenceHelper::KeySequenceHelper(QObject *parent)
+     : KKeySequenceRecorder(nullptr, parent)
+     , d(new KeySequenceHelperPrivate(this))
+ {
++    d->lastStableKeySequence = currentKeySequence();
++    // KKeySequenceRecorder replaces its currentKeySequence() with the
++    // candidate while recording, before the validator has accepted it. Keep
++    // the last sequence that was current outside of recording so a rejected
++    // recording (validator emits finished() with the old sequence) can be
++    // told apart from a sequence that was actually accepted and is being
++    // assigned.
++    connect(this, &KKeySequenceRecorder::currentKeySequenceChanged, this, [this]() {
++        if (!isRecording()) {
++            d->lastStableKeySequence = currentKeySequence();
++        }
++    });
+ }
+ 
+ KeySequenceHelper::~KeySequenceHelper()
+@@ -61,6 +77,20 @@ KeySequenceHelper::~KeySequenceHelper()
+ 
+ void KeySequenceHelper::updateKeySequence(const QKeySequence &keySequence)
+ {
++    // The validator emits finished() with the previous sequence when a
++    // recording is rejected (Cancel in a conflict dialog, or an error such as
++    // "Global Shortcut Shadowing"). At that point the recorder's
++    // currentKeySequence() already holds the rejected candidate, so the old
++    // sequence is recognisable as the last sequence that was current outside
++    // of recording. Stealing a rejected sequence would strip the edited
++    // action's own registration: stealShortcutSystemwide() looks the action
++    // up by its key, so it matches the action being edited and clears its
++    // live key in kglobalaccel (and kglobalshortcutsrc) while the UI still
++    // shows the old shortcut. Only steal a sequence actually being assigned.
++    if (keySequence == d->lastStableKeySequence) {
++        setCurrentKeySequence(keySequence);
++        return;
++    }
+ #if HAVE_KGLOBALACCEL
+     if (d->checkAgainstShortcutTypes.testFlag(GlobalShortcuts)) {
+         KGlobalAccel::stealShortcutSystemwide(keySequence);
+@@ -68,6 +98,11 @@ void KeySequenceHelper::updateKeySequence(const QKeySequence &keySequence)
+ #endif
+ 
+     setCurrentKeySequence(keySequence);
++    // An accepted recording is already the recorder's currentKeySequence()
++    // (the recorder stores the candidate before emitting gotKeySequence), so
++    // setCurrentKeySequence() is a no-op and emits nothing; remember the
++    // accepted sequence explicitly for the next recording session.
++    d->lastStableKeySequence = keySequence;
+ }
+ 
+ void KeySequenceHelper::showErrorDialog(const QString &title, const QString &text)

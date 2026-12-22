@@ -505,7 +505,45 @@ a `Ctrl+F12` press is then silent for both actions; the script restores
 Desktop action twice and the applet action zero times - the dashboard
 action is a checkable QAction toggling `KWindowSystem::showingDesktop()`,
 so pressing twice leaves the desktop as it was for the later
-system-shortcuts pass;
+system-shortcuts pass; the single-OK-button "Global Shortcut Shadowing"
+error dialog is exercised too: with `activate widget 6=Ctrl+K, Ctrl+L`
+active, clicking the button and typing the single chord `Ctrl+K` is shadowed
+by the applet's own two-chord registration, so
+`KeySequenceValidator::validateGlobalShortcut()` finds the action under
+`KGlobalAccel::Shadows` and emits `error("Global Shortcut Shadowing", ...)`;
+`KeySequenceHelper::showErrorDialog()` opens a frameless `KMessageDialog(Error)`
+with caption `Global Shortcut Shadowing` that is only 407x74 (shorter than
+the 90 px two-button prompts, so `wait_new_window` takes an optional minimum
+height, 40 px for error dialogs), and one Return press on its focused OK
+button closes it. The reverse direction is produced when `show dashboard`
+owns `Ctrl+F12` and the recorder gets the two-chord sequence `Ctrl+F12,
+Ctrl+K`: `KGlobalAccel::Shadowed` matches the dashboard action, the error
+dialog is 487x74, and dismissing it must leave `activate widget 6=none`,
+`show dashboard=Ctrl+F12` (`keys=[83886139]`) and `_NET_SHOWING_DESKTOP`
+unchanged (`showing_desktop_state()` normalises the absent root property to
+0). Rejecting any prompt used to be destructive: the validator emits
+`finished()` with the *old* sequence and
+`KeySequenceHelper::updateKeySequence()` unconditionally called
+`KGlobalAccel::stealShortcutSystemwide(old)`, which looks actions up by key
+and therefore stripped the edited action's own registration (kglobalaccel
+`keys=[0]`, `kglobalshortcutsrc ...=none`) even though Cancel had just been
+clicked; `patches/kdeclarative-keysequence-reject-keep-shortcut.patch` makes
+`KeySequenceHelper` remember the last sequence that was current outside of
+recording (the recorder itself replaces `currentKeySequence()` with the
+rejected candidate before validation) and only steal a sequence being
+assigned, never the previous one (rebuild with `ninja -C
+build-persist/kdeclarative bin/libkquickcontrolsprivateplugin.so`, then
+install the resulting `libkquickcontrolsprivateplugin.so` over
+`host-build/kf6-install/lib/x86_64-linux-gnu/qml/org/kde/private/kquickcontrols/`).
+The script now checks that after recording `Ctrl+Alt+K`, clicking the button
+again, recording `Ctrl+C` and clicking Cancel in the standard "Copy" conflict
+prompt, `activate widget 6=Ctrl+Alt+K` stays in `kglobalshortcutsrc`,
+kglobalaccel still reports `keys=[201326667]` and a real `Ctrl+Alt+K` press
+emits `globalShortcutPressed` for the applet once while `Ctrl+C` stays
+silent; the same holds after the Shadowing error (config `Ctrl+K, Ctrl+L`,
+`keys=[67108939]`, a real `Ctrl+K` then `Ctrl+L` sequence still triggers the
+applet); Clear + Apply after each case returns the action to `none`/`keys=[0]`
+and the presses then stay silent;
 `scripts/notifications-test.sh` checks that `org.freedesktop.Notifications` is
 answered by Plasma, then sends a toast with `notify-send` and verifies it by
 pixel bounding box, because the applet can be present yet fail to host the
