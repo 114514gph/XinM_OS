@@ -555,6 +555,13 @@ alone and `Ctrl+K` alone stay silent); recording the three-chord sequence
 (and `MaxKeyCount=4`) also succeeds silently, is written as three escaped
 KConfig chords and only triggers after the third chord; both are cleared +
 Applied back to `none` and pressed again to prove the grab is gone. The
+four-chord maximum `Ctrl+K, Ctrl+L, Ctrl+J, Ctrl+H` is covered too: reaching
+`MaxKeyCount=4` finishes recording immediately (no 600 ms idle wait), the
+button shows all four chords, a following `Ctrl+M` is ignored (the shortcut
+row stays pixel-identical and it does not trigger the action a second time),
+Apply writes four escaped KConfig chords, kglobalaccel stays silent for the
+first three chords and fires on the fourth, and clear + Apply restores
+`none`/`keys=[0]` with the complete four-chord press silent. The
 "Global Shortcut Shadowing" (shadowed) error dialog is dismissed with
 Escape in this pass (`Return` only as fallback, `shadowed_dismiss_via=escape`)
 so both the default-button and `QDialog::rejected` paths are exercised;

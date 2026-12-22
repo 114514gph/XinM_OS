@@ -141,6 +141,14 @@
 #      succeeds with no dialog, writes three escaped chords, and kglobalaccel
 #      fires only after the third chord. Both are cleared + Applied back to
 #      baseline and pressed again to prove the registration is gone.
+#  21. four-chord maximum: recording "Ctrl+K, Ctrl+L, Ctrl+J, Ctrl+H" reaches
+#      KKeySequenceRecorder's MaxKeyCount=4; the fourth chord finishes the
+#      recording immediately (no 600 ms idle wait), the button shows all four
+#      chords and a following Ctrl+M press is ignored once recording has
+#      stopped. Apply writes all four escaped chords, kglobalaccel stays
+#      silent for the first three chords, fires on the fourth, and another
+#      Ctrl+M does not trigger it again; clear + Apply restores none/keys=[0]
+#      and the full four-chord press is silent.
 #
 # usage: tray-settings-dialog-test.sh SHOT_DIR [SCREENSHOT]
 set -uo pipefail
@@ -167,6 +175,8 @@ STD2_SHOT="$SHOT_DIR/xinm-plasma-tray-settings-shortcut-multikey-std.png"
 STD2_CROP="$SHOT_DIR/xinm-plasma-tray-settings-shortcut-multikey-std-crop.png"
 TRIPLE_SHOT="$SHOT_DIR/xinm-plasma-tray-settings-shortcut-triple.png"
 TRIPLE_CROP="$SHOT_DIR/xinm-plasma-tray-settings-shortcut-triple-crop.png"
+QUAD_SHOT="$SHOT_DIR/xinm-plasma-tray-settings-shortcut-quad.png"
+QUAD_CROP="$SHOT_DIR/xinm-plasma-tray-settings-shortcut-quad-crop.png"
 OK_APPLIED_SHOT="$SHOT_DIR/xinm-plasma-tray-settings-ok-applied.png"
 OK_REVERTED_SHOT="$SHOT_DIR/xinm-plasma-tray-settings-ok-reverted.png"
 CONFLICT_STD_SHOT="$SHOT_DIR/xinm-plasma-tray-settings-shortcut-conflict.png"
@@ -207,6 +217,8 @@ MULTIKEY_CLEARED=/tmp/xinm-tray-settings-multikey-cleared.png
 MODONLY_CLEARED=/tmp/xinm-tray-settings-modonly-cleared.png
 STD2_CLEARED=/tmp/xinm-tray-settings-multikey-std-cleared.png
 TRIPLE_CLEARED=/tmp/xinm-tray-settings-triple-cleared.png
+QUAD_CLEARED=/tmp/xinm-tray-settings-quad-cleared.png
+QUAD_FIFTH=/tmp/xinm-tray-settings-quad-fifth.png
 GLOBAL_ACCEPT_CLEARED=/tmp/xinm-tray-settings-global-accepted-cleared.png
 REOPENED_SHOT=/tmp/xinm-tray-reopened.png
 REOPENED_ENTRIES=/tmp/xinm-tray-reopened-entries.png
@@ -2035,6 +2047,137 @@ sleep 1.5
 t3_cleared_triggers=$(kga_trigger_count "$KGA_MON_TRIPLE_CLEAR")
 kga_monitor_stop
 echo "triple_triggers_after_clear=${t3_cleared_triggers:-0}"
+
+# (h3) Four chords ("Ctrl+K, Ctrl+L, Ctrl+J, Ctrl+H"): MaxKeyCount=4 is the
+# recorder's hard limit. Reaching the fourth chord calls finishRecording()
+# immediately (no 600 ms idle wait), the button shows all four chords and a
+# fifth chord pressed afterwards (Ctrl+M) must be ignored because recording
+# has already stopped. Apply stores all four escaped chords, kglobalaccel
+# stays silent for the first three chords and fires on the fourth; Ctrl+M
+# afterwards must not fire it again. Clear + Apply returns to none/keys=[0]
+# and the complete four-chord press is silent.
+t4_prev=$shortcut_after_triple_clear
+t4_conflict=no; t4_dialog_open=""; t4_clear_wait_ms=""; t4_cleared_diff=0
+shortcut_after_quad_apply=""; shortcut_after_quad_clear=""
+xdotool mousemove 1500 500 2>>"$XDOTOOL_LOG" || true
+sleep 0.4
+wins_before=$(plasmashell_windows)
+xdotool mousemove "$keyseq_x" "$keyseq_y" click 1 2>>"$XDOTOOL_LOG" || true
+sleep 1
+import -window root "$POLL" 2>>/tmp/xinm-import.log || true
+t4_capturing_diff=$(dialog_diff "$SHORTCUTS_SHOT" "$POLL")
+echo "quad_capture_changed_pixels=${t4_capturing_diff:-0}"
+xdotool keydown ctrl sleep 0.05 key k sleep 0.05 keyup ctrl sleep 0.15 \
+    keydown ctrl sleep 0.05 key l sleep 0.05 keyup ctrl sleep 0.15 \
+    keydown ctrl sleep 0.05 key j sleep 0.05 keyup ctrl sleep 0.15 \
+    keydown ctrl sleep 0.05 key h sleep 0.05 keyup ctrl 2>>"$XDOTOOL_LOG" || true
+xdotool mousemove 1500 500 2>>"$XDOTOOL_LOG" || true
+sleep 2.5
+import -window root "$QUAD_SHOT" 2>>/tmp/xinm-import.log || true
+t4_changed=$(dialog_diff "$SHORTCUTS_SHOT" "$QUAD_SHOT")
+t4_row_changed=$(diff_region "$SHORTCUTS_SHOT" "$QUAD_SHOT" \
+    $(( X + WIDTH * 130 / 720 )) $(( Y + HEIGHT * 62 / 540 )) \
+    $(( WIDTH * 250 / 720 )) $(( HEIGHT * 38 / 540 )))
+t4_apply_changed=$(diff_region "$SHORTCUTS_SHOT" "$QUAD_SHOT" \
+    $(( X + WIDTH * 540 / 720 )) $(( Y + HEIGHT * 505 / 540 )) \
+    $(( WIDTH * 90 / 720 )) $(( HEIGHT * 33 / 540 )))
+crop_dialog "$QUAD_SHOT" "$QUAD_CROP"
+if [ "$(plasmashell_windows)" != "$wins_before" ]; then
+    t4_conflict=yes
+    xdotool key Escape 2>>"$XDOTOOL_LOG" || true
+    sleep 1
+fi
+echo "quad_recorded_changed_pixels=${t4_changed:-0} quad_row_changed_pixels=${t4_row_changed:-0} quad_apply_changed_pixels=${t4_apply_changed:-0}"
+echo "quad_conflict_dialog=$t4_conflict"
+
+# The recorder stopped on the fourth chord; a fifth chord right afterwards
+# must not enter the sequence (row stays pixel-identical to QUAD_SHOT).
+xdotool keydown ctrl sleep 0.05 key m sleep 0.05 keyup ctrl 2>>"$XDOTOOL_LOG" || true
+xdotool mousemove 1500 500 2>>"$XDOTOOL_LOG" || true
+sleep 1.5
+import -window root "$QUAD_FIFTH" 2>>/tmp/xinm-import.log || true
+t4_fifth_diff=$(diff_region "$QUAD_SHOT" "$QUAD_FIFTH" \
+    $(( X + WIDTH * 130 / 720 )) $(( Y + HEIGHT * 62 / 540 )) \
+    $(( WIDTH * 280 / 720 )) $(( HEIGHT * 38 / 540 )))
+echo "quad_fifth_chord_row_changed_pixels=${t4_fifth_diff:-0}"
+
+xdotool mousemove "$apply_x" "$apply_y" click 1 2>>"$XDOTOOL_LOG" || true
+wait_shortcut_change "$t4_prev" 12 || true
+t4_apply_ms=$SHORTCUT_MS
+shortcut_after_quad_apply=$SHORTCUT_VAL
+echo "quad_apply_wait_ms=${t4_apply_ms:-timeout}"
+echo "shortcut_config_after_quad_apply=${shortcut_after_quad_apply:-unknown}"
+sleep 1
+t4_dialog_open=$([ -n "$(dialog_window)" ] && echo yes || echo no)
+echo "quad_apply_dialog_open=$t4_dialog_open"
+kga_infos_t4=$(gdbus call --session --dest org.kde.kglobalaccel --object-path /component/plasmashell \
+    --method org.kde.kglobalaccel.Component.allShortcutInfos 2>/dev/null || true)
+printf '%s\n' "$kga_infos_t4" > /tmp/xinm-kga-applet-quad.txt
+kga_after_quad_apply=$(kga_applet_summary /tmp/xinm-kga-applet-quad.txt)
+echo "kglobalaccel_after_quad_apply=${kga_after_quad_apply:-none}"
+
+KGA_MON_QUAD=/tmp/xinm-kga-mon-quad.log
+kga_monitor_start "$KGA_MON_QUAD"
+sleep 0.5
+xdotool keydown ctrl sleep 0.05 key k sleep 0.05 keyup ctrl 2>>"$XDOTOOL_LOG" || true
+sleep 0.6
+t4_first_triggers=$(kga_trigger_count "$KGA_MON_QUAD")
+xdotool keydown ctrl sleep 0.05 key l sleep 0.05 keyup ctrl 2>>"$XDOTOOL_LOG" || true
+sleep 0.6
+t4_two_triggers=$(kga_trigger_count "$KGA_MON_QUAD")
+xdotool keydown ctrl sleep 0.05 key j sleep 0.05 keyup ctrl 2>>"$XDOTOOL_LOG" || true
+sleep 0.6
+t4_three_triggers=$(kga_trigger_count "$KGA_MON_QUAD")
+xdotool keydown ctrl sleep 0.05 key h sleep 0.05 keyup ctrl 2>>"$XDOTOOL_LOG" || true
+sleep 1.5
+t4_complete_triggers=$(kga_trigger_count "$KGA_MON_QUAD")
+xdotool keydown ctrl sleep 0.05 key m sleep 0.05 keyup ctrl 2>>"$XDOTOOL_LOG" || true
+sleep 1.2
+t4_fifth_triggers=$(kga_trigger_count "$KGA_MON_QUAD")
+kga_monitor_stop
+echo "quad_triggers_first_chord=${t4_first_triggers:-0} quad_triggers_two_chords=${t4_two_triggers:-0} quad_triggers_three_chords=${t4_three_triggers:-0} quad_triggers_complete=${t4_complete_triggers:-0} quad_triggers_after_fifth=${t4_fifth_triggers:-0}"
+
+xdotool mousemove 1500 500 2>>"$XDOTOOL_LOG" || true
+sleep 0.4
+t4_clear_pos=$(find_clear_button "$QUAD_SHOT" "$X" "$Y" "$WIDTH" "$HEIGHT")
+read -r t4_clear_x t4_clear_y <<<"$t4_clear_pos"
+echo "quad_clear_button_at=${t4_clear_x:-0},${t4_clear_y:-0}"
+if [ "${t4_clear_x:-0}" -gt 0 ]; then
+    xdotool mousemove "$t4_clear_x" "$t4_clear_y" click 1 2>>"$XDOTOOL_LOG" || true
+    sleep 1
+    import -window root "$QUAD_CLEARED" 2>>/tmp/xinm-import.log || true
+    t4_cleared_diff=$(diff_region "$QUAD_SHOT" "$QUAD_CLEARED" \
+        $(( X + WIDTH * 130 / 720 )) $(( Y + HEIGHT * 62 / 540 )) \
+        $(( WIDTH * 250 / 720 )) $(( HEIGHT * 38 / 540 )))
+    xdotool mousemove "$apply_x" "$apply_y" click 1 2>>"$XDOTOOL_LOG" || true
+    wait_shortcut_change "$shortcut_after_quad_apply" 12 || true
+    t4_clear_wait_ms=$SHORTCUT_MS
+    shortcut_after_quad_clear=$SHORTCUT_VAL
+fi
+echo "quad_cleared_row_changed_pixels=${t4_cleared_diff:-0}"
+echo "quad_clear_wait_ms=${t4_clear_wait_ms:-timeout}"
+echo "shortcut_config_after_quad_clear=${shortcut_after_quad_clear:-unknown}"
+sleep 1
+xdotool mousemove 1500 500 2>>"$XDOTOOL_LOG" || true
+import -window root "$POLL" 2>>/tmp/xinm-import.log || true
+t4_page_restored=$(dialog_diff "$SHORTCUTS_SHOT" "$POLL")
+kga_infos_t4_clear=$(gdbus call --session --dest org.kde.kglobalaccel --object-path /component/plasmashell \
+    --method org.kde.kglobalaccel.Component.allShortcutInfos 2>/dev/null || true)
+printf '%s\n' "$kga_infos_t4_clear" > /tmp/xinm-kga-applet-quad-after-clear.txt
+kga_after_quad_clear=$(kga_applet_summary /tmp/xinm-kga-applet-quad-after-clear.txt)
+echo "quad_page_restored_pixels=${t4_page_restored:-0}"
+echo "kglobalaccel_after_quad_clear=${kga_after_quad_clear:-none}"
+KGA_MON_QUAD_CLEAR=/tmp/xinm-kga-mon-quad-cleared.log
+kga_monitor_start "$KGA_MON_QUAD_CLEAR"
+sleep 0.5
+xdotool keydown ctrl sleep 0.05 key k sleep 0.05 keyup ctrl sleep 0.15 \
+    keydown ctrl sleep 0.05 key l sleep 0.05 keyup ctrl sleep 0.15 \
+    keydown ctrl sleep 0.05 key j sleep 0.05 keyup ctrl sleep 0.15 \
+    keydown ctrl sleep 0.05 key h sleep 0.05 keyup ctrl 2>>"$XDOTOOL_LOG" || true
+sleep 1.5
+t4_cleared_triggers=$(kga_trigger_count "$KGA_MON_QUAD_CLEAR")
+kga_monitor_stop
+echo "quad_triggers_after_clear=${t4_cleared_triggers:-0}"
 # Back on the baseline state (shortcut none, page restored) for the conflict
 # section below.
 
@@ -3255,6 +3398,24 @@ case "${shortcut_after_triple_clear:-}" in *"Ctrl+K"*|""|unset) fail="$fail trip
 [ "${t3_page_restored:-0}" -gt 50 ] && fail="$fail triple-page-not-restored"
 case "${kga_after_triple_clear:-}" in *"ctrl_k=yes"*) fail="$fail triple-not-released-by-kglobalaccel" ;; esac
 [ "${t3_cleared_triggers:-0}" -ne 0 ] && fail="$fail triple-triggered-after-clear"
+[ "${t4_capturing_diff:-0}" -lt 100 ] && fail="$fail quad-capture-mode-not-entered"
+[ "${t4_row_changed:-0}" -lt 100 ] && fail="$fail quad-not-recorded"
+[ "${t4_apply_changed:-0}" -lt 20 ] && fail="$fail quad-apply-not-enabled"
+[ "$t4_conflict" != no ] && fail="$fail quad-unexpected-conflict-dialog"
+[ "${t4_fifth_diff:-0}" -gt 20 ] && fail="$fail quad-fifth-chord-recorded"
+case "${shortcut_after_quad_apply:-}" in *"=Ctrl+K, Ctrl+L, Ctrl+J, Ctrl+H") ;; *) fail="$fail quad-not-saved" ;; esac
+case "${kga_after_quad_apply:-}" in *"ctrl_k=yes"*) ;; *) fail="$fail quad-not-registered-with-kglobalaccel" ;; esac
+[ "$t4_dialog_open" != yes ] && fail="$fail quad-closed-dialog"
+[ "${t4_first_triggers:-0}" -ne 0 ] && fail="$fail quad-first-chord-triggered"
+[ "${t4_two_triggers:-0}" -ne 0 ] && fail="$fail quad-two-chords-triggered"
+[ "${t4_three_triggers:-0}" -ne 0 ] && fail="$fail quad-three-chords-triggered"
+[ "${t4_complete_triggers:-0}" -lt 1 ] && fail="$fail quad-not-triggered"
+[ "${t4_fifth_triggers:-0}" -gt "${t4_complete_triggers:-0}" ] && fail="$fail quad-fifth-chord-triggered"
+[ "${t4_cleared_diff:-0}" -lt 100 ] && fail="$fail quad-not-cleared"
+case "${shortcut_after_quad_clear:-}" in *"Ctrl+K"*|""|unset) fail="$fail quad-not-reverted" ;; esac
+[ "${t4_page_restored:-0}" -gt 50 ] && fail="$fail quad-page-not-restored"
+case "${kga_after_quad_clear:-}" in *"ctrl_k=yes"*) fail="$fail quad-not-released-by-kglobalaccel" ;; esac
+[ "${t4_cleared_triggers:-0}" -ne 0 ] && fail="$fail quad-triggered-after-clear"
 [ "$std_conflict" != yes ] && fail="$fail std-conflict-dialog-missing"
 [ "${std_cancel_btn_x:-0}" -le 0 ] && fail="$fail std-conflict-buttons-not-found"
 [ -z "${std_conflict_close_ms:-}" ] && fail="$fail std-conflict-dialog-not-dismissed"
