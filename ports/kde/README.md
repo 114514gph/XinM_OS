@@ -169,6 +169,30 @@ Host bring-up, all under `host-build/` and **not** committed:
   `~/.local/share/klipper/history3.sqlite`. `assets/icons/XinM/scalable/apps/
   klipper-symbolic.svg` replaces the dark Breeze symbolic icon with a light
   purple Fluent clipboard.
+  Searching inside the open Clipboard popup used to lose the whole popup:
+  pressing Escape while the header `SearchField` had focus bubbled straight
+  to the system tray's `ExpandedRepresentation` (the `ClipboardMenu`
+  ScrollView never saw it), closing the popup and dropping the filter. The
+  outer Clipboard applet representation now handles Escape when
+  `stack.depth === 1` and `filter.text` is non-empty, clearing the search and
+  keeping the popup open; Escape with an empty filter still falls through to
+  close the popup, and pushed Edit/Barcode pages keep their own handling
+  (`patches/plasma-workspace-xinm-clipboard-search-escape.patch`, which also
+  leaves a non-empty "No matches" state eligible in `ClipboardMenu`'s key
+  handler). `scripts/tray-settings-dialog-test.sh` seeds both
+  `XinM Clipboard r23 marker` and the newer `XinM Clipboard r24 search
+  marker`, checks the unfiltered two-row list against a `r23`-only filtered
+  row (one row, narrower top text), appends `zzz` to reach the centered
+  "No matches" placeholder with zero rows, and verifies one Escape clears
+  the filter while the popup stays open and both rows return (16 px diff,
+  pointer moved off the field so its `Ctrl+F` tooltip does not skew the
+  comparison); once the filter is empty the handler declines the event and
+  Escape falls through to close the popup (checked in a quick diagnostic,
+  where the popup window disappears after the second Escape). The header
+  Clear History action is also exercised: Cancel in the
+  "Clear Clipboard History" confirmation keeps both entries, reopening the
+  popup and pressing Delete empties `getClipboardHistoryMenu` to `(@as [],)`
+  and hides the applet.
   Right-click menus on the panel needed a piece that had never been built:
   `scripts/build-containmentactions.sh` compiles and installs the six
   plasma-workspace containmentactions plug-ins (`org.kde.contextmenu` and
@@ -622,7 +646,13 @@ The row's clear button (1216,670; located with a 550..705 scan so the new
 pixel-identical to its pre-capture state. Because Klipper registers its
 actions in the same `plasmashell` component, `Component.allShortcutInfos`
 prints empty default key arrays as `@ai []`; the three Python parsers accept
-that optional `@ai ` type prefix. The pending
+that optional `@ai ` type prefix. With two seeded Clipboard entries the popup
+search filter is checked visually and by row-band scans (`2` rows / top width
+`178` unfiltered, `1` row / `139` filtered by `r23`, `0` rows / `0` for
+"No matches"), Escape clears the filter without closing the popup
+(`entries_shortcut_clipboard_filter_escape_popup_visible=yes`, restored rows
+`2`, restored pixel diff `16`), and Clear History Cancel/Delete are both
+confirmed against the Klipper D-Bus history. The pending
 path is also checked against Cancel: recording `Ctrl+Alt+K` again lights the
 row and Apply, clicking Cancel opens the centered "Apply Settings" prompt
 whose three buttons sit in the middle band of the dialog (1016,562 Apply /

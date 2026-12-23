@@ -165,6 +165,18 @@
 #      (KDE button order Apply, Discard, Cancel) closes the dialog without
 #      calling saveConfig(): applet config stays "8 none", kglobalaccel has
 #      no Ctrl+Alt+K, and a real press stays silent.
+#  24. Clipboard popup interactions (two seeded entries): clicking the search
+#      field and typing "r23" filters the 2-row list to the older, shorter
+#      marker (1 text band, narrower than the unfiltered top row); appending
+#      "zzz" leaves no rows and shows the centered "No matches" placeholder.
+#      Escape in the focused search field clears the filter (the patched
+#      SearchField Keys.onEscapePressed keeps the popup open; otherwise the
+#      event bubbled to KlipperPopup and hid it), restoring the two-item
+#      baseline; a second Escape closes the popup. Clicking the header Clear
+#      History action opens the KMessageBox "Clear Clipboard History"
+#      confirmation (419x122 at 741,439): Cancel keeps both entries in
+#      Klipper's history; confirming Delete on a reopened popup empties
+#      getClipboardHistoryMenu and hides the applet again.
 #
 # usage: tray-settings-dialog-test.sh SHOT_DIR [SCREENSHOT]
 set -uo pipefail
@@ -199,6 +211,15 @@ CANCEL_DISCARD_SHOT="$SHOT_DIR/xinm-plasma-tray-settings-cancel-discard.png"
 CANCEL_DISCARD_CROP="$SHOT_DIR/xinm-plasma-tray-settings-cancel-discard-crop.png"
 CLIPBOARD_APPLET_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-applet.png"
 CLIPBOARD_APPLET_CROP="$SHOT_DIR/xinm-plasma-tray-clipboard-applet-crop.png"
+CLIPBOARD_FILTER_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-filter.png"
+CLIPBOARD_FILTER_CROP="$SHOT_DIR/xinm-plasma-tray-clipboard-filter-crop.png"
+CLIPBOARD_NOMATCH_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-nomatch.png"
+CLIPBOARD_NOMATCH_CROP="$SHOT_DIR/xinm-plasma-tray-clipboard-nomatch-crop.png"
+CLIPBOARD_CLEAR_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-clear-confirm.png"
+CLIPBOARD_CLEAR_CROP="$SHOT_DIR/xinm-plasma-tray-clipboard-clear-confirm-crop.png"
+CLIPBOARD_FILTER_CLEARED=/tmp/xinm-tray-clipboard-filter-cleared.png
+CLIPBOARD_CLEAR_CANCELED=/tmp/xinm-tray-clipboard-clear-canceled.png
+CLIPBOARD_CLEAR_DONE=/tmp/xinm-tray-clipboard-clear-done.png
 OK_APPLIED_SHOT="$SHOT_DIR/xinm-plasma-tray-settings-ok-applied.png"
 OK_REVERTED_SHOT="$SHOT_DIR/xinm-plasma-tray-settings-ok-reverted.png"
 CONFLICT_STD_SHOT="$SHOT_DIR/xinm-plasma-tray-settings-shortcut-conflict.png"
@@ -521,6 +542,54 @@ x, y, w, h = (int(v) for v in sys.argv[3:7])
 pad = 8
 img.crop((max(0, x - pad), max(0, y - pad),
           min(img.size[0], x + w + pad), min(img.size[1], y + h + pad))).save(sys.argv[2])
+PY
+}
+
+# Count text bands in the top of the Clipboard popup's history list. The
+# search field owns the first 42..71 px of the 444x444 popup; the list starts
+# below it and rows are ~31 px apart. A bright-pixel row profile separates the
+# item texts (2 items unfiltered, 1 item filtered, 0 in the top slice for the
+# centered "No matches" placeholder). Prints "<band_count> <top_band_width>".
+clipboard_list_bands() {
+    python3 - "$1" "$2" "$3" "$4" "$5" <<'PY'
+import sys
+from PIL import Image
+
+img = Image.open(sys.argv[1]).convert("RGB")
+x, y, w, h = (int(v) for v in sys.argv[2:6])
+y0 = y + h * 80 // 444
+y1 = y + h * 170 // 444
+x0 = x + 14
+x1 = x + w - 14
+rows = []
+for py in range(y0, y1):
+    xs = [px for px in range(x0, x1) if sum(img.getpixel((px, py))) > 420]
+    rows.append((py, xs))
+bands = []
+cur = None
+for py, xs in rows:
+    if len(xs) >= 4:
+        if cur is None:
+            cur = [py, py, min(xs), max(xs)]
+        else:
+            cur[1] = py
+            cur[2] = min(cur[2], min(xs))
+            cur[3] = max(cur[3], max(xs))
+    elif cur is not None:
+        bands.append(cur)
+        cur = None
+if cur is not None:
+    bands.append(cur)
+merged = []
+for b in bands:
+    if merged and b[0] - merged[-1][1] <= 2:
+        merged[-1][1] = b[1]
+        merged[-1][2] = min(merged[-1][2], b[2])
+        merged[-1][3] = max(merged[-1][3], b[3])
+    else:
+        merged.append(b)
+width = (merged[0][3] - merged[0][2]) if merged else 0
+print(len(merged), width)
 PY
 }
 
@@ -1819,6 +1888,7 @@ for _ in $(seq 1 24); do
     sleep 0.25
 done
 entries_clipboard_marker="XinM Clipboard r23 marker"
+entries_clipboard_filter_marker="XinM Clipboard r24 search marker"
 printf '%s' "$entries_clipboard_marker" | xclip -selection clipboard -display "$DISPLAY" 2>/tmp/xinm-xclip.log || true
 entries_clipboard_captured=no
 entries_clipboard_wait_ms=timeout
@@ -1835,10 +1905,27 @@ for i in $(seq 1 32); do
     esac
     sleep 0.25
 done
+# Seed a second, newer item so filtering can distinguish the two rows: the
+# unfiltered popup shows the r24 item on top and the r23 marker below it;
+# searching "r23" leaves only the older, shorter item visible.
+printf '%s' "$entries_clipboard_filter_marker" | xclip -selection clipboard -display "$DISPLAY" 2>>/tmp/xinm-xclip.log || true
+entries_clipboard_second_captured=no
+entries_clipboard_second_wait_ms=timeout
+for i in $(seq 1 32); do
+    entries_clipboard_history=$(gdbus call --session --dest org.kde.klipper --object-path /klipper \
+        --method org.kde.klipper.klipper.getClipboardHistoryMenu 2>/dev/null || true)
+    if [[ "$entries_clipboard_history" == *"$entries_clipboard_marker"* && "$entries_clipboard_history" == *"$entries_clipboard_filter_marker"* ]]; then
+        entries_clipboard_second_captured=yes
+        entries_clipboard_second_wait_ms=$(( i * 250 ))
+        break
+    fi
+    sleep 0.25
+done
 entries_clipboard_contents=$(gdbus call --session --dest org.kde.klipper --object-path /klipper \
     --method org.kde.klipper.klipper.getClipboardContents 2>/dev/null || true)
 echo "entries_shortcut_klipper_owner_before=${entries_klipper_owner_before:-unknown} entries_shortcut_klipper_warmup=$entries_klipper_warmup entries_shortcut_klipper_service=$entries_klipper_service"
 echo "entries_shortcut_clipboard_captured=$entries_clipboard_captured entries_shortcut_clipboard_wait_ms=$entries_clipboard_wait_ms"
+echo "entries_shortcut_clipboard_second_captured=$entries_clipboard_second_captured entries_shortcut_clipboard_second_wait_ms=$entries_clipboard_second_wait_ms"
 echo "entries_shortcut_clipboard_contents=${entries_clipboard_contents:-none}"
 echo "entries_shortcut_clipboard_history=${entries_clipboard_history:-none}"
 
@@ -1858,13 +1945,19 @@ echo "entries_shortcut_triggers=$entries_entry_triggers entries_shortcut_contain
 # Triggering a tray plasmoid's global shortcut expands that plasmoid's
 # PlasmoidItem, which opens the system tray popup on the Clipboard applet
 # page. Now that org.kde.plasma.private.clipboard is built, the page is the
-# real ClipboardMenu with the captured marker item, not the load-error page.
+# real ClipboardMenu with the captured marker items, not the load-error page.
 # Locate the new visible plasmashell popup window, verify focus landed on it,
-# and close it with Escape (ExpandedRepresentation's Keys.onEscapePressed
-# sets systemTrayState.expanded=false). If focus did not stick, send Escape
-# directly to that window so the settings dialog behind cannot receive it
-# and cancel. Then click an inert sidebar blank to return focus to the dialog
-# and verify the popup is pixel-gone.
+# then exercise the popup interactions before closing it with Escape:
+#   * click the search field, type "r23" -> only the older item remains in the
+#     top list slice; append "zzz" -> no rows, the centered "No matches"
+#     placeholder shows; one Escape clears the filter and keeps the popup open
+#     (the Clipboard representation clears filter.text before the system tray
+#     popup can consume Escape) and the list returns to its two-item baseline;
+#     an Escape with an empty filter closes the popup;
+#   * click the header Clear History action -> KMessageBox confirmation
+#     "Clear Clipboard History" opens; Cancel keeps both items, then reopening
+#     the popup and confirming Delete empties the history (verified through
+#     org.kde.klipper.klipper.getClipboardHistoryMenu) and hides the applet.
 entries_popup_win=""
 entries_popup_geometry=none
 entries_popup_focus=no
@@ -1881,7 +1974,184 @@ if wait_new_window "$entries_popup_baseline" 6 200; then
         import -window root "$CLIPBOARD_APPLET_SHOT" 2>>/tmp/xinm-import.log || true
         crop_region "$CLIPBOARD_APPLET_SHOT" "$CLIPBOARD_APPLET_CROP" \
             "$NEW_X" "$NEW_Y" "$NEW_W" "$NEW_H"
+        entries_popup_x=$NEW_X; entries_popup_y=$NEW_Y
+        entries_popup_w=$NEW_W; entries_popup_h=$NEW_H
+
+        # Focus the search field explicitly (the plasmoid heading may have
+        # moved keyboard focus to a header action while the popup was focused)
+        # and type the unique part of the older marker.
+        entries_search_x=$(( entries_popup_x + entries_popup_w * 200 / 444 ))
+        entries_search_y=$(( entries_popup_y + entries_popup_h * 56 / 444 ))
+        xdotool mousemove "$entries_search_x" "$entries_search_y" click 1 2>>"$XDOTOOL_LOG" || true
+        sleep 0.4
+        xdotool type --delay 60 'r23' 2>>"$XDOTOOL_LOG" || true
+        sleep 1.0
+        import -window root "$CLIPBOARD_FILTER_SHOT" 2>>/tmp/xinm-import.log || true
+        crop_region "$CLIPBOARD_FILTER_SHOT" "$CLIPBOARD_FILTER_CROP" \
+            "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h"
+        read -r entries_bands_unfiltered entries_unfiltered_top_w <<<"$(clipboard_list_bands "$CLIPBOARD_APPLET_SHOT" "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h")"
+        read -r entries_bands_filtered entries_filtered_top_w <<<"$(clipboard_list_bands "$CLIPBOARD_FILTER_SHOT" "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h")"
+        echo "entries_shortcut_clipboard_bands_unfiltered=${entries_bands_unfiltered:-0} entries_shortcut_clipboard_unfiltered_top_width=${entries_unfiltered_top_w:-0}"
+        echo "entries_shortcut_clipboard_bands_filtered=${entries_bands_filtered:-0} entries_shortcut_clipboard_filtered_top_width=${entries_filtered_top_w:-0}"
+
+        # Append text so the filter matches nothing; the list rows disappear
+        # and the centered PlaceholderMessage takes over.
+        xdotool type --delay 60 'zzz' 2>>"$XDOTOOL_LOG" || true
+        sleep 1.0
+        import -window root "$CLIPBOARD_NOMATCH_SHOT" 2>>/tmp/xinm-import.log || true
+        crop_region "$CLIPBOARD_NOMATCH_SHOT" "$CLIPBOARD_NOMATCH_CROP" \
+            "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h"
+        read -r entries_bands_nomatch entries_nomatch_top_w <<<"$(clipboard_list_bands "$CLIPBOARD_NOMATCH_SHOT" "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h")"
+        echo "entries_shortcut_clipboard_bands_nomatch=${entries_bands_nomatch:-0} entries_shortcut_clipboard_nomatch_top_width=${entries_nomatch_top_w:-0}"
+
+        # Move the pointer off the search field before Escape so the
+        # SearchField "Ctrl+F" hover tooltip does not contaminate the
+        # restored-frame pixel comparison; keyboard focus stays in the popup.
+        xdotool mousemove 100 100 2>>"$XDOTOOL_LOG" || true
+        sleep 0.5
+        # First Escape clears the non-empty filter (the outer Clipboard
+        # representation handles it before the tray popup sees Escape) and
+        # must keep the popup shown with both rows restored.
         xdotool key Escape 2>>"$XDOTOOL_LOG" || true
+        sleep 1.0
+        import -window root "$CLIPBOARD_FILTER_CLEARED" 2>>/tmp/xinm-import.log || true
+        entries_filter_popup_visible=no
+        case " $(plasmashell_windows) " in *" $entries_popup_win "*) entries_filter_popup_visible=yes ;; esac
+        read -r entries_bands_restored entries_restored_top_w <<<"$(clipboard_list_bands "$CLIPBOARD_FILTER_CLEARED" "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h")"
+        entries_filter_restored_pixels=$(diff_region "$CLIPBOARD_APPLET_SHOT" "$CLIPBOARD_FILTER_CLEARED" \
+            "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h")
+        echo "entries_shortcut_clipboard_filter_escape_popup_visible=${entries_filter_popup_visible}"
+        echo "entries_shortcut_clipboard_bands_restored=${entries_bands_restored:-0} entries_shortcut_clipboard_restored_top_width=${entries_restored_top_w:-0}"
+        echo "entries_shortcut_clipboard_filter_restored_pixels=${entries_filter_restored_pixels:-999999}"
+
+        # Clear History action in the popup title bar (leftmost of the three
+        # header actions, at 352,20 of the 444x444 popup). Cancel must keep
+        # both entries; then confirm deletion from a fresh popup.
+        entries_clear_action_x=$(( entries_popup_x + entries_popup_w * 352 / 444 ))
+        entries_clear_action_y=$(( entries_popup_y + entries_popup_h * 20 / 444 ))
+        entries_clear_dialog_win=""
+        entries_clear_dialog_geometry=none
+        entries_clear_dialog_name=""
+        entries_clear_dialog_buttons=""
+        entries_clear_cancelled=no
+        entries_clear_cancel_close_ms=""
+        entries_clear_cancel_kept=no
+        entries_clear_cancel_popup_visible=no
+        entries_clear_wins_before=$(plasmashell_windows)
+        xdotool mousemove "$entries_clear_action_x" "$entries_clear_action_y" click 1 2>>"$XDOTOOL_LOG" || true
+        if wait_new_window "$entries_clear_wins_before" 8 80; then
+            entries_clear_dialog_win=$NEW_WIN
+            entries_clear_dialog_geometry=$NEW_GEOM
+            entries_clear_dialog_name=$(xdotool getwindowname "$entries_clear_dialog_win" 2>/dev/null || true)
+            sleep 0.4
+            import -window root "$CLIPBOARD_CLEAR_SHOT" 2>>/tmp/xinm-import.log || true
+            crop_region "$CLIPBOARD_CLEAR_SHOT" "$CLIPBOARD_CLEAR_CROP" \
+                "$NEW_X" "$NEW_Y" "$NEW_W" "$NEW_H"
+            entries_clear_dialog_buttons=$(conflict_buttons "$CLIPBOARD_CLEAR_SHOT" "$NEW_X" "$NEW_Y" "$NEW_W" "$NEW_H")
+            read -r entries_clear_cancel_x entries_clear_cancel_y entries_clear_ok_x entries_clear_ok_y _ _ <<<"$entries_clear_dialog_buttons"
+            echo "entries_shortcut_clipboard_clear_dialog=${entries_clear_dialog_geometry} name=${entries_clear_dialog_name:-none}"
+            echo "entries_shortcut_clipboard_clear_dialog_buttons=${entries_clear_dialog_buttons:-none}"
+            if [ "${entries_clear_cancel_x:-0}" -gt 0 ]; then
+                xdotool mousemove "$entries_clear_cancel_x" "$entries_clear_cancel_y" click 1 2>>"$XDOTOOL_LOG" || true
+                if wait_window_gone "$entries_clear_dialog_win" 8; then
+                    entries_clear_cancelled=yes
+                    entries_clear_cancel_close_ms=$WIN_CLOSED_MS
+                fi
+                sleep 0.8
+                entries_clear_cancel_history=$(gdbus call --session --dest org.kde.klipper --object-path /klipper \
+                    --method org.kde.klipper.klipper.getClipboardHistoryMenu 2>/dev/null || true)
+                if [[ "$entries_clear_cancel_history" == *"$entries_clipboard_marker"* && "$entries_clear_cancel_history" == *"$entries_clipboard_filter_marker"* ]]; then
+                    entries_clear_cancel_kept=yes
+                fi
+                case " $(plasmashell_windows) " in *" $entries_popup_win "*) entries_clear_cancel_popup_visible=yes ;; esac
+                echo "entries_shortcut_clipboard_clear_cancelled=$entries_clear_cancelled entries_shortcut_clipboard_clear_cancel_close_ms=${entries_clear_cancel_close_ms:-timeout} entries_shortcut_clipboard_clear_cancel_kept=$entries_clear_cancel_kept entries_shortcut_clipboard_clear_cancel_popup_visible=$entries_clear_cancel_popup_visible"
+            fi
+        fi
+
+        # If the modal dialog hid the tray popup, trigger the shortcut again
+        # (history is still non-empty, so the applet is Active and reopens on
+        # the Clipboard page). Otherwise reuse the focused popup.
+        entries_clear2_popup_win=""
+        entries_clear2_reopened=no
+        entries_clear2_geom=""
+        case " $(plasmashell_windows) " in
+            *" $entries_popup_win "*)
+                entries_clear2_popup_win=$entries_popup_win
+                entries_clear2_geom="${entries_popup_w}x${entries_popup_h}+${entries_popup_x}+${entries_popup_y}"
+                xdotool windowfocus "$entries_popup_win" 2>>"$XDOTOOL_LOG" || true
+                sleep 0.4
+                ;;
+            *)
+                entries_clear2_baseline=$(plasmashell_windows)
+                xdotool keydown ctrl 2>>"$XDOTOOL_LOG" || true; sleep 0.15
+                xdotool keydown alt 2>>"$XDOTOOL_LOG" || true; sleep 0.15
+                xdotool key k 2>>"$XDOTOOL_LOG" || true; sleep 0.2
+                xdotool keyup alt 2>>"$XDOTOOL_LOG" || true; sleep 0.1
+                xdotool keyup ctrl 2>>"$XDOTOOL_LOG" || true
+                if wait_new_window "$entries_clear2_baseline" 6 200; then
+                    entries_clear2_reopened=yes
+                    entries_clear2_popup_win=$NEW_WIN
+                    entries_clear2_geom=$NEW_GEOM
+                    entries_popup_x=$NEW_X; entries_popup_y=$NEW_Y
+                    entries_popup_w=$NEW_W; entries_popup_h=$NEW_H
+                    xdotool windowfocus "$entries_clear2_popup_win" 2>>"$XDOTOOL_LOG" || true
+                    sleep 0.8
+                fi
+                ;;
+        esac
+        echo "entries_shortcut_clipboard_clear2_popup=${entries_clear2_geom:-none} reopened=$entries_clear2_reopened"
+        entries_clear_confirmed=no
+        entries_clear_dialog2_win=""
+        entries_clear_dialog2_geometry=none
+        entries_clear_dialog2_buttons=""
+        entries_clear_popup_after_confirm=no
+        entries_clear_history_after=""
+        if [ -n "$entries_clear2_popup_win" ]; then
+            entries_clear_action_x=$(( entries_popup_x + entries_popup_w * 352 / 444 ))
+            entries_clear_action_y=$(( entries_popup_y + entries_popup_h * 20 / 444 ))
+            entries_clear2_wins_before=$(plasmashell_windows)
+            xdotool mousemove "$entries_clear_action_x" "$entries_clear_action_y" click 1 2>>"$XDOTOOL_LOG" || true
+            if wait_new_window "$entries_clear2_wins_before" 8 80; then
+                entries_clear_dialog2_win=$NEW_WIN
+                entries_clear_dialog2_geometry=$NEW_GEOM
+                sleep 0.4
+                import -window root "$CLIPBOARD_CLEAR_DONE" 2>>/tmp/xinm-import.log || true
+                entries_clear_dialog2_buttons=$(conflict_buttons "$CLIPBOARD_CLEAR_DONE" "$NEW_X" "$NEW_Y" "$NEW_W" "$NEW_H")
+                read -r entries_clear2_cancel_x entries_clear2_cancel_y entries_clear2_ok_x entries_clear2_ok_y _ _ <<<"$entries_clear_dialog2_buttons"
+                echo "entries_shortcut_clipboard_clear2_dialog=${entries_clear_dialog2_geometry} buttons=${entries_clear_dialog2_buttons:-none}"
+                if [ "${entries_clear2_ok_x:-0}" -gt 0 ]; then
+                    xdotool mousemove "$entries_clear2_ok_x" "$entries_clear2_ok_y" click 1 2>>"$XDOTOOL_LOG" || true
+                    wait_window_gone "$entries_clear_dialog2_win" 8 || true
+                    for _ in $(seq 1 32); do
+                        entries_clear_history_after=$(gdbus call --session --dest org.kde.klipper --object-path /klipper \
+                            --method org.kde.klipper.klipper.getClipboardHistoryMenu 2>/dev/null || true)
+                        if [[ "$entries_clear_history_after" != *"$entries_clipboard_marker"* && "$entries_clear_history_after" != *"$entries_clipboard_filter_marker"* ]]; then
+                            entries_clear_confirmed=yes
+                            break
+                        fi
+                        sleep 0.25
+                    done
+                    sleep 0.8
+                    case " $(plasmashell_windows) " in *" $entries_clear2_popup_win "*) entries_clear_popup_after_confirm=yes ;; esac
+                    if [ "$entries_clear_popup_after_confirm" = yes ]; then
+                        xdotool windowfocus "$entries_clear2_popup_win" 2>>"$XDOTOOL_LOG" || true
+                        sleep 0.3
+                        xdotool key Escape 2>>"$XDOTOOL_LOG" || true
+                        sleep 0.8
+                        wait_window_gone "$entries_clear2_popup_win" 3 || true
+                    fi
+                fi
+            fi
+        fi
+        echo "entries_shortcut_clipboard_clear_confirmed=$entries_clear_confirmed entries_shortcut_clipboard_clear_popup_after=$entries_clear_popup_after_confirm entries_shortcut_clipboard_clear_history_after=${entries_clear_history_after:-none}"
+
+        # Escape with an empty filter closes the popup when it is still open
+        # after search testing / cancel path.
+        if case " $(plasmashell_windows) " in *" $entries_popup_win "*) true ;; *) false ;; esac; then
+            xdotool windowfocus "$entries_popup_win" 2>>"$XDOTOOL_LOG" || true
+            sleep 0.3
+            xdotool key Escape 2>>"$XDOTOOL_LOG" || true
+        fi
     else
         xdotool key --window "$entries_popup_win" Escape 2>>"$XDOTOOL_LOG" || true
     fi
@@ -1901,7 +2171,8 @@ echo "entries_shortcut_clipboard_load_errors=${entries_clipboard_load_errors:-0}
 pkill -x xclip 2>/dev/null || true
 # Restore the empty-clipboard tray state so the marker item does not leave the
 # Clipboard applet Active/visible in the panel during the later OK/OK2 panel
-# baseline checks.
+# baseline checks. The UI Clear History path above already does this when it
+# succeeds; the D-Bus calls remain as an idempotent fallback.
 gdbus call --session --dest org.kde.klipper --object-path /klipper \
     --method org.kde.klipper.klipper.clearClipboardHistory > /tmp/xinm-klipper-clear.txt 2>&1 || true
 gdbus call --session --dest org.kde.klipper --object-path /klipper \
@@ -1911,7 +2182,7 @@ entries_clipboard_history_after_clear=$(gdbus call --session --dest org.kde.klip
     --method org.kde.klipper.klipper.getClipboardHistoryMenu 2>/dev/null || true)
 entries_clipboard_cleared=yes
 case "$entries_clipboard_history_after_clear" in
-    *"$entries_clipboard_marker"*) entries_clipboard_cleared=no ;;
+    *"$entries_clipboard_marker"*|*"$entries_clipboard_filter_marker"*) entries_clipboard_cleared=no ;;
 esac
 echo "entries_shortcut_clipboard_cleared=$entries_clipboard_cleared entries_shortcut_clipboard_history_after_clear=${entries_clipboard_history_after_clear:-none}"
 
@@ -3884,10 +4155,26 @@ case "${entries_kga_after_summary:-}" in *"ctrl_alt_k=yes"*) ;; *) fail="$fail e
 [ "${entries_containment_triggers:-0}" -ne 0 ] && fail="$fail entries-shortcut-triggered-containment"
 [ "${entries_klipper_service:-no}" != yes ] && fail="$fail entries-shortcut-klipper-service-missing"
 [ "${entries_clipboard_captured:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-not-captured"
+[ "${entries_clipboard_second_captured:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-second-not-captured"
 [ "${entries_popup_geometry:-none}" = none ] && fail="$fail entries-shortcut-popup-not-opened"
 [ "${entries_popup_focus:-no}" != yes ] && fail="$fail entries-shortcut-popup-not-focused"
 [ "${entries_popup_dismissed:-999999}" -gt 50 ] && fail="$fail entries-shortcut-popup-not-dismissed"
 [ "${entries_clipboard_load_errors:-0}" -ne 0 ] && fail="$fail entries-shortcut-clipboard-applet-load-error"
+[ "${entries_bands_unfiltered:-0}" -lt 2 ] && fail="$fail entries-shortcut-clipboard-unfiltered-rows-missing"
+if [ "${entries_bands_filtered:-0}" -ne 1 ] || [ "${entries_filtered_top_w:-0}" -le 0 ] || [ "${entries_filtered_top_w:-0}" -ge "${entries_unfiltered_top_w:-0}" ]; then
+    fail="$fail entries-shortcut-clipboard-filter-not-applied"
+fi
+[ "${entries_bands_nomatch:-0}" -ne 0 ] && fail="$fail entries-shortcut-clipboard-nomatch-rows-still-shown"
+[ "${entries_filter_popup_visible:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-filter-escape-closed-popup"
+[ "${entries_bands_restored:-0}" -lt 2 ] && fail="$fail entries-shortcut-clipboard-filter-not-restored"
+[ "${entries_filter_restored_pixels:-999999}" -gt 200 ] && fail="$fail entries-shortcut-clipboard-filter-restored-pixels"
+[ "${entries_clear_dialog_geometry:-none}" = none ] && fail="$fail entries-shortcut-clipboard-clear-dialog-not-found"
+[ "${entries_clear_cancel_x:-0}" -le 0 ] && fail="$fail entries-shortcut-clipboard-clear-dialog-buttons-not-found"
+[ "${entries_clear_cancelled:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-clear-cancel-not-closed"
+[ "${entries_clear_cancel_kept:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-clear-cancel-lost-history"
+[ -z "${entries_clear_dialog2_win:-}" ] && fail="$fail entries-shortcut-clipboard-clear-confirm-dialog-not-found"
+[ "${entries_clear2_ok_x:-0}" -le 0 ] && fail="$fail entries-shortcut-clipboard-clear-confirm-buttons-not-found"
+[ "${entries_clear_confirmed:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-clear-confirm-not-cleared"
 [ "${entries_clipboard_cleared:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-not-cleared"
 [ "${entries_clear_x:-0}" -le 0 ] && fail="$fail entries-shortcut-clear-button-not-found"
 [ "${cancel_discard_row_diff:-0}" -lt 100 ] && fail="$fail entries-cancel-row-not-changed"

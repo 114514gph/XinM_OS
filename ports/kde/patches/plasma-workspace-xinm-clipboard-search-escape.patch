@@ -1,0 +1,47 @@
+diff --git a/plasma-workspace/applets/clipboard/contents/ui/main.qml b/plasma-workspace/applets/clipboard/contents/ui/main.qml
+--- a/plasma-workspace/applets/clipboard/contents/ui/main.qml
++++ b/plasma-workspace/applets/clipboard/contents/ui/main.qml
+@@ -106,6 +106,22 @@
+ 
+         Keys.forwardTo: [stack.currentItem]
+ 
++        // The ClipboardMenu search field is hosted in this outer
++        // Representation's header, so Escape pressed while typing bubbles
++        // here instead of reaching ClipboardMenu's ScrollView handler.
++        // Clear a non-empty search filter and keep the popup open; Escape
++        // with an empty filter still falls through to the system tray popup
++        // (which closes it), and pushed Edit/Barcode pages keep their own
++        // Escape handling.
++        Keys.onEscapePressed: event => {
++            if (stack.depth === 1 && clipboardMenu && clipboardMenu.filter && clipboardMenu.filter.text.length > 0) {
++                clipboardMenu.filter.text = "";
++                event.accepted = true;
++            } else {
++                event.accepted = false;
++            }
++        }
++
+         Connections {
+             target: main
+             function onExpandedChanged(expanded) {
+diff --git a/plasma-workspace/klipper/declarative/qml/ClipboardMenu.qml b/plasma-workspace/klipper/declarative/qml/ClipboardMenu.qml
+--- a/plasma-workspace/klipper/declarative/qml/ClipboardMenu.qml
++++ b/plasma-workspace/klipper/declarative/qml/ClipboardMenu.qml
+@@ -69,7 +69,16 @@
+ 
+     Keys.forwardTo: [clipboardMenu.T.StackView.view.currentItem]
+     Keys.onPressed: event => {
+-        if (menuListView.count === 0 || clipboardMenu.T.StackView.view.currentItem !== clipboardMenu) {
++        if (clipboardMenu.T.StackView.view.currentItem !== clipboardMenu) {
++            event.accepted = false;
++            return;
++        }
++
++        // When the filter matches nothing menuListView.count is 0, but a
++        // non-empty filter must still be cleared by Escape before the popup
++        // is closed. Only bail out early when there is nothing to act on:
++        // with no entries and an empty filter, let Escape close the popup.
++        if (menuListView.count === 0 && filter.text === "") {
+             event.accepted = false;
+             return;
+         }
