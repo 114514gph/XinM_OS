@@ -197,6 +197,8 @@ ENTRIES_SHORTCUT_SHOT="$SHOT_DIR/xinm-plasma-tray-settings-entries-shortcut.png"
 ENTRIES_SHORTCUT_CROP="$SHOT_DIR/xinm-plasma-tray-settings-entries-shortcut-crop.png"
 CANCEL_DISCARD_SHOT="$SHOT_DIR/xinm-plasma-tray-settings-cancel-discard.png"
 CANCEL_DISCARD_CROP="$SHOT_DIR/xinm-plasma-tray-settings-cancel-discard-crop.png"
+CLIPBOARD_APPLET_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-applet.png"
+CLIPBOARD_APPLET_CROP="$SHOT_DIR/xinm-plasma-tray-clipboard-applet-crop.png"
 OK_APPLIED_SHOT="$SHOT_DIR/xinm-plasma-tray-settings-ok-applied.png"
 OK_REVERTED_SHOT="$SHOT_DIR/xinm-plasma-tray-settings-ok-reverted.png"
 CONFLICT_STD_SHOT="$SHOT_DIR/xinm-plasma-tray-settings-shortcut-conflict.png"
@@ -709,7 +711,7 @@ from PIL import Image
 
 img = Image.open(sys.argv[1]).convert("RGB")
 x, y, w, h = (int(v) for v in sys.argv[2:6])
-x0, x1 = x + w * 550 // 720, x + w * 670 // 720
+x0, x1 = x + w * 550 // 720, x + w * 705 // 720
 y0, y1 = y + h * 382 // 540, y + h * 424 // 540
 
 def on(px, py):
@@ -1295,7 +1297,7 @@ try:
 except OSError:
     text = ""
 action = sys.argv[2]
-m = re.search(r"\('" + re.escape(action) + r"',[^)]*\[([0-9, ]*)\], \[([0-9, ]*)\]\)", text)
+m = re.search(r"\('" + re.escape(action) + r"',[^)]*(?:@[a-z]+ )?\[([0-9, ]*)\], (?:@[a-z]+ )?\[([0-9, ]*)\]\)", text)
 if not m:
     print("%s keys=[] ctrl_alt_k=no ctrl_c=no ctrl_k=no mod_ctrl_alt=no ctrl_f12=no" % action)
 else:
@@ -1323,7 +1325,7 @@ try:
 except OSError:
     text = ""
 action = sys.argv[2]
-m = re.search(r"\('" + re.escape(action) + r"',[^)]*\[([0-9, ]*)\], \[([0-9, ]*)\]\)", text)
+m = re.search(r"\('" + re.escape(action) + r"',[^)]*(?:@[a-z]+ )?\[([0-9, ]*)\], (?:@[a-z]+ )?\[([0-9, ]*)\]\)", text)
 if not m:
     print("%s keys=[] ctrl_alt_k=no" % action)
 else:
@@ -1336,7 +1338,10 @@ PY
 # prints "<action> keys=[...] has_ctrl_f12=yes|no". KGlobalShortcutInfo is
 # serialised as (uniqueName, friendlyName, componentUnique, componentFriendly,
 # contextUnique, contextFriendly, keys, defaultKeys); the regex skips the six
-# strings and captures the current-keys and default-keys int arrays.
+# strings and captures the current-keys and default-keys int arrays. Since the
+# Klipper plugin registers its clipboard actions in the same plasmashell
+# component, gdbus prints empty default key arrays as "@ai []" (typed empty
+# array annotation), so the optional type prefix is accepted for both arrays.
 kga_action_keys() {
     python3 - "$1" "$2" <<'PY'
 import re
@@ -1347,7 +1352,7 @@ try:
 except OSError:
     text = ""
 action = sys.argv[2]
-m = re.search(r"\('" + re.escape(action) + r"',[^)]*\[([0-9, ]*)\], \[([0-9, ]*)\]\)", text)
+m = re.search(r"\('" + re.escape(action) + r"',[^)]*(?:@[a-z]+ )?\[([0-9, ]*)\], (?:@[a-z]+ )?\[([0-9, ]*)\]\)", text)
 if not m:
     print("%s keys=[] has_ctrl_f12=no" % action)
 else:
@@ -1782,6 +1787,61 @@ printf '%s\n' "$entries_kga_after" > /tmp/xinm-kga-applet-entries.txt
 entries_kga_after_summary=$(kga_action_summary /tmp/xinm-kga-applet-entries.txt "activate widget $entry_id")
 echo "kglobalaccel_entries_after_apply=${entries_kga_after_summary:-none}"
 
+# The private clipboard QML module is built in this round, so the Clipboard
+# applet now shows its real history UI instead of the load-error page. Its
+# Klipper backend hides the applet while the history is empty (status
+# Hidden/Passive), and activating an empty hidden applet does not open a
+# popup. Make sure Klipper is instantiated (warm-up trigger if the service is
+# not already up), copy a known marker through X11, wait until Klipper's
+# history model captured it, then trigger the shortcut again: the applet is
+# Active and the system tray popup opens on the real Clipboard page.
+entries_klipper_owner_before=$(gdbus call --session --dest org.freedesktop.DBus \
+    --object-path /org/freedesktop/DBus --method org.freedesktop.DBus.NameHasOwner org.kde.klipper 2>/dev/null || true)
+entries_klipper_warmup=no
+case "$entries_klipper_owner_before" in
+    *true*) ;;
+    *)
+        entries_klipper_warmup=yes
+        xdotool keydown ctrl 2>>"$XDOTOOL_LOG" || true; sleep 0.15
+        xdotool keydown alt 2>>"$XDOTOOL_LOG" || true; sleep 0.15
+        xdotool key k 2>>"$XDOTOOL_LOG" || true; sleep 0.2
+        xdotool keyup alt 2>>"$XDOTOOL_LOG" || true; sleep 0.1
+        xdotool keyup ctrl 2>>"$XDOTOOL_LOG" || true
+        ;;
+esac
+entries_klipper_service=no
+for _ in $(seq 1 24); do
+    if gdbus call --session --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus \
+        --method org.freedesktop.DBus.NameHasOwner org.kde.klipper 2>/dev/null | grep -q true; then
+        entries_klipper_service=yes
+        break
+    fi
+    sleep 0.25
+done
+entries_clipboard_marker="XinM Clipboard r23 marker"
+printf '%s' "$entries_clipboard_marker" | xclip -selection clipboard -display "$DISPLAY" 2>/tmp/xinm-xclip.log || true
+entries_clipboard_captured=no
+entries_clipboard_wait_ms=timeout
+entries_clipboard_history=""
+for i in $(seq 1 32); do
+    entries_clipboard_history=$(gdbus call --session --dest org.kde.klipper --object-path /klipper \
+        --method org.kde.klipper.klipper.getClipboardHistoryMenu 2>/dev/null || true)
+    case "$entries_clipboard_history" in
+        *"$entries_clipboard_marker"*)
+            entries_clipboard_captured=yes
+            entries_clipboard_wait_ms=$(( i * 250 ))
+            break
+            ;;
+    esac
+    sleep 0.25
+done
+entries_clipboard_contents=$(gdbus call --session --dest org.kde.klipper --object-path /klipper \
+    --method org.kde.klipper.klipper.getClipboardContents 2>/dev/null || true)
+echo "entries_shortcut_klipper_owner_before=${entries_klipper_owner_before:-unknown} entries_shortcut_klipper_warmup=$entries_klipper_warmup entries_shortcut_klipper_service=$entries_klipper_service"
+echo "entries_shortcut_clipboard_captured=$entries_clipboard_captured entries_shortcut_clipboard_wait_ms=$entries_clipboard_wait_ms"
+echo "entries_shortcut_clipboard_contents=${entries_clipboard_contents:-none}"
+echo "entries_shortcut_clipboard_history=${entries_clipboard_history:-none}"
+
 entries_popup_baseline=$(plasmashell_windows)
 kga_monitor_start /tmp/xinm-kga-mon-entries.log
 xdotool keydown ctrl 2>>"$XDOTOOL_LOG" || true; sleep 0.15
@@ -1797,23 +1857,30 @@ echo "entries_shortcut_triggers=$entries_entry_triggers entries_shortcut_contain
 
 # Triggering a tray plasmoid's global shortcut expands that plasmoid's
 # PlasmoidItem, which opens the system tray popup on the Clipboard applet
-# page (the clipboard QML module is not built in this port, so it renders
-# its error page). Locate the new visible plasmashell popup window, verify
-# focus landed on it, and close it with Escape (ExpandedRepresentation's
-# Keys.onEscapePressed sets systemTrayState.expanded=false). If focus did
-# not stick, send Escape directly to that window so the settings dialog
-# behind cannot receive it and cancel. Then click an inert sidebar blank
-# to return focus to the dialog and verify the popup is pixel-gone.
+# page. Now that org.kde.plasma.private.clipboard is built, the page is the
+# real ClipboardMenu with the captured marker item, not the load-error page.
+# Locate the new visible plasmashell popup window, verify focus landed on it,
+# and close it with Escape (ExpandedRepresentation's Keys.onEscapePressed
+# sets systemTrayState.expanded=false). If focus did not stick, send Escape
+# directly to that window so the settings dialog behind cannot receive it
+# and cancel. Then click an inert sidebar blank to return focus to the dialog
+# and verify the popup is pixel-gone.
 entries_popup_win=""
 entries_popup_geometry=none
 entries_popup_focus=no
-if wait_new_window "$entries_popup_baseline" 5 200; then
+entries_popup_name=""
+if wait_new_window "$entries_popup_baseline" 6 200; then
     entries_popup_win=$NEW_WIN
     entries_popup_geometry=$NEW_GEOM
+    entries_popup_name=$(xdotool getwindowname "$entries_popup_win" 2>/dev/null || true)
     xdotool windowfocus "$entries_popup_win" 2>>"$XDOTOOL_LOG" || true
     sleep 0.4
     if [ "$(xdotool getwindowfocus 2>/dev/null || true)" = "$entries_popup_win" ]; then
         entries_popup_focus=yes
+        sleep 1.2
+        import -window root "$CLIPBOARD_APPLET_SHOT" 2>>/tmp/xinm-import.log || true
+        crop_region "$CLIPBOARD_APPLET_SHOT" "$CLIPBOARD_APPLET_CROP" \
+            "$NEW_X" "$NEW_Y" "$NEW_W" "$NEW_H"
         xdotool key Escape 2>>"$XDOTOOL_LOG" || true
     else
         xdotool key --window "$entries_popup_win" Escape 2>>"$XDOTOOL_LOG" || true
@@ -1827,8 +1894,26 @@ xdotool mousemove "$entries_dismiss_x" "$entries_dismiss_y" click 1 2>>"$XDOTOOL
 sleep 0.8
 import -window root "$ENTRIES_DISMISSED" 2>>/tmp/xinm-import.log || true
 entries_popup_dismissed=$(diff_region "$ENTRIES_BASE" "$ENTRIES_DISMISSED" 1350 0 570 "${panel_top:-1016}")
-echo "entries_shortcut_popup_geometry=$entries_popup_geometry entries_shortcut_popup_focus=$entries_popup_focus"
+echo "entries_shortcut_popup_geometry=$entries_popup_geometry entries_shortcut_popup_focus=$entries_popup_focus entries_shortcut_popup_name=${entries_popup_name:-none}"
 echo "entries_shortcut_popup_dismissed_pixels=${entries_popup_dismissed:-999999}"
+entries_clipboard_load_errors=$(grep -c 'error when loading applet "org.kde.plasma.clipboard"' /tmp/xinm-plasmashell.log 2>/dev/null || true)
+echo "entries_shortcut_clipboard_load_errors=${entries_clipboard_load_errors:-0}"
+pkill -x xclip 2>/dev/null || true
+# Restore the empty-clipboard tray state so the marker item does not leave the
+# Clipboard applet Active/visible in the panel during the later OK/OK2 panel
+# baseline checks.
+gdbus call --session --dest org.kde.klipper --object-path /klipper \
+    --method org.kde.klipper.klipper.clearClipboardHistory > /tmp/xinm-klipper-clear.txt 2>&1 || true
+gdbus call --session --dest org.kde.klipper --object-path /klipper \
+    --method org.kde.klipper.klipper.clearClipboardContents >> /tmp/xinm-klipper-clear.txt 2>&1 || true
+sleep 0.8
+entries_clipboard_history_after_clear=$(gdbus call --session --dest org.kde.klipper --object-path /klipper \
+    --method org.kde.klipper.klipper.getClipboardHistoryMenu 2>/dev/null || true)
+entries_clipboard_cleared=yes
+case "$entries_clipboard_history_after_clear" in
+    *"$entries_clipboard_marker"*) entries_clipboard_cleared=no ;;
+esac
+echo "entries_shortcut_clipboard_cleared=$entries_clipboard_cleared entries_shortcut_clipboard_history_after_clear=${entries_clipboard_history_after_clear:-none}"
 
 # Clear button: the recorded row can be wider, so locate the rightmost small
 # purple cluster in the shortcut column instead of reusing the initial x.
@@ -3797,7 +3882,13 @@ case "${entries_kga_before_summary:-}" in *"ctrl_alt_k=yes"*) fail="$fail entrie
 case "${entries_kga_after_summary:-}" in *"ctrl_alt_k=yes"*) ;; *) fail="$fail entries-shortcut-not-registered-with-kglobalaccel" ;; esac
 [ "${entries_entry_triggers:-0}" -lt 1 ] && fail="$fail entries-shortcut-not-triggered"
 [ "${entries_containment_triggers:-0}" -ne 0 ] && fail="$fail entries-shortcut-triggered-containment"
+[ "${entries_klipper_service:-no}" != yes ] && fail="$fail entries-shortcut-klipper-service-missing"
+[ "${entries_clipboard_captured:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-not-captured"
+[ "${entries_popup_geometry:-none}" = none ] && fail="$fail entries-shortcut-popup-not-opened"
+[ "${entries_popup_focus:-no}" != yes ] && fail="$fail entries-shortcut-popup-not-focused"
 [ "${entries_popup_dismissed:-999999}" -gt 50 ] && fail="$fail entries-shortcut-popup-not-dismissed"
+[ "${entries_clipboard_load_errors:-0}" -ne 0 ] && fail="$fail entries-shortcut-clipboard-applet-load-error"
+[ "${entries_clipboard_cleared:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-not-cleared"
 [ "${entries_clear_x:-0}" -le 0 ] && fail="$fail entries-shortcut-clear-button-not-found"
 [ "${cancel_discard_row_diff:-0}" -lt 100 ] && fail="$fail entries-cancel-row-not-changed"
 [ "${cancel_discard_apply_diff:-0}" -lt 20 ] && fail="$fail entries-cancel-apply-not-enabled"

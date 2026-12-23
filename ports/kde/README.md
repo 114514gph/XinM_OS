@@ -153,6 +153,22 @@ Host bring-up, all under `host-build/` and **not** committed:
   drops it when the capture equals the live `globalShortcut`), the delegate
   shows the pending sequence and enables Apply/OK, and only `saveConfig()`
   writes `change.applet.globalShortcut` on Apply/OK.
+  With the private Clipboard QML module built, the Clipboard row also gains a
+  visible 78 px configure button next to its shortcut clear button.
+  The Clipboard applet itself now loads its real UI:
+  `scripts/build-clipboard-applet.sh` builds and installs the previously
+  unbuilt `org.kde.plasma.private.clipboard 0.1` QML module
+  (`libklipperplugin.so` plus `ClipboardMenu.qml`/`KlipperPopup.qml` and the
+  item delegates) and `libklipper.so.6.2.91` (`org.kde.klipper` D-Bus service,
+  `HistoryModel`, X11/Wayland clipboard monitor). The build needs
+  `libwayland-dev` and `libxcb-util-dev` on the host, and the installed
+  plug-in needs `libqrencode.so.4` (`libqrencode4`) at runtime; the script
+  fails if any `ldd` dependency is unresolved. The session exports
+  `KLIPPER_DATABASE=$RUNTIME_BASE/klipper/history.sqlite` so Klipper history
+  is rebuilt empty per Xvfb session instead of touching
+  `~/.local/share/klipper/history3.sqlite`. `assets/icons/XinM/scalable/apps/
+  klipper-symbolic.svg` replaces the dark Breeze symbolic icon with a light
+  purple Fluent clipboard.
   Right-click menus on the panel needed a piece that had never been built:
   `scripts/build-containmentactions.sh` compiles and installs the six
   plasma-workspace containmentactions plug-ins (`org.kde.contextmenu` and
@@ -366,6 +382,8 @@ scan (`run-xinm-plasma-xvfb.sh` runs it once per session);
 plasma/containmentactions plug-ins behind the panel context menu;
 `scripts/build-systemtray.sh` builds the tray applets and watcher, and
 `scripts/build-sni-test.sh` builds the StatusNotifierItem test client;
+`scripts/build-clipboard-applet.sh` builds and installs the private Clipboard
+QML module (`org.kde.plasma.private.clipboard`) and `libklipper`;
 `scripts/build-sni-passive-probe.sh` builds `xinm-sni-passive-probe`, the
 same idea but with a selectable `--status passive` (KStatusNotifierItem's
 D-Bus `Status` is read-only, so a Passive item has to set the state in its
@@ -582,13 +600,29 @@ stays `none` and kglobalaccel has `activate widget 8` only with `keys=[0]`
 (no `ctrl_alt_k=yes`) until Apply is clicked; Apply then writes
 `global=Ctrl+Alt+K` (polled into `kglobalshortcutsrc`), registers
 `activate widget 8`, and a real press fires that action once while the tray's
-own `activate widget 6` stays at 0. Triggering it opens the tray popup on the
-Clipboard applet page (the private clipboard QML module is not built in this
-port, so it shows its load-error page); the 444x444 popup takes input focus
+own `activate widget 6` stays at 0. The test first checks that the Clipboard
+applet's Klipper backend owns `org.kde.klipper` and seeds the X11 clipboard
+with `XinM Clipboard r23 marker` through `xclip`, polling
+`org.kde.klipper.klipper.getClipboardHistoryMenu` until the marker is
+captured (`getClipboardContents` also returns it); an empty Klipper history
+is Passive and would not open a popup. Triggering the shortcut then opens the
+real 444x444 Clipboard popup (no load-error page: the script greps
+`error when loading applet "org.kde.plasma.clipboard"` in `plasmashell.log`
+and requires zero, `entries_shortcut_clipboard_load_errors=0`), takes input
+focus, is captured to `xinm-plasma-tray-clipboard-applet{,-crop}.png`
+(showing the `Clipboard` title, search field, tool icons and the marker row),
 and is closed with Escape, leaving the dialog pixel-unchanged
-(`entries_shortcut_popup_dismissed_pixels=0`). The row's clear button
-(1216,670) plus Apply returns `global=none` / `keys=[0]`, a re-press is
-silent and the page is pixel-identical to its pre-capture state. The pending
+(`entries_shortcut_popup_dismissed_pixels=0`). After closing, the script
+kills `xclip`, calls `clearClipboardHistory` and `clearClipboardContents`
+and waits for an empty history so the applet returns to Passive hidden and
+does not add a Clipboard icon that would shift the later OK2 panel baseline.
+The row's clear button (1216,670; located with a 550..705 scan so the new
+78 px configure button at x=1252 is filtered out) plus Apply returns
+`global=none` / `keys=[0]`, a re-press is silent and the page is
+pixel-identical to its pre-capture state. Because Klipper registers its
+actions in the same `plasmashell` component, `Component.allShortcutInfos`
+prints empty default key arrays as `@ai []`; the three Python parsers accept
+that optional `@ai ` type prefix. The pending
 path is also checked against Cancel: recording `Ctrl+Alt+K` again lights the
 row and Apply, clicking Cancel opens the centered "Apply Settings" prompt
 whose three buttons sit in the middle band of the dialog (1016,562 Apply /
@@ -600,9 +634,10 @@ shortcut press (0 triggers);
 answered by Plasma, then sends a toast with `notify-send` and verifies it by
 pixel bounding box, because the applet can be present yet fail to host the
 server;
-`scripts/check-session-deps.sh` reports missing host tools and XCB runtime
-libraries before a session starts (this host resets `/usr` between rounds, and
-a missing `libxcb-damage.so.0` otherwise removes the legacy tray silently);
+`scripts/check-session-deps.sh` reports missing host tools (`xclip` included)
+and XCB/QR runtime libraries before a session starts (this host resets `/usr`
+between rounds; a missing `libxcb-damage.so.0` otherwise removes the legacy
+tray silently, and `libqrencode.so.4` breaks loading the Clipboard plug-in);
 `scripts/xinm-root-message-watch.py` selects `SubstructureNotifyMask` on the
 X root window and prints every matching ClientMessage (`watch-ready` /
 `watch-match` / `watch-summary`) - used to observe window-manager requests

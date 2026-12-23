@@ -45,6 +45,7 @@ need_bin import imagemagick "screenshots"
 # reset /usr silently drops the toast check from the session results.
 need_bin notify-send libnotify-bin "notification toast test"
 need_bin gtk-update-icon-cache gtk-update-icon-cache "icon theme cache"
+need_bin xclip xclip "X11 clipboard marker for the Clipboard applet test"
 need_bin python3 python3 "verification helpers"
 if have python3 && ! python3 -c 'import PIL' >/dev/null 2>&1; then
     echo "missing: Pillow for the tray click test -> apt-get install python3-pil"
@@ -68,13 +69,15 @@ pkg_for_lib() {
         libxcb-util.so.1) echo libxcb-util1 ;;
         libX11-xcb.so.1) echo libx11-xcb1 ;;
         libXtst.so.6) echo libxtst6 ;;
+        libqrencode.so.4) echo libqrencode4 ;;
         *) echo "" ;;
     esac
 }
 
 for bin in "$PREFIX/bin/xembedsniproxy" "$PREFIX/bin/xinm-xembed-probe" \
            "$PREFIX/bin/xinm-sni-test" "$PREFIX/bin/xmterm" \
-           "$PREFIX/bin/krunner"; do
+           "$PREFIX/bin/krunner" \
+           "$PREFIX/lib/x86_64-linux-gnu/qml/org/kde/plasma/private/clipboard/libklipperplugin.so"; do
     [ -x "$bin" ] || continue
     while read -r lib; do
         [ -n "$lib" ] || continue

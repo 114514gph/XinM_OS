@@ -28,6 +28,12 @@ COLORSCHEME="$ROOT/assets/color-schemes/XinMPurple.colors"
 rm -rf "$RUNTIME_BASE" "$RUNTIME"
 mkdir -p "$CONFIG" "$CACHE" "$RUNTIME" "$SHOT_DIR"
 chmod 700 "$RUNTIME"
+# The Clipboard applet's Klipper backend stores history in
+# ~/.local/share/klipper/history3.sqlite unless KLIPPER_DATABASE is set.
+# Keep it inside the per-session runtime tree so the clipboard shortcut test
+# starts from an empty history and never leaks test clips to the host.
+mkdir -p "$RUNTIME_BASE/klipper"
+export KLIPPER_DATABASE="$RUNTIME_BASE/klipper/history.sqlite"
 
 install -Dm644 "$COLORSCHEME" "$PREFIX/share/color-schemes/XinMPurple.colors"
 if [ -d "$PREFIX/share/plasma/desktoptheme/XinM" ]; then
