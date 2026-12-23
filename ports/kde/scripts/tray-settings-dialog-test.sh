@@ -149,6 +149,22 @@
 #      silent for the first three chords, fires on the fourth, and another
 #      Ctrl+M does not trigger it again; clear + Apply restores none/keys=[0]
 #      and the full four-chord press is silent.
+#  22. Entries page key sequence items: the per-entry KeySequenceItem on the
+#      Entries page (Clipboard plasmoid row) stages its shortcut instead of
+#      writing Plasmoid.globalShortcut directly. Capturing Ctrl+Alt+K changes
+#      the row and enables Apply, while the applet shortcut config and
+#      kglobalaccel stay untouched until Apply; Apply writes the entry
+#      applet's [Shortcuts] global and registers activate widget <id>
+#      (real press triggers only that action), then clear + Apply removes
+#      it and the press stays silent. Triggering the entry opens the tray
+#      popup on that plasmoid's page; the new popup window is focused and
+#      closed with Escape before the rest of the session continues.
+#  23. Entries pending shortcut Cancel -> Discard: staging another Ctrl+Alt+K
+#      on the Clipboard row enables Apply, so Cancel opens the "Apply
+#      Settings" Kirigami PromptDialog. Clicking its middle Discard button
+#      (KDE button order Apply, Discard, Cancel) closes the dialog without
+#      calling saveConfig(): applet config stays "8 none", kglobalaccel has
+#      no Ctrl+Alt+K, and a real press stays silent.
 #
 # usage: tray-settings-dialog-test.sh SHOT_DIR [SCREENSHOT]
 set -uo pipefail
@@ -177,6 +193,10 @@ TRIPLE_SHOT="$SHOT_DIR/xinm-plasma-tray-settings-shortcut-triple.png"
 TRIPLE_CROP="$SHOT_DIR/xinm-plasma-tray-settings-shortcut-triple-crop.png"
 QUAD_SHOT="$SHOT_DIR/xinm-plasma-tray-settings-shortcut-quad.png"
 QUAD_CROP="$SHOT_DIR/xinm-plasma-tray-settings-shortcut-quad-crop.png"
+ENTRIES_SHORTCUT_SHOT="$SHOT_DIR/xinm-plasma-tray-settings-entries-shortcut.png"
+ENTRIES_SHORTCUT_CROP="$SHOT_DIR/xinm-plasma-tray-settings-entries-shortcut-crop.png"
+CANCEL_DISCARD_SHOT="$SHOT_DIR/xinm-plasma-tray-settings-cancel-discard.png"
+CANCEL_DISCARD_CROP="$SHOT_DIR/xinm-plasma-tray-settings-cancel-discard-crop.png"
 OK_APPLIED_SHOT="$SHOT_DIR/xinm-plasma-tray-settings-ok-applied.png"
 OK_REVERTED_SHOT="$SHOT_DIR/xinm-plasma-tray-settings-ok-reverted.png"
 CONFLICT_STD_SHOT="$SHOT_DIR/xinm-plasma-tray-settings-shortcut-conflict.png"
@@ -219,6 +239,13 @@ STD2_CLEARED=/tmp/xinm-tray-settings-multikey-std-cleared.png
 TRIPLE_CLEARED=/tmp/xinm-tray-settings-triple-cleared.png
 QUAD_CLEARED=/tmp/xinm-tray-settings-quad-cleared.png
 QUAD_FIFTH=/tmp/xinm-tray-settings-quad-fifth.png
+ENTRIES_BASE=/tmp/xinm-tray-settings-entries-base.png
+ENTRIES_CAPTURING=/tmp/xinm-tray-settings-entries-capturing.png
+ENTRIES_DISMISSED=/tmp/xinm-tray-settings-entries-dismissed.png
+ENTRIES_CLEARED=/tmp/xinm-tray-settings-entries-cleared.png
+CANCEL_DISCARD_BASE=/tmp/xinm-tray-settings-cancel-discard-base.png
+CANCEL_DISCARD_PENDING=/tmp/xinm-tray-settings-cancel-discard-pending.png
+CANCEL_DISCARD_PROMPT=/tmp/xinm-tray-settings-cancel-discard-prompt.png
 GLOBAL_ACCEPT_CLEARED=/tmp/xinm-tray-settings-global-accepted-cleared.png
 REOPENED_SHOT=/tmp/xinm-tray-reopened.png
 REOPENED_ENTRIES=/tmp/xinm-tray-reopened-entries.png
@@ -671,6 +698,41 @@ else:
 PY
 }
 
+# Locate the clear button in the Clipboard entry's shortcut column on the
+# Entries page: the rightmost small purple button cluster in the row band
+# (the widened main shortcut button is wider than 36 px and skipped).
+# Prints "<x> <y>" in root coordinates, or "0 0" when nothing is found.
+find_entries_clear_button() {
+    python3 - "$1" "$2" "$3" "$4" "$5" <<'PY'
+import sys
+from PIL import Image
+
+img = Image.open(sys.argv[1]).convert("RGB")
+x, y, w, h = (int(v) for v in sys.argv[2:6])
+x0, x1 = x + w * 550 // 720, x + w * 670 // 720
+y0, y1 = y + h * 382 // 540, y + h * 424 // 540
+
+def on(px, py):
+    r, g, b = img.getpixel((px, py))
+    return b > 230 and r > 130 and g > 100 and r > g
+
+cols = [px for px in range(x0, x1) if any(on(px, py) for py in range(y0, y1))]
+runs = []
+for px in cols:
+    if runs and px - runs[-1][-1] <= 2:
+        runs[-1].append(px)
+    else:
+        runs.append([px])
+runs = [r for r in runs if 12 <= r[-1] - r[0] <= 36]
+if not runs:
+    print("0 0")
+else:
+    r = runs[-1]
+    ys = [py for py in range(y0, y1) if any(on(px, py) for px in range(r[0], r[-1] + 1))]
+    print((r[0] + r[-1]) // 2, (min(ys) + max(ys)) // 2)
+PY
+}
+
 # Locate the four interactive items of the About page inside the dialog:
 #   * the website UrlButton and the license LinkButton are the only blue
 #     (#2980B9) text bands in the content area (topmost wide band = website,
@@ -679,6 +741,82 @@ PY
 #     content area above the footer (OK/Apply/Cancel live below 90% height);
 #   * the author row's mail ToolButton is the rightmost dark-gray symbolic
 #     icon cluster between the license band and that button.
+# Locate the centered Kirigami PromptDialog buttons inside the config dialog.
+# Its standardButtons Apply | Discard | Cancel use the KDE horizontal button
+# order (ApplyRole, DestructiveRole, RejectRole), so left to right they are
+# Apply, Discard, Cancel. The modal overlay dims the page and footer, while
+# the prompt's three buttons keep bright purple fills: scan row bands for
+# button-sized purple runs, require three boxes, and print the centres of the
+# first three as "apply_x apply_y discard_x discard_y cancel_x cancel_y"
+# (root coordinates) or "0 0 0 0 0 0" when nothing is found.
+prompt_discard_buttons() {
+    python3 - "$1" "$2" "$3" "$4" "$5" <<'PY'
+import sys
+from PIL import Image
+
+img = Image.open(sys.argv[1]).convert("RGB")
+x, y, w, h = (int(v) for v in sys.argv[2:6])
+crop = img.crop((x, y, x + w, y + h))
+
+def is_button(px, py):
+    r, g, b = crop.getpixel((px, py))
+    return r > 100 and g > 65 and b > 170 and b - g > 40 and b - r > 20
+
+rows = []
+for py in range(h):
+    rows.append(sum(1 for px in range(w) if is_button(px, py)))
+bands, start = [], None
+for py, count in enumerate(rows):
+    if count >= 30:
+        if start is None:
+            start = py
+    elif start is not None:
+        bands.append((start, py - 1))
+        start = None
+if start is not None:
+    bands.append((start, h - 1))
+
+candidates = []
+for y0, y1 in bands:
+    bh = y1 - y0 + 1
+    if bh < 12 or bh > 36:
+        continue
+    cols = [px for px in range(w)
+            if any(is_button(px, py) for py in range(y0, y1 + 1))]
+    runs = []
+    for px in cols:
+        if runs and px - runs[-1][-1] <= 4:
+            runs[-1].append(px)
+        else:
+            runs.append([px])
+    boxes = []
+    for run in runs:
+        if len(run) < 28:
+            continue
+        ys = [py for py in range(y0, y1 + 1)
+              if any(is_button(px, py) for px in range(run[0], run[-1] + 1))]
+        if ys:
+            boxes.append((run[0], run[-1], min(ys), max(ys)))
+    if len(boxes) >= 3:
+        candidates.append((y0, y1, sorted(boxes, key=lambda b: b[0])[:3]))
+if not candidates:
+    print("0 0 0 0 0 0")
+    raise SystemExit(0)
+# The modal PromptDialog is centered: its buttons sit in the middle of the
+# dialog height. The dimmed footer also shows three purple buttons near the
+# bottom (OK / Apply / Cancel), so prefer a three-button band in 25%..75% of
+# the dialog and only fall back to the topmost band.
+middle = [c for c in candidates if c[0] >= h * 25 // 100 and c[1] <= h * 75 // 100]
+boxes = (middle or candidates)[0][2]
+def center(box):
+    return (x + (box[0] + box[1]) // 2, y + (box[2] + box[3]) // 2)
+apply_pos = center(boxes[0])
+discard_pos = center(boxes[1])
+cancel_pos = center(boxes[2])
+print(apply_pos[0], apply_pos[1], discard_pos[0], discard_pos[1], cancel_pos[0], cancel_pos[1])
+PY
+}
+
 # Prints "web_x web_y lic_x lic_y bug_x bug_y mail_x mail_y" (screen pixels,
 # 0 0 for anything not found).
 about_targets() {
@@ -978,6 +1116,67 @@ wait_showall_change() {
     done
 }
 
+# Resolve a system tray plasmoid entry's applet id and saved activation
+# shortcut from the session's plasma-org.kde.plasma.desktop-appletsrc.
+# $1 is the entry's plugin id (e.g. org.kde.plasma.clipboard); prints
+# "<applet-id> <shortcut>" with an absent/empty [Shortcuts] global normalised
+# to "none", or "none none" when the containment or entry cannot be found.
+tray_applet_config() {
+    python3 - "$CONFIG_FILE" "$1" <<'PY'
+import sys
+
+path, want = sys.argv[1], sys.argv[2]
+try:
+    lines = open(path, encoding="utf-8", errors="replace").read().splitlines()
+except OSError:
+    print("none none")
+    raise SystemExit
+sections, cur = {}, None
+for line in lines:
+    s = line.strip()
+    if s.startswith("[") and s.endswith("]"):
+        cur = tuple(s[1:-1].split("]["))
+        sections.setdefault(cur, {})
+    elif cur is not None and "=" in s and not s.startswith("#") and not s.startswith(";"):
+        k, v = s.split("=", 1)
+        sections[cur][k.strip()] = v.strip()
+cid = None
+for parts, keys in sections.items():
+    if len(parts) == 2 and parts[0] == "Containments" and parts[1].isdigit() \
+            and keys.get("plugin") == "org.kde.plasma.private.systemtray":
+        cid = parts[1]
+        break
+aid = None
+if cid is not None:
+    for parts, keys in sections.items():
+        if len(parts) == 4 and parts[0] == "Containments" and parts[1] == cid \
+                and parts[2] == "Applets" and parts[3].isdigit() \
+                and keys.get("plugin") == want:
+            aid = parts[3]
+            break
+if aid is None:
+    print("none none")
+else:
+    value = sections.get(("Containments", cid, "Applets", aid, "Shortcuts"), {}).get("global", "").strip()
+    print(aid, value if value and value.lower() != "none" else "none")
+PY
+}
+
+# Poll a plasmoid entry's "<applet-id> <shortcut>" state until it equals $2.
+# Sets TRAY_APPLET_MS and TRAY_APPLET_STATE; returns 0 when the target is seen.
+wait_tray_applet_value() {
+    local plugin="$1" want="$2" limit="${3:-12}" ticks=0 state
+    while :; do
+        state=$(tray_applet_config "$plugin")
+        TRAY_APPLET_MS=$(( ticks * 250 ))
+        TRAY_APPLET_STATE="$state"
+        [ "$state" = "$want" ] && return 0
+        [ "$ticks" -ge $(( limit * 4 )) ] && return 1
+        sleep 0.25
+        ticks=$(( ticks + 1 ))
+    done
+}
+
 # Active keys of a [plasmashell] global shortcut action, read from the
 # KGlobalAccel database. $1 selects the action line prefix: "activate widget "
 # for the System Tray activation shortcut, "show dashboard=" for Show
@@ -1065,8 +1264,11 @@ for line in lines:
 print(";".join(entries) if entries else "unset")
 PY
 }
-# Active keys of the System Tray activation shortcut ("activate widget <id>").
-activate_shortcut_config() { shortcut_config_active "activate widget "; }
+# Active keys of the System Tray containment activation shortcut (widget 6).
+# Per-entry Entries shortcuts write their own "activate widget <id>" actions
+# (e.g. widget 8); the containment's Keyboard Shortcuts page and all its
+# assertions read only widget 6.
+activate_shortcut_config() { shortcut_config_active "activate widget 6="; }
 # Active keys of ShellCorona's "show dashboard" action (Show Desktop).
 show_dashboard_config() { shortcut_config_active "show dashboard="; }
 
@@ -1084,7 +1286,7 @@ show_dashboard_config() { shortcut_config_active "show dashboard="; }
 # multi-chord value is asserted in kglobalshortcutsrc.
 # Prints "activate widget <id> keys=[...] ctrl_alt_k=... ctrl_c=... ctrl_k=... mod_ctrl_alt=... ctrl_f12=...".
 kga_applet_summary() {
-    python3 - "$1" <<'PY'
+    python3 - "$1" "${2:-activate widget 6}" <<'PY'
 import re
 import sys
 
@@ -1092,18 +1294,41 @@ try:
     text = open(sys.argv[1], encoding="utf-8", errors="replace").read()
 except OSError:
     text = ""
-m = re.search(r"\('activate widget (\d+)',[^)]*\[([0-9, ]*)\], \[([0-9, ]*)\]\)", text)
+action = sys.argv[2]
+m = re.search(r"\('" + re.escape(action) + r"',[^)]*\[([0-9, ]*)\], \[([0-9, ]*)\]\)", text)
 if not m:
-    print("none keys=[] ctrl_alt_k=no ctrl_c=no ctrl_k=no mod_ctrl_alt=no ctrl_f12=no")
+    print("%s keys=[] ctrl_alt_k=no ctrl_c=no ctrl_k=no mod_ctrl_alt=no ctrl_f12=no" % action)
 else:
-    cur = [int(v) for v in m.group(2).split(",") if v.strip()]
-    print("activate widget %s keys=%s ctrl_alt_k=%s ctrl_c=%s ctrl_k=%s mod_ctrl_alt=%s ctrl_f12=%s"
-          % (m.group(1), cur,
+    cur = [int(v) for v in m.group(1).split(",") if v.strip()]
+    print("%s keys=%s ctrl_alt_k=%s ctrl_c=%s ctrl_k=%s mod_ctrl_alt=%s ctrl_f12=%s"
+          % (action, cur,
              "yes" if 201326667 in cur else "no",
              "yes" if 67108931 in cur else "no",
              "yes" if 67108939 in cur else "no",
              "yes" if 83886115 in cur else "no",
              "yes" if 83886139 in cur else "no"))
+PY
+}
+
+# Summarise an arbitrary plasmashell global action from an
+# allShortcutInfos dump ($1) for action $2: prints
+# "<action> keys=[...] ctrl_alt_k=yes|no".
+kga_action_summary() {
+    python3 - "$1" "$2" <<'PY'
+import re
+import sys
+
+try:
+    text = open(sys.argv[1], encoding="utf-8", errors="replace").read()
+except OSError:
+    text = ""
+action = sys.argv[2]
+m = re.search(r"\('" + re.escape(action) + r"',[^)]*\[([0-9, ]*)\], \[([0-9, ]*)\]\)", text)
+if not m:
+    print("%s keys=[] ctrl_alt_k=no" % action)
+else:
+    cur = [int(v) for v in m.group(1).split(",") if v.strip()]
+    print("%s keys=%s ctrl_alt_k=%s" % (action, cur, "yes" if 201326667 in cur else "no"))
 PY
 }
 
@@ -1469,6 +1694,195 @@ import -window root "$RESTORED_SHOT" 2>>/tmp/xinm-import.log || true
 panel_revert=$(panel_strip_diff "$BEFORE" "$RESTORED_SHOT")
 read -r revert_panel_pixels revert_panel_x0 revert_panel_y0 revert_panel_x1 revert_panel_y1 <<<"$panel_revert"
 echo "revert_panel_changed_pixels=${revert_panel_pixels:-0} revert_panel_bbox=${revert_panel_x0},${revert_panel_y0}..${revert_panel_x1},${revert_panel_y1}"
+
+# --------------------------- Entries page key sequence item test -----------
+# Every tray plasmoid row on the Entries page has its own KeySequenceItem
+# (ConfigEntries.qml), separate from the containment's Keyboard Shortcuts
+# page. Upstream wrote model.applet.plasmoid.globalShortcut directly in
+# onCaptureFinished: that registered the shortcut before Apply, left Apply
+# disabled (so Cancel skipped the unsaved-changes prompt) and made Cancel
+# keep the change. ConfigEntries now stages the sequence per entry id and
+# applies it in saveConfig(). The visible Clipboard row is targeted:
+# capture Ctrl+Alt+K -> row changes + Apply enables while config and
+# kglobalaccel stay untouched -> Apply saves activate widget <id> -> real
+# press triggers only that entry action -> clear + Apply removes it.
+entry_plugin=org.kde.plasma.clipboard
+entry_before=$(tray_applet_config "$entry_plugin")
+entry_id=${entry_before%% *}
+entry_before_val=${entry_before#* }
+echo "entries_shortcut_applet=${entry_id:-none} entries_shortcut_config_before=${entry_before_val:-none}"
+
+# Clipboard row on the 720x540 Entries page: the visibility combobox fill
+# spans x=386..503 and the KeySequenceItem main button ("None") x=510..587,
+# y=398..419 (crop pad removed); the shortcut button centre is (548,400) in
+# dialog coordinates. A fresh frame is taken after the showAllItems round
+# trip so diffs are against the exact current page.
+entries_shortcut_x=$(( X + WIDTH * 548 / 720 ))
+entries_shortcut_y=$(( Y + HEIGHT * 400 / 540 ))
+echo "entries_shortcut_button_at=${entries_shortcut_x},${entries_shortcut_y}"
+sleep 1
+import -window root "$ENTRIES_BASE" 2>>/tmp/xinm-import.log || true
+entries_base_vs_shot=$(dialog_diff "$ENTRIES_SHOT" "$ENTRIES_BASE")
+echo "entries_base_vs_entries_shot_pixels=${entries_base_vs_shot:-0}"
+
+# Click the main shortcut button: recording mode shows "Input ..." and takes
+# the active keyboard grab, like the Keyboard Shortcuts page row.
+xdotool mousemove "$entries_shortcut_x" "$entries_shortcut_y" click 1 2>>"$XDOTOOL_LOG" || true
+sleep 1
+import -window root "$ENTRIES_CAPTURING" 2>>/tmp/xinm-import.log || true
+entries_capture_diff=$(dialog_diff "$ENTRIES_BASE" "$ENTRIES_CAPTURING")
+echo "entries_shortcut_capture_changed_pixels=${entries_capture_diff:-0}"
+
+# Capture Ctrl+Alt+K (not used yet at this point of the session).
+xdotool keydown ctrl 2>>"$XDOTOOL_LOG" || true; sleep 0.15
+xdotool keydown alt 2>>"$XDOTOOL_LOG" || true; sleep 0.15
+xdotool key k 2>>"$XDOTOOL_LOG" || true; sleep 0.2
+xdotool keyup alt 2>>"$XDOTOOL_LOG" || true; sleep 0.1
+xdotool keyup ctrl 2>>"$XDOTOOL_LOG" || true
+xdotool mousemove 1500 500 2>>"$XDOTOOL_LOG" || true
+sleep 2.5
+import -window root "$ENTRIES_SHORTCUT_SHOT" 2>>/tmp/xinm-import.log || true
+entries_recorded_diff=$(dialog_diff "$ENTRIES_BASE" "$ENTRIES_SHORTCUT_SHOT")
+echo "entries_shortcut_recorded_changed_pixels=${entries_recorded_diff:-0}"
+entries_row_changed=$(diff_region "$ENTRIES_BASE" "$ENTRIES_SHORTCUT_SHOT" \
+    $(( X + WIDTH * 380 / 720 )) $(( Y + HEIGHT * 382 / 540 )) \
+    $(( WIDTH * 285 / 720 )) $(( HEIGHT * 44 / 540 )))
+echo "entries_shortcut_row_changed_pixels=${entries_row_changed:-0}"
+entries_apply_changed=$(diff_region "$ENTRIES_BASE" "$ENTRIES_SHORTCUT_SHOT" \
+    $(( X + WIDTH * 540 / 720 )) $(( Y + HEIGHT * 505 / 540 )) \
+    $(( WIDTH * 90 / 720 )) $(( HEIGHT * 33 / 540 )))
+echo "entries_shortcut_apply_changed_pixels=${entries_apply_changed:-0}"
+crop_dialog "$ENTRIES_SHORTCUT_SHOT" "$ENTRIES_SHORTCUT_CROP"
+
+# Pending semantics: before Apply neither the applet's on-disk shortcut nor
+# kglobalaccel may have changed.
+entries_pending_state=$(tray_applet_config "$entry_plugin")
+entries_pending_val=${entries_pending_state#* }
+entries_kga_before=$(gdbus call --session --dest org.kde.kglobalaccel --object-path /component/plasmashell \
+    --method org.kde.kglobalaccel.Component.allShortcutInfos 2>/dev/null || true)
+printf '%s\n' "$entries_kga_before" > /tmp/xinm-kga-applet-entries-before-apply.txt
+entries_kga_before_summary=$(kga_action_summary /tmp/xinm-kga-applet-entries-before-apply.txt "activate widget $entry_id")
+echo "entries_shortcut_config_before_apply=${entries_pending_val:-none}"
+echo "kglobalaccel_entries_before_apply=${entries_kga_before_summary:-none}"
+
+# Apply saves the staged shortcut through ConfigEntries.saveConfig().
+xdotool mousemove "$apply_x" "$apply_y" click 1 2>>"$XDOTOOL_LOG" || true
+entries_apply_target="$entry_id Ctrl+Alt+K"
+wait_tray_applet_value "$entry_plugin" "$entries_apply_target" 12 || true
+entries_apply_ms=$TRAY_APPLET_MS
+entries_after_apply=$TRAY_APPLET_STATE
+echo "entries_shortcut_apply_wait_ms=${entries_apply_ms:-timeout}"
+echo "entries_shortcut_config_after_apply=${entries_after_apply:-unknown}"
+sleep 1
+entries_apply_win=$(dialog_window)
+echo "entries_shortcut_dialog_open_after_apply=$([ -n "$entries_apply_win" ] && echo yes || echo no)"
+entries_kga_after=$(gdbus call --session --dest org.kde.kglobalaccel --object-path /component/plasmashell \
+    --method org.kde.kglobalaccel.Component.allShortcutInfos 2>/dev/null || true)
+printf '%s\n' "$entries_kga_after" > /tmp/xinm-kga-applet-entries.txt
+entries_kga_after_summary=$(kga_action_summary /tmp/xinm-kga-applet-entries.txt "activate widget $entry_id")
+echo "kglobalaccel_entries_after_apply=${entries_kga_after_summary:-none}"
+
+entries_popup_baseline=$(plasmashell_windows)
+kga_monitor_start /tmp/xinm-kga-mon-entries.log
+xdotool keydown ctrl 2>>"$XDOTOOL_LOG" || true; sleep 0.15
+xdotool keydown alt 2>>"$XDOTOOL_LOG" || true; sleep 0.15
+xdotool key k 2>>"$XDOTOOL_LOG" || true; sleep 0.2
+xdotool keyup alt 2>>"$XDOTOOL_LOG" || true; sleep 0.1
+xdotool keyup ctrl 2>>"$XDOTOOL_LOG" || true
+sleep 1.5
+kga_monitor_stop
+entries_entry_triggers=$(kga_action_trigger_count /tmp/xinm-kga-mon-entries.log "activate widget $entry_id")
+entries_containment_triggers=$(kga_action_trigger_count /tmp/xinm-kga-mon-entries.log "activate widget 6")
+echo "entries_shortcut_triggers=$entries_entry_triggers entries_shortcut_containment_triggers=$entries_containment_triggers"
+
+# Triggering a tray plasmoid's global shortcut expands that plasmoid's
+# PlasmoidItem, which opens the system tray popup on the Clipboard applet
+# page (the clipboard QML module is not built in this port, so it renders
+# its error page). Locate the new visible plasmashell popup window, verify
+# focus landed on it, and close it with Escape (ExpandedRepresentation's
+# Keys.onEscapePressed sets systemTrayState.expanded=false). If focus did
+# not stick, send Escape directly to that window so the settings dialog
+# behind cannot receive it and cancel. Then click an inert sidebar blank
+# to return focus to the dialog and verify the popup is pixel-gone.
+entries_popup_win=""
+entries_popup_geometry=none
+entries_popup_focus=no
+if wait_new_window "$entries_popup_baseline" 5 200; then
+    entries_popup_win=$NEW_WIN
+    entries_popup_geometry=$NEW_GEOM
+    xdotool windowfocus "$entries_popup_win" 2>>"$XDOTOOL_LOG" || true
+    sleep 0.4
+    if [ "$(xdotool getwindowfocus 2>/dev/null || true)" = "$entries_popup_win" ]; then
+        entries_popup_focus=yes
+        xdotool key Escape 2>>"$XDOTOOL_LOG" || true
+    else
+        xdotool key --window "$entries_popup_win" Escape 2>>"$XDOTOOL_LOG" || true
+    fi
+    sleep 1.2
+    wait_window_gone "$entries_popup_win" 5 || true
+fi
+entries_dismiss_x=$(( X + WIDTH * 63 / 720 ))
+entries_dismiss_y=$(( Y + HEIGHT * 300 / 540 ))
+xdotool mousemove "$entries_dismiss_x" "$entries_dismiss_y" click 1 2>>"$XDOTOOL_LOG" || true
+sleep 0.8
+import -window root "$ENTRIES_DISMISSED" 2>>/tmp/xinm-import.log || true
+entries_popup_dismissed=$(diff_region "$ENTRIES_BASE" "$ENTRIES_DISMISSED" 1350 0 570 "${panel_top:-1016}")
+echo "entries_shortcut_popup_geometry=$entries_popup_geometry entries_shortcut_popup_focus=$entries_popup_focus"
+echo "entries_shortcut_popup_dismissed_pixels=${entries_popup_dismissed:-999999}"
+
+# Clear button: the recorded row can be wider, so locate the rightmost small
+# purple cluster in the shortcut column instead of reusing the initial x.
+entries_clear_pos=$(find_entries_clear_button "$ENTRIES_SHORTCUT_SHOT" "$X" "$Y" "$WIDTH" "$HEIGHT")
+read -r entries_clear_x entries_clear_y <<<"$entries_clear_pos"
+echo "entries_shortcut_clear_button_at=${entries_clear_x:-0},${entries_clear_y:-0}"
+entries_cleared_row_diff=0
+entries_before_clear_apply_state=""
+entries_before_clear_apply_kga=""
+entries_clear_ms=""
+entries_after_clear_state=""
+entries_after_clear_kga=""
+entries_cleared_triggers=""
+if [ "${entries_clear_x:-0}" -gt 0 ]; then
+    xdotool mousemove "$entries_clear_x" "$entries_clear_y" click 1 2>>"$XDOTOOL_LOG" || true
+    sleep 1
+    import -window root "$ENTRIES_CLEARED" 2>>/tmp/xinm-import.log || true
+    entries_cleared_row_diff=$(diff_region "$ENTRIES_SHORTCUT_SHOT" "$ENTRIES_CLEARED" \
+        $(( X + WIDTH * 380 / 720 )) $(( Y + HEIGHT * 382 / 540 )) \
+        $(( WIDTH * 285 / 720 )) $(( HEIGHT * 44 / 540 )))
+    entries_before_clear_apply_state=$(tray_applet_config "$entry_plugin")
+    entries_kga_before_clear_apply=$(gdbus call --session --dest org.kde.kglobalaccel --object-path /component/plasmashell \
+        --method org.kde.kglobalaccel.Component.allShortcutInfos 2>/dev/null || true)
+    printf '%s\n' "$entries_kga_before_clear_apply" > /tmp/xinm-kga-applet-entries-before-clear-apply.txt
+    entries_before_clear_apply_kga=$(kga_action_summary /tmp/xinm-kga-applet-entries-before-clear-apply.txt "activate widget $entry_id")
+    xdotool mousemove "$apply_x" "$apply_y" click 1 2>>"$XDOTOOL_LOG" || true
+    entries_clear_target="$entry_id none"
+    wait_tray_applet_value "$entry_plugin" "$entries_clear_target" 12 || true
+    entries_clear_ms=$TRAY_APPLET_MS
+    entries_after_clear_state=$TRAY_APPLET_STATE
+    sleep 1
+    entries_kga_after_clear=$(gdbus call --session --dest org.kde.kglobalaccel --object-path /component/plasmashell \
+        --method org.kde.kglobalaccel.Component.allShortcutInfos 2>/dev/null || true)
+    printf '%s\n' "$entries_kga_after_clear" > /tmp/xinm-kga-applet-entries-after-clear.txt
+    entries_after_clear_kga=$(kga_action_summary /tmp/xinm-kga-applet-entries-after-clear.txt "activate widget $entry_id")
+    kga_monitor_start /tmp/xinm-kga-mon-entries-cleared.log
+    xdotool keydown ctrl 2>>"$XDOTOOL_LOG" || true; sleep 0.15
+    xdotool keydown alt 2>>"$XDOTOOL_LOG" || true; sleep 0.15
+    xdotool key k 2>>"$XDOTOOL_LOG" || true; sleep 0.2
+    xdotool keyup alt 2>>"$XDOTOOL_LOG" || true; sleep 0.1
+    xdotool keyup ctrl 2>>"$XDOTOOL_LOG" || true
+    sleep 1.5
+    kga_monitor_stop
+    entries_cleared_triggers=$(kga_action_trigger_count /tmp/xinm-kga-mon-entries-cleared.log "activate widget $entry_id")
+fi
+echo "entries_shortcut_cleared_row_changed_pixels=${entries_cleared_row_diff:-0}"
+echo "entries_shortcut_config_before_clear_apply=${entries_before_clear_apply_state:-unknown}"
+echo "kglobalaccel_entries_before_clear_apply=${entries_before_clear_apply_kga:-none}"
+echo "entries_shortcut_clear_wait_ms=${entries_clear_ms:-timeout} entries_shortcut_config_after_clear=${entries_after_clear_state:-unknown}"
+echo "kglobalaccel_entries_after_clear=${entries_after_clear_kga:-none}"
+echo "entries_shortcut_triggers_after_clear=${entries_cleared_triggers:-0}"
+import -window root "$POLL" 2>>/tmp/xinm-import.log || true
+entries_page_restored=$(dialog_diff "$ENTRIES_BASE" "$POLL")
+echo "entries_shortcut_page_restored_pixels=${entries_page_restored:-0}"
 
 # ------------------------------------------------- Keyboard Shortcuts page --
 # Sidebar rows on the 720x540 layout: General 33, Entries 100, Keyboard
@@ -3134,6 +3548,93 @@ binding_loop=$(grep -c "KSortFilterProxyModel: Binding loop detected" "$PLASMA_L
 binding_loop=${binding_loop:-0}
 echo "binding_loop_warnings_after_pages=$binding_loop"
 
+# -------------------- Entries pending shortcut Cancel -> Discard test ------
+# The staged shortcut must also be thrown away by Cancel. Record Ctrl+Alt+K
+# on the Entries page again (row changes, Apply enables, config/kglobalaccel
+# untouched), click Cancel: closing() sees Apply enabled and opens the "Apply
+# Settings" Kirigami PromptDialog; click its middle Discard button (KDE order
+# Apply, Discard, Cancel) and verify the dialog closes without saveConfig():
+# applet config stays "8 none", kglobalaccel has no Ctrl+Alt+K and a real
+# press stays silent.
+cancel_discard_row_diff=0
+cancel_discard_apply_diff=0
+cancel_discard_config_before=unknown
+cancel_discard_kga_before=none
+cancel_discard_prompt_x=0
+cancel_discard_prompt_y=0
+cancel_discard_prompt_try=0
+cancel_discard_dialog_open_before=no
+cancel_discard_close_ms=""
+cancel_discard_config_after=unknown
+cancel_discard_kga_after=none
+cancel_discard_triggers=0
+import -window root "$CANCEL_DISCARD_BASE" 2>>/tmp/xinm-import.log || true
+xdotool mousemove "$entries_shortcut_x" "$entries_shortcut_y" click 1 2>>"$XDOTOOL_LOG" || true
+sleep 1
+xdotool keydown ctrl 2>>"$XDOTOOL_LOG" || true; sleep 0.15
+xdotool keydown alt 2>>"$XDOTOOL_LOG" || true; sleep 0.15
+xdotool key k 2>>"$XDOTOOL_LOG" || true; sleep 0.2
+xdotool keyup alt 2>>"$XDOTOOL_LOG" || true; sleep 0.1
+xdotool keyup ctrl 2>>"$XDOTOOL_LOG" || true
+xdotool mousemove 1500 500 2>>"$XDOTOOL_LOG" || true
+sleep 2.5
+import -window root "$CANCEL_DISCARD_PENDING" 2>>/tmp/xinm-import.log || true
+cancel_discard_row_diff=$(diff_region "$CANCEL_DISCARD_BASE" "$CANCEL_DISCARD_PENDING" \
+    $(( X + WIDTH * 380 / 720 )) $(( Y + HEIGHT * 382 / 540 )) \
+    $(( WIDTH * 285 / 720 )) $(( HEIGHT * 44 / 540 )))
+cancel_discard_apply_diff=$(diff_region "$CANCEL_DISCARD_BASE" "$CANCEL_DISCARD_PENDING" \
+    $(( X + WIDTH * 540 / 720 )) $(( Y + HEIGHT * 505 / 540 )) \
+    $(( WIDTH * 90 / 720 )) $(( HEIGHT * 33 / 540 )))
+cancel_discard_state=$(tray_applet_config "$entry_plugin")
+cancel_discard_config_before=${cancel_discard_state#* }
+cancel_discard_kga_file=/tmp/xinm-kga-applet-entries-cancel-before.txt
+gdbus call --session --dest org.kde.kglobalaccel --object-path /component/plasmashell \
+    --method org.kde.kglobalaccel.Component.allShortcutInfos > "$cancel_discard_kga_file" 2>&1 || true
+cancel_discard_kga_before=$(kga_action_summary "$cancel_discard_kga_file" "activate widget $entry_id")
+cd_cancel_btn_x=$(( X + WIDTH * 652 / 720 ))
+cd_cancel_btn_y=$(( Y + HEIGHT * 518 / 540 ))
+xdotool mousemove "$cd_cancel_btn_x" "$cd_cancel_btn_y" click 1 2>>"$XDOTOOL_LOG" || true
+sleep 1.5
+cd_apply_x=0; cd_apply_y=0; cd_cancel_x=0; cd_cancel_y=0
+for cancel_discard_try in 1 2 3 4; do
+    cancel_discard_prompt_try=$cancel_discard_try
+    import -window root "$CANCEL_DISCARD_PROMPT" 2>>/tmp/xinm-import.log || true
+    read -r cd_apply_x cd_apply_y cancel_discard_prompt_x cancel_discard_prompt_y cd_cancel_x cd_cancel_y \
+        <<<"$(prompt_discard_buttons "$CANCEL_DISCARD_PROMPT" "$X" "$Y" "$WIDTH" "$HEIGHT")"
+    [ "${cancel_discard_prompt_x:-0}" -gt 0 ] && break
+    sleep 0.8
+done
+crop_dialog "$CANCEL_DISCARD_PROMPT" "$CANCEL_DISCARD_CROP"
+cp -f "$CANCEL_DISCARD_PROMPT" "$CANCEL_DISCARD_SHOT" 2>/dev/null || true
+cancel_discard_dialog_open_before=$([ -n "$(dialog_window)" ] && echo yes || echo no)
+if [ "${cancel_discard_prompt_x:-0}" -gt 0 ]; then
+    xdotool mousemove "$cancel_discard_prompt_x" "$cancel_discard_prompt_y" click 1 2>>"$XDOTOOL_LOG" || true
+    wait_dialog_closed 12 || true
+    cancel_discard_close_ms=$DIALOG_CLOSED_MS
+    sleep 1
+    cancel_discard_state=$(tray_applet_config "$entry_plugin")
+    cancel_discard_config_after=${cancel_discard_state#* }
+    cancel_discard_kga_file_after=/tmp/xinm-kga-applet-entries-cancel-after-discard.txt
+    gdbus call --session --dest org.kde.kglobalaccel --object-path /component/plasmashell \
+        --method org.kde.kglobalaccel.Component.allShortcutInfos > "$cancel_discard_kga_file_after" 2>&1 || true
+    cancel_discard_kga_after=$(kga_action_summary "$cancel_discard_kga_file_after" "activate widget $entry_id")
+    kga_monitor_start /tmp/xinm-kga-mon-entries-cancel-discard.log
+    xdotool keydown ctrl 2>>"$XDOTOOL_LOG" || true; sleep 0.15
+    xdotool keydown alt 2>>"$XDOTOOL_LOG" || true; sleep 0.15
+    xdotool key k 2>>"$XDOTOOL_LOG" || true; sleep 0.2
+    xdotool keyup alt 2>>"$XDOTOOL_LOG" || true; sleep 0.1
+    xdotool keyup ctrl 2>>"$XDOTOOL_LOG" || true
+    sleep 1.5
+    kga_monitor_stop
+    cancel_discard_triggers=$(kga_action_trigger_count /tmp/xinm-kga-mon-entries-cancel-discard.log "activate widget $entry_id")
+fi
+echo "cancel_discard_row_changed_pixels=${cancel_discard_row_diff:-0} cancel_discard_apply_changed_pixels=${cancel_discard_apply_diff:-0}"
+echo "cancel_discard_config_before=${cancel_discard_config_before:-unknown} kglobalaccel_cancel_discard_before=${cancel_discard_kga_before:-none}"
+echo "cancel_discard_prompt_apply_at=${cd_apply_x:-0},${cd_apply_y:-0} cancel_discard_prompt_discard_at=${cancel_discard_prompt_x:-0},${cancel_discard_prompt_y:-0} cancel_discard_prompt_cancel_at=${cd_cancel_x:-0},${cd_cancel_y:-0} detect_try=${cancel_discard_prompt_try:-0}"
+echo "cancel_discard_dialog_open_before=$cancel_discard_dialog_open_before cancel_discard_close_wait_ms=${cancel_discard_close_ms:-timeout}"
+echo "cancel_discard_config_after=${cancel_discard_config_after:-unknown} kglobalaccel_cancel_discard_after=${cancel_discard_kga_after:-none}"
+echo "cancel_discard_triggers=${cancel_discard_triggers:-0}"
+
 # ------------------------------------------------------------ close (Cancel) --
 cancel_x=$(( X + WIDTH * 652 / 720 ))
 cancel_y=$(( Y + HEIGHT * 518 / 540 ))
@@ -3284,6 +3785,37 @@ if [ "${cfg_after_revert_val:-}" != "false" ] && [ "${cfg_after_revert_val:-}" !
     fail="$fail showall-not-reverted"
 fi
 [ "${revert_panel_pixels:-0}" -gt 20 ] && fail="$fail panel-not-restored"
+[ "${entry_id:-none}" = none ] && fail="$fail entries-shortcut-applet-not-found"
+[ "${entries_capture_diff:-0}" -lt 100 ] && fail="$fail entries-shortcut-capture-mode-not-entered"
+[ "${entries_row_changed:-0}" -lt 100 ] && fail="$fail entries-shortcut-not-recorded"
+[ "${entries_apply_changed:-0}" -lt 20 ] && fail="$fail entries-shortcut-apply-not-enabled"
+case "${entries_pending_val:-}" in "$entry_id Ctrl+Alt+K") fail="$fail entries-shortcut-applied-before-apply" ;; esac
+[ "${entries_pending_val:-}" != "${entry_before_val:-}" ] && fail="$fail entries-shortcut-changed-before-apply"
+case "${entries_kga_before_summary:-}" in *"ctrl_alt_k=yes"*) fail="$fail entries-shortcut-kglobalaccel-registered-before-apply" ;; esac
+[ "${entries_after_apply:-}" != "$entry_id Ctrl+Alt+K" ] && fail="$fail entries-shortcut-not-saved"
+[ -z "$entries_apply_win" ] && fail="$fail entries-shortcut-closed-dialog"
+case "${entries_kga_after_summary:-}" in *"ctrl_alt_k=yes"*) ;; *) fail="$fail entries-shortcut-not-registered-with-kglobalaccel" ;; esac
+[ "${entries_entry_triggers:-0}" -lt 1 ] && fail="$fail entries-shortcut-not-triggered"
+[ "${entries_containment_triggers:-0}" -ne 0 ] && fail="$fail entries-shortcut-triggered-containment"
+[ "${entries_popup_dismissed:-999999}" -gt 50 ] && fail="$fail entries-shortcut-popup-not-dismissed"
+[ "${entries_clear_x:-0}" -le 0 ] && fail="$fail entries-shortcut-clear-button-not-found"
+[ "${cancel_discard_row_diff:-0}" -lt 100 ] && fail="$fail entries-cancel-row-not-changed"
+[ "${cancel_discard_apply_diff:-0}" -lt 20 ] && fail="$fail entries-cancel-apply-not-enabled"
+[ "${cancel_discard_config_before:-}" != "none" ] && fail="$fail entries-cancel-saved-before-discard"
+case "${cancel_discard_kga_before:-}" in *"ctrl_alt_k=yes"*) fail="$fail entries-cancel-registered-before-discard" ;; esac
+[ "${cancel_discard_prompt_x:-0}" -le 0 ] && fail="$fail entries-cancel-prompt-not-found"
+[ "${cancel_discard_dialog_open_before:-}" != yes ] && fail="$fail entries-cancel-dialog-closed-early"
+[ -z "${cancel_discard_close_ms:-}" ] && fail="$fail entries-cancel-discard-did-not-close"
+[ "${cancel_discard_config_after:-}" != "none" ] && fail="$fail entries-cancel-config-not-discarded"
+case "${cancel_discard_kga_after:-}" in *"ctrl_alt_k=yes"*) fail="$fail entries-cancel-kglobalaccel-not-discarded" ;; esac
+[ "${cancel_discard_triggers:-0}" -ne 0 ] && fail="$fail entries-cancel-triggered-after-discard"
+[ "${entries_cleared_row_diff:-0}" -lt 100 ] && fail="$fail entries-shortcut-not-cleared"
+[ "${entries_before_clear_apply_state:-}" != "$entry_id Ctrl+Alt+K" ] && fail="$fail entries-shortcut-cleared-saved-before-apply"
+case "${entries_before_clear_apply_kga:-}" in *"ctrl_alt_k=yes"*) ;; *) fail="$fail entries-shortcut-clear-released-before-apply" ;; esac
+[ "${entries_after_clear_state:-}" != "$entry_id none" ] && fail="$fail entries-shortcut-not-reverted"
+case "${entries_after_clear_kga:-}" in *"ctrl_alt_k=yes"*) fail="$fail entries-shortcut-not-released-by-kglobalaccel" ;; esac
+[ "${entries_cleared_triggers:-0}" -ne 0 ] && fail="$fail entries-shortcut-triggered-after-clear"
+[ "${entries_page_restored:-0}" -gt 50 ] && fail="$fail entries-shortcut-page-not-restored"
 [ -z "$shortcuts_ms" ] && fail="$fail shortcuts-page-timeout"
 [ "${shortcuts_text_bands:-0}" -lt 1 ] && fail="$fail shortcuts-page-blank"
 [ "${shortcuts_light_pixels:-0}" -lt 150 ] && fail="$fail shortcuts-page-blank"

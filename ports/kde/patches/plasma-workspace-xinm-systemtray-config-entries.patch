@@ -1,6 +1,8 @@
+diff --git a/plasma-workspace/applets/systemtray/package/contents/ui/ConfigEntries.qml b/plasma-workspace/applets/systemtray/package/contents/ui/ConfigEntries.qml
+index a6231b5..620fc74 100644
 --- a/plasma-workspace/applets/systemtray/package/contents/ui/ConfigEntries.qml
 +++ b/plasma-workspace/applets/systemtray/package/contents/ui/ConfigEntries.qml
-@@ -22,6 +22,14 @@
+@@ -22,11 +22,58 @@ KCMUtils.ScrollViewKCM {
  
      signal configurationChanged
  
@@ -15,7 +17,51 @@
      property var cfg_shownItems: []
      property var cfg_hiddenItems: []
      property var cfg_extraItems: []
-@@ -57,7 +65,7 @@
+     property alias cfg_showAllItems: showAllCheckBox.checked
+ 
++    /* Pending activation shortcuts for tray plasmoid entries, keyed by the
++     * stable itemId so recycled delegates never inherit another row's state.
++     * Writing Plasmoid.globalShortcut straight from onCaptureFinished
++     * registered the shortcut before Apply, left Apply disabled (no
++     * configurationChanged signal) and made Cancel keep the change. Stage
++     * the sequence here and apply it in saveConfig() instead, matching the
++     * dialog's Apply/Discard semantics and ConfigurationShortcuts.qml. */
++    property var pendingShortcuts: ({})
++
++    function updatePendingShortcut(entryId, applet, sequence) {
++        const liveValue = applet.globalShortcut;
++        const live = liveValue ? String(liveValue) : "";
++        const shortcut = sequence ? String(sequence) : "";
++        const hadPending = Object.prototype.hasOwnProperty.call(pendingShortcuts, entryId);
++        const previous = hadPending ? String(pendingShortcuts[entryId].shortcut || "") : live;
++        const next = {};
++        for (const key in pendingShortcuts) {
++            if (key !== entryId) {
++                next[key] = pendingShortcuts[key];
++            }
++        }
++        if (shortcut !== live) {
++            next[entryId] = { applet: applet, shortcut: shortcut };
++        }
++        pendingShortcuts = next;
++        return shortcut !== previous;
++    }
++
++    function saveConfig() {
++        const pending = pendingShortcuts;
++        for (const entryId in pending) {
++            const change = pending[entryId];
++            if (change && change.applet) {
++                change.applet.globalShortcut = change.shortcut;
++            }
++        }
++        pendingShortcuts = ({});
++    }
++
+     function categoryName(category) {
+         switch (category) {
+         case "ApplicationStatus":
+@@ -57,7 +104,7 @@ KCMUtils.ScrollViewKCM {
          clip: true
  
          model: KItemModels.KSortFilterProxyModel {
@@ -24,3 +70,31 @@
              filterString: filterField.text
              filterCaseSensitivity: Qt.CaseInsensitive
          }
+@@ -267,14 +314,22 @@ KCMUtils.ScrollViewKCM {
+                         Layout.preferredWidth: itemsList.keySequenceColumnWidth
+                         Component.onCompleted: itemsList.keySequenceColumnWidth = Math.max(implicitWidth, itemsList.keySequenceColumnWidth)
+ 
++                        readonly property string entryId: model.itemId ? String(model.itemId) : ""
++                        readonly property var pendingEntry: entryId !== "" ? iconsPage.pendingShortcuts[entryId] : undefined
++
+                         visible: isPlasmoid
+                         enabled: visibilityComboBox.currentValue !== "disabled"
+-                        keySequence: model.applet ? model.applet.plasmoid.globalShortcut : ""
++                        keySequence: pendingEntry !== undefined
++                            ? pendingEntry.shortcut
++                            : (model.applet ? model.applet.plasmoid.globalShortcut : "")
+                         onCaptureFinished: {
+-                            if (model.applet && keySequence !== model.applet.plasmoid.globalShortcut) {
+-                                model.applet.plasmoid.globalShortcut = keySequence
+-
+-                                itemsList.keySequenceColumnWidth = Math.max(implicitWidth, itemsList.keySequenceColumnWidth)
++                            if (model.applet && entryId !== "") {
++                                const applet = model.applet.plasmoid;
++                                const changed = iconsPage.updatePendingShortcut(entryId, applet, keySequence);
++                                if (changed) {
++                                    iconsPage.configurationChanged();
++                                    itemsList.keySequenceColumnWidth = Math.max(implicitWidth, itemsList.keySequenceColumnWidth);
++                                }
+                             }
+                         }
+                     }

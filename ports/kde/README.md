@@ -144,6 +144,15 @@ Host bring-up, all under `host-build/` and **not** committed:
   property "sourceModel"` while the page was created; it now resolves the
   model once into `iconsPage.configSystemTrayModel`
   (`patches/plasma-workspace-xinm-systemtray-config-entries.patch`).
+  The same patch stages Entries-page shortcut edits in
+  `iconsPage.pendingShortcuts`: capturing a shortcut in a `KeySequenceItem`
+  no longer calls `KGlobalAccel::setShortcut` on the dialog's detached
+  `Plasmoid` copy behind its back, which used to register and persist the
+  shortcut immediately while Apply stayed disabled and Cancel could not take
+  it back. `updatePendingShortcut` keeps one pending entry per item id (and
+  drops it when the capture equals the live `globalShortcut`), the delegate
+  shows the pending sequence and enables Apply/OK, and only `saveConfig()`
+  writes `change.applet.globalShortcut` on Apply/OK.
   Right-click menus on the panel needed a piece that had never been built:
   `scripts/build-containmentactions.sh` compiles and installs the six
   plasma-workspace containmentactions plug-ins (`org.kde.contextmenu` and
@@ -564,7 +573,29 @@ first three chords and fires on the fourth, and clear + Apply restores
 `none`/`keys=[0]` with the complete four-chord press silent. The
 "Global Shortcut Shadowing" (shadowed) error dialog is dismissed with
 Escape in this pass (`Return` only as fallback, `shadowed_dismiss_via=escape`)
-so both the default-button and `QDialog::rejected` paths are exercised;
+so both the default-button and `QDialog::rejected` paths are exercised.
+The Entries page's shortcut column is exercised end to end through the
+Clipboard row (`org.kde.plasma.clipboard`, runtime applet id 8): capturing
+`Ctrl+Alt+K` lights the row and the Apply button (`1078` / `744` / `334`
+changed pixels) while `[Containments][6][Applets][8][Shortcuts] global=`
+stays `none` and kglobalaccel has `activate widget 8` only with `keys=[0]`
+(no `ctrl_alt_k=yes`) until Apply is clicked; Apply then writes
+`global=Ctrl+Alt+K` (polled into `kglobalshortcutsrc`), registers
+`activate widget 8`, and a real press fires that action once while the tray's
+own `activate widget 6` stays at 0. Triggering it opens the tray popup on the
+Clipboard applet page (the private clipboard QML module is not built in this
+port, so it shows its load-error page); the 444x444 popup takes input focus
+and is closed with Escape, leaving the dialog pixel-unchanged
+(`entries_shortcut_popup_dismissed_pixels=0`). The row's clear button
+(1216,670) plus Apply returns `global=none` / `keys=[0]`, a re-press is
+silent and the page is pixel-identical to its pre-capture state. The pending
+path is also checked against Cancel: recording `Ctrl+Alt+K` again lights the
+row and Apply, clicking Cancel opens the centered "Apply Settings" prompt
+whose three buttons sit in the middle band of the dialog (1016,562 Apply /
+1102,562 Discard / 1188,562 Cancel; distinct from the dimmed OK/Apply/Cancel
+footer at y=789), and clicking Discard closes both dialogs without touching
+the config (`none`), kglobalaccel (`keys=[0]`, no `ctrl_alt_k=yes`) or the
+shortcut press (0 triggers);
 `scripts/notifications-test.sh` checks that `org.freedesktop.Notifications` is
 answered by Plasma, then sends a toast with `notify-send` and verifies it by
 pixel bounding box, because the applet can be present yet fail to host the
