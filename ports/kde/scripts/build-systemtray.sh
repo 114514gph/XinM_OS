@@ -65,6 +65,18 @@ if [ -f "$EXPANDER_QML" ] && ! grep -q "hiddenWantedWidth" "$EXPANDER_QML"; then
   patch -p1 -d "$ROOT/third_party" < "$COMPACT_EXPANDER_PATCH"
 fi
 
+# PlasmoidPopupsContainer.qml evaluated activeApplet.fullRepresentationItem
+# .header/.footer on the bindings for mergeHeadings/mergeFooters; when a
+# popup closes and activeApplet becomes null mid-rebind, QML logged
+# "TypeError: Cannot read property 'visible' of null" (observed 3 times when
+# the new Clipboard Barcode/Edit flow closed and reopened the tray popup).
+# Null-guard the chain before dereferencing it.
+POPUPS_QML="$ROOT/third_party/plasma-workspace/applets/systemtray/package/contents/ui/PlasmoidPopupsContainer.qml"
+POPUPS_NULL_GUARD_PATCH="$ROOT/patches/plasma-workspace-xinm-systemtray-popups-null-guard.patch"
+if [ -f "$POPUPS_QML" ] && ! grep -q '!!activeApplet.fullRepresentationItem.header' "$POPUPS_QML"; then
+  patch -p1 -d "$ROOT/third_party" < "$POPUPS_NULL_GUARD_PATCH"
+fi
+
 # ConfigEntries.qml (System Tray Settings -> Entries) bound its
 # KSortFilterProxyModel.sourceModel straight to the attached
 # Plasmoid.configSystemTrayModel. With Qt 6.8 that raised

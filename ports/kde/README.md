@@ -193,6 +193,28 @@ Host bring-up, all under `host-build/` and **not** committed:
   "Clear Clipboard History" confirmation keeps both entries, reopening the
   popup and pressing Delete empties `getClipboardHistoryMenu` to `(@as [],)`
   and hides the applet.
+  Hovering a Clipboard row now exposes its four actions (copy text, QR/barcode,
+  edit, remove) and the pushed Barcode/Edit pages are exercised end to end.
+  `BarcodePage` used to keep showing the previous QR code when Data Matrix was
+  selected because `third_party/prison` (v6.9.0) had been configured without
+  any barcode backend (`HAVE_DMTX=0`, `HAVE_ZXING=0`), so
+  `Prison::Barcode::create(DataMatrix)` returned nullopt and the bitmap update
+  was skipped; `scripts/build-prison.sh` now configures the already-built
+  Prison tree with `-DWITH_QUICK=ON` against the host `libdmtx-dev` and
+  `libqrencode-dev`, asserts `HAVE_DMTX=1` and validates `ldd` links to
+  `libdmtx.so`/`libqrencode.so`. `BarcodePage.qml` also restores focus to
+  `barcodeView` when its type menu closes (`focus: true` plus
+  `Menu.onClosed: barcodeView.forceActiveFocus()`): without it, closing the
+  menu with Escape left the page without an active item, so the next Escape
+  no longer returned to the Clipboard list
+  (`patches/plasma-workspace-xinm-barcode-page-focus.patch`). The test covers
+  Data Matrix rendering (QR vs Data Matrix pixel diff), persistence across
+  reopen, menu-Escape return, switching back to QR, EditPage append + Escape
+  discard, Save, Cancel, row-click copy/reorder and per-row remove.
+  `PlasmoidPopupsContainer.qml`'s heading/footer merge bindings now null-guard
+  `activeApplet.fullRepresentationItem.header/footer`; closing the new pushed
+  pages exposed `TypeError: Cannot read property 'visible' of null` in the
+  QML audit (`patches/plasma-workspace-xinm-systemtray-popups-null-guard.patch`).
   Right-click menus on the panel needed a piece that had never been built:
   `scripts/build-containmentactions.sh` compiles and installs the six
   plasma-workspace containmentactions plug-ins (`org.kde.contextmenu` and
@@ -343,7 +365,12 @@ Host bring-up, all under `host-build/` and **not** committed:
   (`allShortcutInfos` showed `keys=[] default=[201326676]`) and the
   combination did nothing. The session now uses `XINM_SESSION_CONFIG_HOME`
   (defaults to the run directory) and ignores the ambient variable, so each
-  run starts from a reproducible shortcut database. The kglobalaccel pass
+  run starts from a reproducible shortcut database. The session also writes
+  the purple wallpaper to every `desktops()` containment and re-applies it
+  after the panel is created: the first Plasma layout can expose a placeholder
+  containment before the visible desktop, so writing only `desktops()[0]`
+  intermittently left the desktop black and made the tray expander palette
+  guard count background pixels as dark ink. The kglobalaccel pass
   presses `Ctrl+Alt+T`, waits for a real `xmterm` window
   (`status=shortcut-launched`), screenshots it as
   `plasma-konsole-shortcut.png`, then closes it (`close=ok`) before the
@@ -408,6 +435,10 @@ plasma/containmentactions plug-ins behind the panel context menu;
 `scripts/build-sni-test.sh` builds the StatusNotifierItem test client;
 `scripts/build-clipboard-applet.sh` builds and installs the private Clipboard
 QML module (`org.kde.plasma.private.clipboard`) and `libklipper`;
+`scripts/build-prison.sh` rebuilds/installs `third_party/prison` v6.9.0 with
+`HAVE_DMTX=1` (needs host `libdmtx-dev` and `libqrencode-dev`, runtime
+`libdmtx0b`/`libqrencode4`) so the Clipboard Barcode page can render real Data
+Matrix codes instead of silently keeping the old QR image;
 `scripts/build-sni-passive-probe.sh` builds `xinm-sni-passive-probe`, the
 same idea but with a selectable `--status passive` (KStatusNotifierItem's
 D-Bus `Status` is read-only, so a Passive item has to set the state in its
@@ -617,7 +648,9 @@ first three chords and fires on the fourth, and clear + Apply restores
 Escape in this pass (`Return` only as fallback, `shadowed_dismiss_via=escape`)
 so both the default-button and `QDialog::rejected` paths are exercised.
 The Entries page's shortcut column is exercised end to end through the
-Clipboard row (`org.kde.plasma.clipboard`, runtime applet id 8): capturing
+Clipboard row (`org.kde.plasma.clipboard`, runtime applet id read from
+`plasma-org.kde.plasma.desktop-appletsrc`, 8 or 9 depending on applet creation
+order): capturing
 `Ctrl+Alt+K` lights the row and the Apply button (`1078` / `744` / `334`
 changed pixels) while `[Containments][6][Applets][8][Shortcuts] global=`
 stays `none` and kglobalaccel has `activate widget 8` only with `keys=[0]`
@@ -652,7 +685,18 @@ search filter is checked visually and by row-band scans (`2` rows / top width
 "No matches"), Escape clears the filter without closing the popup
 (`entries_shortcut_clipboard_filter_escape_popup_visible=yes`, restored rows
 `2`, restored pixel diff `16`), and Clear History Cancel/Delete are both
-confirmed against the Klipper D-Bus history. The pending
+confirmed against the Klipper D-Bus history. The r25 pass additionally checks
+the row's four hover tools (`entries_shortcut_clipboard_tools_pixels`), opens
+the Barcode page and asserts a real QR bitmap, switches its type menu to Data
+Matrix (pixel diff `qr_to_datamatrix_pixels`, `config_data_matrix=yes`),
+persists it across reopen, returns to the list via Escape both directly and
+after closing the type menu with Escape (focus fix), switches back to QR with
+the `barcodeType` config removed, then exercises the Edit page: append a draft
+and Escape (discard), append ` edited` and click Save (history/current
+clipboard updated, list restored), append ` nope` and click Cancel (discarded),
+click the second row to copy and move it to the top (popup auto-closes; the
+test reopens it with `Ctrl+Alt+K`), and hover + click the trash button to leave
+one row with the popup still open. The pending
 path is also checked against Cancel: recording `Ctrl+Alt+K` again lights the
 row and Apply, clicking Cancel opens the centered "Apply Settings" prompt
 whose three buttons sit in the middle band of the dialog (1016,562 Apply /
@@ -665,9 +709,13 @@ answered by Plasma, then sends a toast with `notify-send` and verifies it by
 pixel bounding box, because the applet can be present yet fail to host the
 server;
 `scripts/check-session-deps.sh` reports missing host tools (`xclip` included)
-and XCB/QR runtime libraries before a session starts (this host resets `/usr`
-between rounds; a missing `libxcb-damage.so.0` otherwise removes the legacy
-tray silently, and `libqrencode.so.4` breaks loading the Clipboard plug-in);
+and XCB/QR/Prison runtime libraries before a session starts (this host resets
+`/usr` between rounds; a missing `libxcb-damage.so.0` otherwise removes the
+legacy tray silently, `libqrencode.so.4` breaks loading the Clipboard plug-in,
+and `libdmtx.so.0` is needed by the rebuilt Prison library for Data Matrix;
+the script also scans `libKF6Prison.so.6` and `libprisonquickplugin.so` with
+`ldd` plus every installed runtime file using `-e` so dangling symlinks are
+caught);
 `scripts/xinm-root-message-watch.py` selects `SubstructureNotifyMask` on the
 X root window and prints every matching ClientMessage (`watch-ready` /
 `watch-match` / `watch-summary`) - used to observe window-manager requests

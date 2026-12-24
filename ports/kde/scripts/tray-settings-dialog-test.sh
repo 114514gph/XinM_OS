@@ -215,6 +215,30 @@ CLIPBOARD_FILTER_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-filter.png"
 CLIPBOARD_FILTER_CROP="$SHOT_DIR/xinm-plasma-tray-clipboard-filter-crop.png"
 CLIPBOARD_NOMATCH_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-nomatch.png"
 CLIPBOARD_NOMATCH_CROP="$SHOT_DIR/xinm-plasma-tray-clipboard-nomatch-crop.png"
+CLIPBOARD_TOOLS_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-tools.png"
+CLIPBOARD_TOOLS_CROP="$SHOT_DIR/xinm-plasma-tray-clipboard-tools-crop.png"
+CLIPBOARD_BARCODE_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-barcode.png"
+CLIPBOARD_BARCODE_CROP="$SHOT_DIR/xinm-plasma-tray-clipboard-barcode-crop.png"
+CLIPBOARD_BARCODE_MENU_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-barcode-menu.png"
+CLIPBOARD_BARCODE_MENU_CROP="$SHOT_DIR/xinm-plasma-tray-clipboard-barcode-menu-crop.png"
+CLIPBOARD_BARCODE_DATAMATRIX_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-barcode-datamatrix.png"
+CLIPBOARD_BARCODE_DATAMATRIX_CROP="$SHOT_DIR/xinm-plasma-tray-clipboard-barcode-datamatrix-crop.png"
+CLIPBOARD_EDIT_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-edit.png"
+CLIPBOARD_EDIT_CROP="$SHOT_DIR/xinm-plasma-tray-clipboard-edit-crop.png"
+CLIPBOARD_EDIT_SAVED_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-edit-saved.png"
+CLIPBOARD_EDIT_SAVED_CROP="$SHOT_DIR/xinm-plasma-tray-clipboard-edit-saved-crop.png"
+CLIPBOARD_REORDERED_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-reordered.png"
+CLIPBOARD_REORDERED_CROP="$SHOT_DIR/xinm-plasma-tray-clipboard-reordered-crop.png"
+CLIPBOARD_REMOVED_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-removed.png"
+CLIPBOARD_REMOVED_CROP="$SHOT_DIR/xinm-plasma-tray-clipboard-removed-crop.png"
+CLIPBOARD_BARCODE_ESCAPED=/tmp/xinm-tray-clipboard-barcode-escaped.png
+CLIPBOARD_BARCODE_REOPENED=/tmp/xinm-tray-clipboard-barcode-reopened.png
+CLIPBOARD_BARCODE_MENU_ESCAPED=/tmp/xinm-tray-clipboard-barcode-menu-escaped.png
+CLIPBOARD_BARCODE_RESTORED=/tmp/xinm-tray-clipboard-barcode-restored.png
+CLIPBOARD_BARCODE_RESTORED_LIST=/tmp/xinm-tray-clipboard-barcode-restored-list.png
+CLIPBOARD_EDIT_ESCAPED=/tmp/xinm-tray-clipboard-edit-escaped.png
+CLIPBOARD_EDIT_CANCELLED=/tmp/xinm-tray-clipboard-edit-cancelled.png
+CLIPBOARD_EDIT_CANCEL_DRAFT=/tmp/xinm-tray-clipboard-edit-cancel-draft.png
 CLIPBOARD_CLEAR_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-clear-confirm.png"
 CLIPBOARD_CLEAR_CROP="$SHOT_DIR/xinm-plasma-tray-clipboard-clear-confirm-crop.png"
 CLIPBOARD_FILTER_CLEARED=/tmp/xinm-tray-clipboard-filter-cleared.png
@@ -590,6 +614,45 @@ for b in bands:
         merged.append(b)
 width = (merged[0][3] - merged[0][2]) if merged else 0
 print(len(merged), width)
+PY
+}
+
+# Measure the barcode render inside the Clipboard popup. The white QR/Data
+# Matrix tile covers the central page below the header; a bright-pixel bounding
+# box catches the white quiet zone and dark pixels inside it count the encoded
+# modules. Prints "<bright_pixels> <dark_pixels> <bbox_w> <bbox_h>"; an empty
+# or stale page reports 0 bright pixels, while QR and Data Matrix differ by tens
+# of thousands of pixels so a retained old QR cannot pass as Data Matrix.
+clipboard_barcode_metrics() {
+    python3 - "$1" "$2" "$3" "$4" "$5" <<'PY'
+import sys
+from PIL import Image
+
+img = Image.open(sys.argv[1]).convert("RGB")
+x, y, w, h = (int(v) for v in sys.argv[2:6])
+x0 = x + w * 20 // 444
+x1 = x + w - w * 20 // 444
+y0 = y + h * 70 // 444
+y1 = y + h - h * 16 // 444
+bright = []
+for py in range(y0, y1):
+    for px in range(x0, x1):
+        r, g, b = img.getpixel((px, py))
+        if r + g + b > 600:
+            bright.append((px, py))
+if not bright:
+    print("0 0 0 0")
+    raise SystemExit
+xs = [p[0] for p in bright]
+ys = [p[1] for p in bright]
+bx0, bx1, by0, by1 = min(xs), max(xs), min(ys), max(ys)
+dark = 0
+for py in range(by0, by1 + 1):
+    for px in range(bx0, bx1 + 1):
+        r, g, b = img.getpixel((px, py))
+        if r + g + b < 150:
+            dark += 1
+print(len(bright), dark, bx1 - bx0 + 1, by1 - by0 + 1)
 PY
 }
 
@@ -1889,6 +1952,9 @@ for _ in $(seq 1 24); do
 done
 entries_clipboard_marker="XinM Clipboard r23 marker"
 entries_clipboard_filter_marker="XinM Clipboard r24 search marker"
+# Used by the failure summary even when the popup never opens and the
+# interaction block is skipped; define it with the markers under set -u.
+entries_expected_edited="${entries_clipboard_marker} edited"
 printf '%s' "$entries_clipboard_marker" | xclip -selection clipboard -display "$DISPLAY" 2>/tmp/xinm-xclip.log || true
 entries_clipboard_captured=no
 entries_clipboard_wait_ms=timeout
@@ -2024,9 +2090,383 @@ if wait_new_window "$entries_popup_baseline" 6 200; then
         echo "entries_shortcut_clipboard_bands_restored=${entries_bands_restored:-0} entries_shortcut_clipboard_restored_top_width=${entries_restored_top_w:-0}"
         echo "entries_shortcut_clipboard_filter_restored_pixels=${entries_filter_restored_pixels:-999999}"
 
+        # Row action buttons + pushed pages: hovering a Clipboard row reveals
+        # invoke / QR / edit / remove buttons. Drive the real BarcodePage (QR
+        # and Data Matrix with persistence, menu-close Escape focus and restore
+        # to the default QR type), the EditPage (Escape discards, Save moves the
+        # edited row to the top and copies it, Cancel discards), then select a
+        # row to copy it and remove it from history before Clear History.
+        entries_tool_row1_y=$(( entries_popup_y + entries_popup_h * 104 / 444 ))
+        entries_tool_row2_y=$(( entries_popup_y + entries_popup_h * 139 / 444 ))
+        entries_tool_text_x=$(( entries_popup_x + entries_popup_w * 120 / 444 ))
+        entries_tool_qr_x=$(( entries_popup_x + entries_popup_w * 347 / 444 ))
+        entries_tool_edit_x=$(( entries_popup_x + entries_popup_w * 379 / 444 ))
+        entries_tool_remove_x=$(( entries_popup_x + entries_popup_w * 410 / 444 ))
+        entries_barcode_cfg_x=$(( entries_popup_x + entries_popup_w * 427 / 444 ))
+        entries_barcode_cfg_y=$(( entries_popup_y + entries_popup_h * 52 / 444 ))
+        entries_barcode_menu_x=$(( entries_popup_x + entries_popup_w * 350 / 444 ))
+        entries_barcode_menu_qr_y=$(( entries_popup_y + entries_popup_h * 87 / 444 ))
+        entries_barcode_menu_dm_y=$(( entries_popup_y + entries_popup_h * 112 / 444 ))
+        entries_edit_save_x=$(( entries_popup_x + entries_popup_w * 327 / 444 ))
+        entries_edit_save_y=$(( entries_popup_y + entries_popup_h * 415 / 444 ))
+        entries_edit_cancel_x=$(( entries_popup_x + entries_popup_w * 396 / 444 ))
+        entries_edit_cancel_y=$(( entries_popup_y + entries_popup_h * 415 / 444 ))
+        entries_row_click_x=$(( entries_popup_x + entries_popup_w * 100 / 444 ))
+        entries_row_click_y=$(( entries_popup_y + entries_popup_h * 139 / 444 ))
+
+        entries_tools_diff=0
+        entries_barcode_visible=no
+        entries_barcode_bright=0; entries_barcode_dark=0; entries_barcode_bw=0; entries_barcode_bh=0
+        entries_barcode_menu_diff=0
+        entries_barcode_dm_bright=0; entries_barcode_dm_dark=0; entries_barcode_dm_bw=0; entries_barcode_dm_bh=0
+        entries_barcode_dm_pixels=0
+        entries_barcode_config_data=no
+        entries_barcode_escaped_popup_visible=no
+        entries_barcode_escaped_pixels=999999
+        entries_barcode_persisted_pixels=999999
+        entries_barcode_menu_escaped_popup_visible=no
+        entries_barcode_menu_escaped_pixels=999999
+        entries_barcode_restored_pixels=999999
+        entries_barcode_restore_config_clean=no
+        entries_barcode_restore_popup_visible=no
+        entries_edit_open_pixels=0
+        entries_edit_buttons_pixels=0
+        entries_edit_popup_visible=no
+        entries_edit_history_before=""
+        entries_edit_history_after_escape=""
+        entries_edit_contents_after_escape=""
+        entries_edit_escape_popup_visible=no
+        entries_edit_escape_bands=0
+        entries_edit_escape_order_kept=no
+        entries_edit_save_history=""
+        entries_edit_save_contents=""
+        entries_edit_save_order=no
+        entries_edit_save_popup_visible=no
+        entries_edit_save_bands=0
+        entries_edit_save_top_w=0
+        entries_edit_cancel_popup_visible=no
+        entries_edit_cancel_buttons_pixels=0
+        entries_edit_cancel_bands=0
+        entries_edit_cancel_history=""
+        entries_edit_cancel_clean=no
+        entries_row_click_history=""
+        entries_row_click_contents=""
+        entries_row_click_order=no
+        entries_row_click_popup_win=""
+        entries_row_click_reopened=no
+        entries_row_click_bands=0
+        entries_row_click_top_w=0
+        entries_remove_history=""
+        entries_remove_done=no
+        entries_remove_popup_visible=no
+        entries_remove_bands=0
+        entries_remove_top_w=0
+
+        xdotool windowfocus "$entries_popup_win" 2>>"$XDOTOOL_LOG" || true
+        sleep 0.4
+        xdotool mousemove "$entries_tool_text_x" "$entries_tool_row1_y" 2>>"$XDOTOOL_LOG" || true
+        sleep 0.8
+        import -window root "$CLIPBOARD_TOOLS_SHOT" 2>>/tmp/xinm-import.log || true
+        crop_region "$CLIPBOARD_TOOLS_SHOT" "$CLIPBOARD_TOOLS_CROP" \
+            "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h"
+        entries_tools_diff=$(diff_region "$CLIPBOARD_APPLET_SHOT" "$CLIPBOARD_TOOLS_SHOT" \
+            "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h")
+        echo "entries_shortcut_clipboard_tools_pixels=${entries_tools_diff:-0}"
+
+        # Open BarcodePage from the first row's QR button.
+        xdotool mousemove "$entries_tool_qr_x" "$entries_tool_row1_y" click 1 2>>"$XDOTOOL_LOG" || true
+        sleep 1.2
+        entries_barcode_visible=no
+        case " $(plasmashell_windows) " in *" $entries_popup_win "*) entries_barcode_visible=yes ;; esac
+        import -window root "$CLIPBOARD_BARCODE_SHOT" 2>>/tmp/xinm-import.log || true
+        crop_region "$CLIPBOARD_BARCODE_SHOT" "$CLIPBOARD_BARCODE_CROP" \
+            "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h"
+        read -r entries_barcode_bright entries_barcode_dark entries_barcode_bw entries_barcode_bh <<<"$(clipboard_barcode_metrics "$CLIPBOARD_BARCODE_SHOT" "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h")"
+        echo "entries_shortcut_clipboard_barcode_popup_visible=${entries_barcode_visible} bright=${entries_barcode_bright:-0} dark=${entries_barcode_dark:-0} size=${entries_barcode_bw:-0}x${entries_barcode_bh:-0}"
+
+        # Type menu -> Data Matrix must actually render (libdmtx in Prison) and persist in applet config.
+        xdotool mousemove "$entries_barcode_cfg_x" "$entries_barcode_cfg_y" click 1 2>>"$XDOTOOL_LOG" || true
+        sleep 0.8
+        import -window root "$CLIPBOARD_BARCODE_MENU_SHOT" 2>>/tmp/xinm-import.log || true
+        crop_region "$CLIPBOARD_BARCODE_MENU_SHOT" "$CLIPBOARD_BARCODE_MENU_CROP" \
+            "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h"
+        entries_barcode_menu_diff=$(diff_region "$CLIPBOARD_BARCODE_SHOT" "$CLIPBOARD_BARCODE_MENU_SHOT" \
+            "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h")
+        xdotool mousemove "$entries_barcode_menu_x" "$entries_barcode_menu_dm_y" click 1 2>>"$XDOTOOL_LOG" || true
+        sleep 1.4
+        import -window root "$CLIPBOARD_BARCODE_DATAMATRIX_SHOT" 2>>/tmp/xinm-import.log || true
+        crop_region "$CLIPBOARD_BARCODE_DATAMATRIX_SHOT" "$CLIPBOARD_BARCODE_DATAMATRIX_CROP" \
+            "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h"
+        read -r entries_barcode_dm_bright entries_barcode_dm_dark entries_barcode_dm_bw entries_barcode_dm_bh <<<"$(clipboard_barcode_metrics "$CLIPBOARD_BARCODE_DATAMATRIX_SHOT" "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h")"
+        entries_barcode_dm_pixels=$(diff_region "$CLIPBOARD_BARCODE_SHOT" "$CLIPBOARD_BARCODE_DATAMATRIX_SHOT" \
+            "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h")
+        entries_barcode_config_data=no
+        for _ in $(seq 1 12); do
+            if grep -q 'barcodeType=DataMatrix' "$CONFIG_FILE" 2>/dev/null; then
+                entries_barcode_config_data=yes
+                break
+            fi
+            sleep 0.25
+        done
+        echo "entries_shortcut_clipboard_barcode_menu_pixels=${entries_barcode_menu_diff:-0} datamatrix_bright=${entries_barcode_dm_bright:-0} datamatrix_dark=${entries_barcode_dm_dark:-0} datamatrix_size=${entries_barcode_dm_bw:-0}x${entries_barcode_dm_bh:-0} qr_to_datamatrix_pixels=${entries_barcode_dm_pixels:-0} config_data_matrix=${entries_barcode_config_data}"
+
+        # Escape returns from BarcodePage to the Clipboard list, keeping the popup open.
+        xdotool mousemove 100 100 2>>"$XDOTOOL_LOG" || true
+        sleep 0.4
+        xdotool key Escape 2>>"$XDOTOOL_LOG" || true
+        sleep 1.0
+        import -window root "$CLIPBOARD_BARCODE_ESCAPED" 2>>/tmp/xinm-import.log || true
+        entries_barcode_escaped_popup_visible=no
+        case " $(plasmashell_windows) " in *" $entries_popup_win "*) entries_barcode_escaped_popup_visible=yes ;; esac
+        entries_barcode_escaped_pixels=$(diff_region "$CLIPBOARD_APPLET_SHOT" "$CLIPBOARD_BARCODE_ESCAPED" \
+            "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h")
+        echo "entries_shortcut_clipboard_barcode_escape_popup_visible=${entries_barcode_escaped_popup_visible} escape_list_pixels=${entries_barcode_escaped_pixels:-999999}"
+
+        # Reopen BarcodePage: the persisted Data Matrix must be shown without touching the menu.
+        xdotool windowfocus "$entries_popup_win" 2>>"$XDOTOOL_LOG" || true
+        sleep 0.3
+        xdotool mousemove "$entries_tool_text_x" "$entries_tool_row1_y" 2>>"$XDOTOOL_LOG" || true
+        sleep 0.7
+        xdotool mousemove "$entries_tool_qr_x" "$entries_tool_row1_y" click 1 2>>"$XDOTOOL_LOG" || true
+        sleep 1.2
+        import -window root "$CLIPBOARD_BARCODE_REOPENED" 2>>/tmp/xinm-import.log || true
+        entries_barcode_persisted_pixels=$(diff_region "$CLIPBOARD_BARCODE_DATAMATRIX_SHOT" "$CLIPBOARD_BARCODE_REOPENED" \
+            "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h")
+        echo "entries_shortcut_clipboard_barcode_persisted_pixels=${entries_barcode_persisted_pixels:-999999}"
+
+        # Open the type menu then close it with Escape: keyboard focus must return to
+        # BarcodePage so a second Escape goes back to the Clipboard list.
+        xdotool mousemove "$entries_barcode_cfg_x" "$entries_barcode_cfg_y" click 1 2>>"$XDOTOOL_LOG" || true
+        sleep 0.7
+        xdotool key Escape 2>>"$XDOTOOL_LOG" || true
+        sleep 0.7
+        xdotool mousemove 100 100 2>>"$XDOTOOL_LOG" || true
+        sleep 0.3
+        xdotool key Escape 2>>"$XDOTOOL_LOG" || true
+        sleep 1.0
+        import -window root "$CLIPBOARD_BARCODE_MENU_ESCAPED" 2>>/tmp/xinm-import.log || true
+        entries_barcode_menu_escaped_popup_visible=no
+        case " $(plasmashell_windows) " in *" $entries_popup_win "*) entries_barcode_menu_escaped_popup_visible=yes ;; esac
+        entries_barcode_menu_escaped_pixels=$(diff_region "$CLIPBOARD_APPLET_SHOT" "$CLIPBOARD_BARCODE_MENU_ESCAPED" \
+            "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h")
+        echo "entries_shortcut_clipboard_barcode_menu_escape_popup_visible=${entries_barcode_menu_escaped_popup_visible} menu_escape_list_pixels=${entries_barcode_menu_escaped_pixels:-999999}"
+
+        # Reopen BarcodePage and restore the default QR Code type.
+        xdotool windowfocus "$entries_popup_win" 2>>"$XDOTOOL_LOG" || true
+        sleep 0.3
+        xdotool mousemove "$entries_tool_text_x" "$entries_tool_row1_y" 2>>"$XDOTOOL_LOG" || true
+        sleep 0.7
+        xdotool mousemove "$entries_tool_qr_x" "$entries_tool_row1_y" click 1 2>>"$XDOTOOL_LOG" || true
+        sleep 1.2
+        xdotool mousemove "$entries_barcode_cfg_x" "$entries_barcode_cfg_y" click 1 2>>"$XDOTOOL_LOG" || true
+        sleep 0.8
+        xdotool mousemove "$entries_barcode_menu_x" "$entries_barcode_menu_qr_y" click 1 2>>"$XDOTOOL_LOG" || true
+        sleep 1.3
+        import -window root "$CLIPBOARD_BARCODE_RESTORED" 2>>/tmp/xinm-import.log || true
+        entries_barcode_restored_pixels=$(diff_region "$CLIPBOARD_BARCODE_SHOT" "$CLIPBOARD_BARCODE_RESTORED" \
+            "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h")
+        entries_barcode_restore_config_clean=no
+        for _ in $(seq 1 12); do
+            if ! grep -q 'barcodeType=DataMatrix' "$CONFIG_FILE" 2>/dev/null; then
+                entries_barcode_restore_config_clean=yes
+                break
+            fi
+            sleep 0.25
+        done
+        xdotool mousemove 100 100 2>>"$XDOTOOL_LOG" || true
+        sleep 0.4
+        xdotool key Escape 2>>"$XDOTOOL_LOG" || true
+        sleep 1.0
+        import -window root "$CLIPBOARD_BARCODE_RESTORED_LIST" 2>>/tmp/xinm-import.log || true
+        entries_barcode_restore_popup_visible=no
+        case " $(plasmashell_windows) " in *" $entries_popup_win "*) entries_barcode_restore_popup_visible=yes ;; esac
+        echo "entries_shortcut_clipboard_barcode_restored_pixels=${entries_barcode_restored_pixels:-999999} config_clean=${entries_barcode_restore_config_clean} popup_visible=${entries_barcode_restore_popup_visible}"
+
+        # EditPage row 1: append a draft and press Escape -> discard, list restored.
+        xdotool windowfocus "$entries_popup_win" 2>>"$XDOTOOL_LOG" || true
+        sleep 0.3
+        xdotool mousemove "$entries_tool_text_x" "$entries_tool_row1_y" 2>>"$XDOTOOL_LOG" || true
+        sleep 0.8
+        xdotool mousemove "$entries_tool_edit_x" "$entries_tool_row1_y" click 1 2>>"$XDOTOOL_LOG" || true
+        sleep 1.2
+        entries_edit_popup_visible=no
+        case " $(plasmashell_windows) " in *" $entries_popup_win "*) entries_edit_popup_visible=yes ;; esac
+        entries_edit_history_before=$(gdbus call --session --dest org.kde.klipper --object-path /klipper \
+            --method org.kde.klipper.klipper.getClipboardHistoryMenu 2>/dev/null || true)
+        xdotool type --delay 50 ' discard' 2>>"$XDOTOOL_LOG" || true
+        sleep 0.6
+        import -window root "$CLIPBOARD_EDIT_SHOT" 2>>/tmp/xinm-import.log || true
+        crop_region "$CLIPBOARD_EDIT_SHOT" "$CLIPBOARD_EDIT_CROP" \
+            "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h"
+        entries_edit_open_pixels=$(diff_region "$CLIPBOARD_APPLET_SHOT" "$CLIPBOARD_EDIT_SHOT" \
+            "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h")
+        # The Save/Cancel button strip at the popup bottom is empty on the list,
+        # so it proves the EditPage itself opened even when row selection already
+        # changed the list pixels above. The title bar remains visible there.
+        entries_edit_buttons_pixels=$(diff_region "$CLIPBOARD_APPLET_SHOT" "$CLIPBOARD_EDIT_SHOT" \
+            "$(( entries_popup_x + entries_popup_w * 280 / 444 ))" \
+            "$(( entries_popup_y + entries_popup_h * 388 / 444 ))" \
+            "$(( entries_popup_w * 164 / 444 ))" \
+            "$(( entries_popup_h * 56 / 444 ))")
+        xdotool mousemove 100 100 2>>"$XDOTOOL_LOG" || true
+        sleep 0.3
+        xdotool key Escape 2>>"$XDOTOOL_LOG" || true
+        sleep 1.0
+        import -window root "$CLIPBOARD_EDIT_ESCAPED" 2>>/tmp/xinm-import.log || true
+        entries_edit_escape_popup_visible=no
+        case " $(plasmashell_windows) " in *" $entries_popup_win "*) entries_edit_escape_popup_visible=yes ;; esac
+        read -r entries_edit_escape_bands _ <<<"$(clipboard_list_bands "$CLIPBOARD_EDIT_ESCAPED" "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h")"
+        entries_edit_history_after_escape=$(gdbus call --session --dest org.kde.klipper --object-path /klipper \
+            --method org.kde.klipper.klipper.getClipboardHistoryMenu 2>/dev/null || true)
+        entries_edit_contents_after_escape=$(gdbus call --session --dest org.kde.klipper --object-path /klipper \
+            --method org.kde.klipper.klipper.getClipboardContents 2>/dev/null || true)
+        entries_edit_escape_order_kept=no
+        if [[ "$entries_edit_history_after_escape" == *"$entries_clipboard_filter_marker"* && \
+              "$entries_edit_history_after_escape" == *"$entries_clipboard_marker"* && \
+              "$entries_edit_history_after_escape" != *"discard"* && \
+              "$entries_edit_contents_after_escape" == *"$entries_clipboard_filter_marker"* ]]; then
+            entries_edit_escape_order_kept=yes
+        fi
+        echo "entries_shortcut_clipboard_edit_pixels=${entries_edit_open_pixels:-0} buttons_pixels=${entries_edit_buttons_pixels:-0} popup_visible=${entries_edit_popup_visible} escape_popup_visible=${entries_edit_escape_popup_visible} escape_bands=${entries_edit_escape_bands:-0} escape_kept=${entries_edit_escape_order_kept}"
+
+        # EditPage row 2: append ' edited', click Save at y=415 -> row saved and moved to top.
+        xdotool mousemove "$entries_tool_text_x" "$entries_tool_row2_y" 2>>"$XDOTOOL_LOG" || true
+        sleep 0.8
+        xdotool mousemove "$entries_tool_edit_x" "$entries_tool_row2_y" click 1 2>>"$XDOTOOL_LOG" || true
+        sleep 1.2
+        xdotool type --delay 50 ' edited' 2>>"$XDOTOOL_LOG" || true
+        sleep 0.5
+        xdotool mousemove "$entries_edit_save_x" "$entries_edit_save_y" click 1 2>>"$XDOTOOL_LOG" || true
+        sleep 1.5
+        import -window root "$CLIPBOARD_EDIT_SAVED_SHOT" 2>>/tmp/xinm-import.log || true
+        crop_region "$CLIPBOARD_EDIT_SAVED_SHOT" "$CLIPBOARD_EDIT_SAVED_CROP" \
+            "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h"
+        entries_edit_save_popup_visible=no
+        case " $(plasmashell_windows) " in *" $entries_popup_win "*) entries_edit_save_popup_visible=yes ;; esac
+        read -r entries_edit_save_bands entries_edit_save_top_w <<<"$(clipboard_list_bands "$CLIPBOARD_EDIT_SAVED_SHOT" "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h")"
+        entries_edit_save_history=$(gdbus call --session --dest org.kde.klipper --object-path /klipper \
+            --method org.kde.klipper.klipper.getClipboardHistoryMenu 2>/dev/null || true)
+        entries_edit_save_contents=$(gdbus call --session --dest org.kde.klipper --object-path /klipper \
+            --method org.kde.klipper.klipper.getClipboardContents 2>/dev/null || true)
+        entries_saved_pair="'${entries_expected_edited}', '${entries_clipboard_filter_marker}'"
+        entries_edit_save_order=no
+        if [[ "$entries_edit_save_history" == *"$entries_saved_pair"* ]]; then
+            entries_edit_save_order=yes
+        fi
+        echo "entries_shortcut_clipboard_edit_save_popup_visible=${entries_edit_save_popup_visible} bands=${entries_edit_save_bands:-0} top_width=${entries_edit_save_top_w:-0} order=${entries_edit_save_order} history=${entries_edit_save_history:-none} contents=${entries_edit_save_contents:-none}"
+
+        # EditPage row 1 again: append ' nope' and click Cancel -> list restored, no change.
+        xdotool mousemove "$entries_tool_text_x" "$entries_tool_row1_y" 2>>"$XDOTOOL_LOG" || true
+        sleep 0.8
+        xdotool mousemove "$entries_tool_edit_x" "$entries_tool_row1_y" click 1 2>>"$XDOTOOL_LOG" || true
+        sleep 1.2
+        xdotool type --delay 50 ' nope' 2>>"$XDOTOOL_LOG" || true
+        sleep 0.5
+        import -window root "$CLIPBOARD_EDIT_CANCEL_DRAFT" 2>>/tmp/xinm-import.log || true
+        entries_edit_cancel_buttons_pixels=$(diff_region "$CLIPBOARD_APPLET_SHOT" "$CLIPBOARD_EDIT_CANCEL_DRAFT" \
+            "$(( entries_popup_x + entries_popup_w * 280 / 444 ))" \
+            "$(( entries_popup_y + entries_popup_h * 388 / 444 ))" \
+            "$(( entries_popup_w * 164 / 444 ))" \
+            "$(( entries_popup_h * 56 / 444 ))")
+        xdotool mousemove "$entries_edit_cancel_x" "$entries_edit_cancel_y" click 1 2>>"$XDOTOOL_LOG" || true
+        sleep 1.2
+        import -window root "$CLIPBOARD_EDIT_CANCELLED" 2>>/tmp/xinm-import.log || true
+        entries_edit_cancel_popup_visible=no
+        case " $(plasmashell_windows) " in *" $entries_popup_win "*) entries_edit_cancel_popup_visible=yes ;; esac
+        read -r entries_edit_cancel_bands _ <<<"$(clipboard_list_bands "$CLIPBOARD_EDIT_CANCELLED" "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h")"
+        entries_edit_cancel_history=$(gdbus call --session --dest org.kde.klipper --object-path /klipper \
+            --method org.kde.klipper.klipper.getClipboardHistoryMenu 2>/dev/null || true)
+        entries_edit_cancel_clean=no
+        if [[ "$entries_edit_cancel_history" == *"$entries_expected_edited"* && \
+              "$entries_edit_cancel_history" == *"$entries_clipboard_filter_marker"* && \
+              "$entries_edit_cancel_history" != *"nope"* ]]; then
+            entries_edit_cancel_clean=yes
+        fi
+        echo "entries_shortcut_clipboard_edit_cancel_popup_visible=${entries_edit_cancel_popup_visible} buttons_pixels=${entries_edit_cancel_buttons_pixels:-0} bands=${entries_edit_cancel_bands:-0} clean=${entries_edit_cancel_clean}"
+
+        # Click the second row text: it copies that entry to the clipboard and moves it to the top.
+        xdotool mousemove "$entries_row_click_x" "$entries_row_click_y" 2>>"$XDOTOOL_LOG" || true
+        sleep 0.4
+        xdotool click 1 2>>"$XDOTOOL_LOG" || true
+        sleep 1.5
+        xdotool mousemove 100 100 2>>"$XDOTOOL_LOG" || true
+        entries_row_click_history=$(gdbus call --session --dest org.kde.klipper --object-path /klipper \
+            --method org.kde.klipper.klipper.getClipboardHistoryMenu 2>/dev/null || true)
+        entries_row_click_contents=$(gdbus call --session --dest org.kde.klipper --object-path /klipper \
+            --method org.kde.klipper.klipper.getClipboardContents 2>/dev/null || true)
+        entries_row_click_order=no
+        entries_click_pair="'${entries_clipboard_filter_marker}', '${entries_expected_edited}'"
+        if [[ "$entries_row_click_history" == *"$entries_click_pair"* && \
+              "$entries_row_click_contents" == *"$entries_clipboard_filter_marker"* ]]; then
+            entries_row_click_order=yes
+        fi
+        entries_row_click_popup_win=""
+        entries_row_click_reopened=no
+        case " $(plasmashell_windows) " in
+            *" $entries_popup_win "*)
+                entries_row_click_popup_win=$entries_popup_win
+                xdotool windowfocus "$entries_popup_win" 2>>"$XDOTOOL_LOG" || true
+                sleep 0.4
+                ;;
+            *)
+                entries_row_click_baseline=$(plasmashell_windows)
+                xdotool keydown ctrl 2>>"$XDOTOOL_LOG" || true; sleep 0.15
+                xdotool keydown alt 2>>"$XDOTOOL_LOG" || true; sleep 0.15
+                xdotool key k 2>>"$XDOTOOL_LOG" || true; sleep 0.2
+                xdotool keyup alt 2>>"$XDOTOOL_LOG" || true; sleep 0.1
+                xdotool keyup ctrl 2>>"$XDOTOOL_LOG" || true
+                if wait_new_window "$entries_row_click_baseline" 6 200; then
+                    entries_row_click_reopened=yes
+                    entries_row_click_popup_win=$NEW_WIN
+                    entries_popup_win=$NEW_WIN
+                    entries_popup_x=$NEW_X; entries_popup_y=$NEW_Y
+                    entries_popup_w=$NEW_W; entries_popup_h=$NEW_H
+                    xdotool windowfocus "$entries_row_click_popup_win" 2>>"$XDOTOOL_LOG" || true
+                    sleep 0.8
+                fi
+                ;;
+        esac
+        if [ -n "$entries_row_click_popup_win" ]; then
+            xdotool mousemove 100 100 2>>"$XDOTOOL_LOG" || true
+            sleep 0.4
+            import -window root "$CLIPBOARD_REORDERED_SHOT" 2>>/tmp/xinm-import.log || true
+            crop_region "$CLIPBOARD_REORDERED_SHOT" "$CLIPBOARD_REORDERED_CROP" \
+                "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h"
+            read -r entries_row_click_bands entries_row_click_top_w <<<"$(clipboard_list_bands "$CLIPBOARD_REORDERED_SHOT" "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h")"
+        fi
+        echo "entries_shortcut_clipboard_row_click_order=${entries_row_click_order} reopened=${entries_row_click_reopened} bands=${entries_row_click_bands:-0} top_width=${entries_row_click_top_w:-0} history=${entries_row_click_history:-none} contents=${entries_row_click_contents:-none}"
+
+        # Remove the top row via its trash button; the popup must stay open with one row left.
+        if [ -n "$entries_row_click_popup_win" ]; then
+            entries_tool_row1_y=$(( entries_popup_y + entries_popup_h * 104 / 444 ))
+            entries_tool_text_x=$(( entries_popup_x + entries_popup_w * 120 / 444 ))
+            entries_tool_remove_x=$(( entries_popup_x + entries_popup_w * 410 / 444 ))
+            xdotool mousemove "$entries_tool_text_x" "$entries_tool_row1_y" 2>>"$XDOTOOL_LOG" || true
+            sleep 0.8
+            xdotool mousemove "$entries_tool_remove_x" "$entries_tool_row1_y" click 1 2>>"$XDOTOOL_LOG" || true
+            sleep 1.5
+            xdotool mousemove 100 100 2>>"$XDOTOOL_LOG" || true
+            sleep 0.4
+            import -window root "$CLIPBOARD_REMOVED_SHOT" 2>>/tmp/xinm-import.log || true
+            crop_region "$CLIPBOARD_REMOVED_SHOT" "$CLIPBOARD_REMOVED_CROP" \
+                "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h"
+            entries_remove_popup_visible=no
+            case " $(plasmashell_windows) " in *" $entries_row_click_popup_win "*) entries_remove_popup_visible=yes ;; esac
+            read -r entries_remove_bands entries_remove_top_w <<<"$(clipboard_list_bands "$CLIPBOARD_REMOVED_SHOT" "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h")"
+            entries_remove_history=$(gdbus call --session --dest org.kde.klipper --object-path /klipper \
+                --method org.kde.klipper.klipper.getClipboardHistoryMenu 2>/dev/null || true)
+            entries_remove_done=no
+            if [[ "$entries_remove_history" == *"$entries_expected_edited"* && \
+                  "$entries_remove_history" != *"$entries_clipboard_filter_marker"* ]]; then
+                entries_remove_done=yes
+            fi
+        fi
+        echo "entries_shortcut_clipboard_remove_popup_visible=${entries_remove_popup_visible} bands=${entries_remove_bands:-0} top_width=${entries_remove_top_w:-0} done=${entries_remove_done} history=${entries_remove_history:-none}"
+
         # Clear History action in the popup title bar (leftmost of the three
-        # header actions, at 352,20 of the 444x444 popup). Cancel must keep
-        # both entries; then confirm deletion from a fresh popup.
+        # header actions, at 352,20 of the 444x444 popup). The row remove step
+        # above left one edited entry; Cancel must keep it, then confirm deletion
+        # from a fresh popup.
         entries_clear_action_x=$(( entries_popup_x + entries_popup_w * 352 / 444 ))
         entries_clear_action_y=$(( entries_popup_y + entries_popup_h * 20 / 444 ))
         entries_clear_dialog_win=""
@@ -2060,7 +2500,7 @@ if wait_new_window "$entries_popup_baseline" 6 200; then
                 sleep 0.8
                 entries_clear_cancel_history=$(gdbus call --session --dest org.kde.klipper --object-path /klipper \
                     --method org.kde.klipper.klipper.getClipboardHistoryMenu 2>/dev/null || true)
-                if [[ "$entries_clear_cancel_history" == *"$entries_clipboard_marker"* && "$entries_clear_cancel_history" == *"$entries_clipboard_filter_marker"* ]]; then
+                if [[ "$entries_clear_cancel_history" == *"$entries_clipboard_marker"* && "$entries_clear_cancel_history" != *"$entries_clipboard_filter_marker"* ]]; then
                     entries_clear_cancel_kept=yes
                 fi
                 case " $(plasmashell_windows) " in *" $entries_popup_win "*) entries_clear_cancel_popup_visible=yes ;; esac
@@ -4168,6 +4608,51 @@ fi
 [ "${entries_filter_popup_visible:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-filter-escape-closed-popup"
 [ "${entries_bands_restored:-0}" -lt 2 ] && fail="$fail entries-shortcut-clipboard-filter-not-restored"
 [ "${entries_filter_restored_pixels:-999999}" -gt 200 ] && fail="$fail entries-shortcut-clipboard-filter-restored-pixels"
+[ "${entries_tools_diff:-0}" -lt 500 ] && fail="$fail entries-shortcut-clipboard-tools-not-shown"
+[ "${entries_barcode_visible:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-barcode-not-opened"
+if [ "${entries_barcode_bright:-0}" -lt 50000 ] || [ "${entries_barcode_dark:-0}" -lt 20000 ] || \
+   [ "${entries_barcode_bw:-0}" -lt 250 ] || [ "${entries_barcode_bh:-0}" -lt 250 ]; then
+    fail="$fail entries-shortcut-clipboard-barcode-not-rendered"
+fi
+[ "${entries_barcode_menu_diff:-0}" -lt 1000 ] && fail="$fail entries-shortcut-clipboard-barcode-menu-not-opened"
+if [ "${entries_barcode_dm_bright:-0}" -lt 50000 ] || [ "${entries_barcode_dm_dark:-0}" -lt 25000 ] || \
+   [ "${entries_barcode_dm_bw:-0}" -lt 250 ] || [ "${entries_barcode_dm_bh:-0}" -lt 250 ]; then
+    fail="$fail entries-shortcut-clipboard-datamatrix-not-rendered"
+fi
+[ "${entries_barcode_dm_pixels:-0}" -lt 20000 ] && fail="$fail entries-shortcut-clipboard-datamatrix-unchanged"
+[ "${entries_barcode_config_data:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-barcode-type-not-saved"
+[ "${entries_barcode_escaped_popup_visible:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-barcode-escape-closed-popup"
+[ "${entries_barcode_escaped_pixels:-999999}" -gt 30000 ] && fail="$fail entries-shortcut-clipboard-barcode-list-not-restored"
+[ "${entries_barcode_persisted_pixels:-999999}" -gt 500 ] && fail="$fail entries-shortcut-clipboard-datamatrix-not-persisted"
+[ "${entries_barcode_menu_escaped_popup_visible:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-barcode-menu-escape-closed-popup"
+[ "${entries_barcode_menu_escaped_pixels:-999999}" -gt 30000 ] && fail="$fail entries-shortcut-clipboard-barcode-menu-escape-not-returned"
+[ "${entries_barcode_restored_pixels:-999999}" -gt 500 ] && fail="$fail entries-shortcut-clipboard-barcode-qr-not-restored"
+[ "${entries_barcode_restore_config_clean:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-barcode-config-not-restored"
+[ "${entries_barcode_restore_popup_visible:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-barcode-restore-closed-popup"
+[ "${entries_edit_buttons_pixels:-0}" -lt 500 ] && fail="$fail entries-shortcut-clipboard-edit-not-opened"
+[ "${entries_edit_popup_visible:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-edit-page-lost-popup"
+[ "${entries_edit_escape_popup_visible:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-edit-escape-closed-popup"
+[ "${entries_edit_escape_bands:-0}" -lt 2 ] && fail="$fail entries-shortcut-clipboard-edit-escape-not-returned"
+[ "${entries_edit_escape_order_kept:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-edit-escape-changed-history"
+[ "${entries_edit_save_popup_visible:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-edit-save-closed-popup"
+[ "${entries_edit_save_bands:-0}" -lt 2 ] && fail="$fail entries-shortcut-clipboard-edit-save-list-not-restored"
+[ "${entries_edit_save_order:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-edit-save-not-persisted"
+case "${entries_edit_save_contents:-}" in
+    *"$entries_expected_edited"*) ;;
+    *) fail="$fail entries-shortcut-clipboard-edit-save-not-copied" ;;
+esac
+[ "${entries_edit_cancel_popup_visible:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-edit-cancel-closed-popup"
+[ "${entries_edit_cancel_buttons_pixels:-0}" -lt 500 ] && fail="$fail entries-shortcut-clipboard-edit-cancel-not-opened"
+[ "${entries_edit_cancel_bands:-0}" -lt 2 ] && fail="$fail entries-shortcut-clipboard-edit-cancel-not-returned"
+[ "${entries_edit_cancel_clean:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-edit-cancel-changed-history"
+[ "${entries_row_click_order:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-row-click-not-copied"
+[ -z "${entries_row_click_popup_win:-}" ] && fail="$fail entries-shortcut-clipboard-row-click-popup-not-reopened"
+[ "${entries_row_click_bands:-0}" -lt 2 ] && fail="$fail entries-shortcut-clipboard-reordered-rows-missing"
+[ "${entries_row_click_top_w:-0}" -lt 80 ] && fail="$fail entries-shortcut-clipboard-reordered-top-invalid"
+[ "${entries_remove_popup_visible:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-remove-closed-popup"
+[ "${entries_remove_bands:-0}" -ne 1 ] && fail="$fail entries-shortcut-clipboard-remove-row-count"
+[ "${entries_remove_top_w:-0}" -le 0 ] && fail="$fail entries-shortcut-clipboard-remove-row-missing"
+[ "${entries_remove_done:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-remove-not-applied"
 [ "${entries_clear_dialog_geometry:-none}" = none ] && fail="$fail entries-shortcut-clipboard-clear-dialog-not-found"
 [ "${entries_clear_cancel_x:-0}" -le 0 ] && fail="$fail entries-shortcut-clipboard-clear-dialog-buttons-not-found"
 [ "${entries_clear_cancelled:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-clear-cancel-not-closed"

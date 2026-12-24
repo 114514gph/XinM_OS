@@ -299,15 +299,24 @@ PY
 )
 read -r light purple darkink <<<"$counts"
 echo "popup_light_pixels=${light:-0} popup_purple_pixels=${purple:-0} popup_dark_ink_pixels=${darkink:-0}"
+# Close a popup that never received keyboard focus by clicking the chevron
+# again, so an early failure cannot leave the tray popup covering the desktop
+# and poison the following settings-dialog tests.
+close_expander_on_failure() {
+    local ax="${expander_at%%,*}" ay="${expander_at#*,}"
+    [ -n "$ax" ] || return 0
+    xdotool mousemove "$ax" "$ay" click 1 2>>"$XDOTOOL_LOG" || true
+    sleep 1
+}
 # Palette regression guard: the popup must use light ink on its dark surface.
 if [ "${darkink:-0}" -gt 150 ]; then
-    xdotool key Escape 2>>"$XDOTOOL_LOG" || true
+    close_expander_on_failure
     echo "status=failed reason=popup-uses-dark-ink dark_ink_pixels=${darkink:-0}"
     exit 1
 fi
 
 if [ "${light:-0}" -lt 60 ]; then
-    xdotool key Escape 2>>"$XDOTOOL_LOG" || true
+    close_expander_on_failure
     echo "status=failed reason=popup-has-no-glyphs light=${light:-0}"
     exit 1
 fi
@@ -318,12 +327,12 @@ fi
 # bound catches a collapsed popup that would hide the row instead of sizing to
 # it (heading + one delegate row is still well above 60px).
 if [ "${popup_w:-0}" -lt 60 ] || [ "${popup_h:-0}" -lt 60 ]; then
-    xdotool key Escape 2>>"$XDOTOOL_LOG" || true
+    close_expander_on_failure
     echo "status=failed reason=popup-too-small size=${popup_w:-0}x${popup_h:-0}"
     exit 1
 fi
 if [ "${popup_w:-9999}" -gt 400 ] || [ "${popup_h:-9999}" -gt 240 ]; then
-    xdotool key Escape 2>>"$XDOTOOL_LOG" || true
+    close_expander_on_failure
     echo "status=failed reason=popup-not-compact size=${popup_w:-0}x${popup_h:-0}"
     exit 1
 fi

@@ -156,14 +156,25 @@ eval_script() {
         --method org.kde.PlasmaShell.evaluateScript "'$1'" >/tmp/xinm-eval.log 2>&1 || true
 }
 
-eval_script "var d = desktops()[0]; d.wallpaperPlugin = \"org.kde.image\"; d.currentConfigGroup = [\"Wallpaper\", \"org.kde.image\", \"General\"]; d.writeConfig(\"Image\", \"file://$WALLPAPER\"); d.writeConfig(\"FillMode\", 2);"
-sleep 2
+# Apply the wallpaper to every desktop containment, not just desktops()[0]:
+# without KWin/activities settling, Plasma can expose a placeholder containment
+# at index 0 before the actual activity desktop appears, so writing only index
+# 0 randomly left the visible desktop black (which also broke the tray popup
+# palette guard because black background pixels counted as dark ink).
+apply_wallpaper() {
+    eval_script "desktops().forEach(function(d){ d.wallpaperPlugin = \"org.kde.image\"; d.currentConfigGroup = [\"Wallpaper\", \"org.kde.image\", \"General\"]; d.writeConfig(\"Image\", \"file://$WALLPAPER\"); d.writeConfig(\"FillMode\", 2); });"
+    sleep 2
+}
+apply_wallpaper
 # Drop whatever panel the default Plasma layout created (its applets are not all
 # available in this prefix) and build the single XinM panel instead.
 eval_script "panels().forEach(function(p){ p.remove(); });"
 sleep 2
 eval_script "var p = new Panel(); p.location = \"bottom\"; p.height = 48; p.addWidget(\"org.kde.plasma.kickoff\"); p.addWidget(\"org.kde.plasma.panelspacer\"); p.addWidget(\"org.kde.plasma.systemtray\"); p.addWidget(\"org.xinm.clock\");"
 sleep 5
+# Re-apply once the panel/layout is settled in case the real activity desktop
+# containment was created after the first pass.
+apply_wallpaper
 
 # The native tray is empty until something registers a StatusNotifierItem.
 # xinm-sni-test (built by scripts/build-sni-test.sh) is the upstream

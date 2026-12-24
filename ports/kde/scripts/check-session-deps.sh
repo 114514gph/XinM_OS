@@ -70,6 +70,7 @@ pkg_for_lib() {
         libX11-xcb.so.1) echo libx11-xcb1 ;;
         libXtst.so.6) echo libxtst6 ;;
         libqrencode.so.4) echo libqrencode4 ;;
+        libdmtx.so.0) echo libdmtx0b ;;
         *) echo "" ;;
     esac
 }
@@ -77,8 +78,10 @@ pkg_for_lib() {
 for bin in "$PREFIX/bin/xembedsniproxy" "$PREFIX/bin/xinm-xembed-probe" \
            "$PREFIX/bin/xinm-sni-test" "$PREFIX/bin/xmterm" \
            "$PREFIX/bin/krunner" \
+           "$PREFIX/lib/x86_64-linux-gnu/libKF6Prison.so.6" \
+           "$PREFIX/lib/x86_64-linux-gnu/qml/org/kde/prison/libprisonquickplugin.so" \
            "$PREFIX/lib/x86_64-linux-gnu/qml/org/kde/plasma/private/clipboard/libklipperplugin.so"; do
-    [ -x "$bin" ] || continue
+    [ -e "$bin" ] || continue
     while read -r lib; do
         [ -n "$lib" ] || continue
         pkg=$(pkg_for_lib "$lib")

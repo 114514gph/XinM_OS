@@ -29,6 +29,7 @@ fetch kiconthemes https://github.com/KDE/kiconthemes.git v6.9.0
 fetch kcrash https://github.com/KDE/kcrash.git v6.9.0
 fetch kbookmarks https://github.com/KDE/kbookmarks.git v6.9.0
 fetch knotifications https://github.com/KDE/knotifications.git v6.9.0
+fetch prison https://github.com/KDE/prison.git v6.9.0
 fetch kcharselect https://invent.kde.org/utilities/kcharselect.git v24.08.3
 fetch kcalc https://invent.kde.org/utilities/kcalc.git v24.08.3
 fetch kwin https://invent.kde.org/plasma/kwin.git master

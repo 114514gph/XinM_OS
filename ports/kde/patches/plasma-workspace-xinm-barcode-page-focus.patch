@@ -1,0 +1,23 @@
+diff --git a/plasma-workspace/klipper/declarative/qml/BarcodePage.qml b/plasma-workspace/klipper/declarative/qml/BarcodePage.qml
+--- a/plasma-workspace/klipper/declarative/qml/BarcodePage.qml
++++ b/plasma-workspace/klipper/declarative/qml/BarcodePage.qml
+@@ -18,6 +18,7 @@
+ 
+ Item {
+     id: barcodeView
++    focus: true
+ 
+     required property bool expanded
+     required property T.StackView stack
+@@ -55,6 +56,11 @@
+ 
+             PlasmaComponents3.Menu {
+                 id: menu
++                // Returning from the type menu (by selecting an entry or
++                // closing it with Escape) leaves the menu popup without an
++                // active item in this window, so Escape would no longer reach
++                // the page's own handler. Give the page focus back explicitly.
++                onClosed: barcodeView.forceActiveFocus()
+             }
+ 
+             Instantiator {

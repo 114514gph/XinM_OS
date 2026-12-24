@@ -1,0 +1,27 @@
+--- a/plasma-workspace/applets/systemtray/package/contents/ui/PlasmoidPopupsContainer.qml
++++ b/plasma-workspace/applets/systemtray/package/contents/ui/PlasmoidPopupsContainer.qml
+@@ -24,11 +24,22 @@
+ 
+     /* Heading */
+     property bool appletHasHeading: false
+-    property bool mergeHeadings: appletHasHeading && activeApplet.fullRepresentationItem.header.visible
++    // activeApplet can become null when a popup closes while these bindings
++    // are being re-evaluated; guard the full representation chain so QML
++    // does not raise "Cannot read property 'visible' of null".
++    property bool mergeHeadings: appletHasHeading
++        && !!activeApplet
++        && !!activeApplet.fullRepresentationItem
++        && !!activeApplet.fullRepresentationItem.header
++        && activeApplet.fullRepresentationItem.header.visible
+     property int headingHeight: mergeHeadings ? activeApplet.fullRepresentationItem.header.height : 0
+     /* Footer */
+     property bool appletHasFooter: false
+-    property bool mergeFooters: appletHasFooter && activeApplet.fullRepresentationItem.footer.visible
++    property bool mergeFooters: appletHasFooter
++        && !!activeApplet
++        && !!activeApplet.fullRepresentationItem
++        && !!activeApplet.fullRepresentationItem.footer
++        && activeApplet.fullRepresentationItem.footer.visible
+     property int footerHeight: mergeFooters ? activeApplet.fullRepresentationItem.footer.height : 0
+ 
+     onActiveAppletChanged: {
