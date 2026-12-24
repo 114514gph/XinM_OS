@@ -210,6 +210,32 @@ Host bring-up, all under `host-build/` and **not** committed:
   whole-session QML audit now counts `syntaxerror` alongside `typeerror` /
   `referenceerror` so warning-only JavaScript exceptions cannot slip past a
   green shell run.
+  URL clipboard entries render through `UrlItemDelegate`, which had two bugs
+  in the same expression pair: `additionalItems` was written as
+  `menuItem.model?.display.split(" ").length ?? 0 - maximumNumberOfPreviews`,
+  parsed by JavaScript precedence as `length ?? (0 - max)` so a single URL
+  showed a bogus `+1` and six URLs showed `+6` instead of `+1`; and the
+  preview `ListView.model` split `menuItem.model?.display` without guarding
+  `display` itself, throwing `Cannot read property 'split' of undefined`
+  when a delegate was reused before the role arrived. The delegate now
+  normalises once into
+  `urlList = String(menuItem.model?.display ?? "").split(" ").filter(url =>
+  url.length > 0)`, uses `urlList.slice(0, maximumNumberOfPreviews)` for the
+  tiles and `Math.max(0, urlList.length - maximumNumberOfPreviews)` for the
+  overflow badge, and decodes file names through a try/catch `urlLabel()`
+  helper (`patches/plasma-workspace-xinm-url-delegate-overflow.patch`).
+  `scripts/clipboard-seed-url.py` owns the X11 clipboard with a real
+  PySide6 `QMimeData.setUrls()` list (xclip is text-only, so Klipper never
+  picks the URL delegate with it); the test seeds one and six local PNG URLs,
+  opens the real popup, asserts the single-URL overflow slot has zero ink
+  pixels, six URLs show five preview tiles plus `+1` (25 ink pixels / 10
+  columns), and the shell log stays free of UrlItemDelegate TypeErrors.
+  Note the preview tiles fall back to the theme image icon with the file name
+  overlay because the port has no KIO thumbnailer plug-ins built; tile count,
+  labels and overflow badge are what this pass verifies. The Clear History
+  "Do not ask again" checkbox is exercised too: ticking it before Delete lets
+  a second Clear History click clear immediately without a 419x122
+  confirmation dialog, with the popup hiding along with the emptied applet.
   Hovering a Clipboard row now exposes its four actions (copy text, QR/barcode,
   edit, remove) and the pushed Barcode/Edit pages are exercised end to end.
   `BarcodePage` used to keep showing the previous QR code when Data Matrix was
@@ -727,8 +753,9 @@ shortcut press (0 triggers);
 answered by Plasma, then sends a toast with `notify-send` and verifies it by
 pixel bounding box, because the applet can be present yet fail to host the
 server;
-`scripts/check-session-deps.sh` reports missing host tools (`xclip` included)
-and XCB/QR/Prison runtime libraries before a session starts (this host resets
+`scripts/check-session-deps.sh` reports missing host tools (`xclip` included),
+PySide6 plus `scripts/clipboard-seed-url.py` for the URL-delegate owner, and
+XCB/QR/Prison runtime libraries before a session starts (this host resets
 `/usr` between rounds; a missing `libxcb-damage.so.0` otherwise removes the
 legacy tray silently, `libqrencode.so.4` breaks loading the Clipboard plug-in,
 and `libdmtx.so.0` is needed by the rebuilt Prison library for Data Matrix;

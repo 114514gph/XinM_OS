@@ -190,6 +190,17 @@
 #      SyntaxError lines in plasmashell.log; uppercase "R23" still finds the
 #      lowercase r23 marker, and clicking the search field's clear X restores
 #      the two-row baseline while keeping the popup open.
+#  27. URL clipboard entries: a text/uri-list clipboard seeded through a real
+#      QMimeData.setUrls() owner (scripts/clipboard-seed-url.py) renders the
+#      UrlItemDelegate preview rows. With one URL the delegate must not show a
+#      bogus "+1" overflow label (the old `length ?? 0 - max` precedence bug);
+#      with six URLs it renders five preview tiles plus "+1", and the log has
+#      no UrlItemDelegate "Cannot read property 'split' of undefined" errors.
+#  28. Clear History "Do not ask again": ticking the checkbox before Delete
+#      persists klipperClearHistoryAskAgain in the process's in-memory
+#      KMessageBox storage; after seeding a second marker, clicking Clear
+#      History clears immediately without showing the 419x122 confirmation
+#      dialog (and the applet hides with an empty history).
 #
 # usage: tray-settings-dialog-test.sh SHOT_DIR [SCREENSHOT]
 set -uo pipefail
@@ -265,6 +276,12 @@ CLIPBOARD_CLEAR_CROP="$SHOT_DIR/xinm-plasma-tray-clipboard-clear-confirm-crop.pn
 CLIPBOARD_FILTER_CLEARED=/tmp/xinm-tray-clipboard-filter-cleared.png
 CLIPBOARD_CLEAR_CANCELED=/tmp/xinm-tray-clipboard-clear-canceled.png
 CLIPBOARD_CLEAR_DONE=/tmp/xinm-tray-clipboard-clear-done.png
+CLIPBOARD_URL_ONE_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-url-one.png"
+CLIPBOARD_URL_ONE_CROP="$SHOT_DIR/xinm-plasma-tray-clipboard-url-one-crop.png"
+CLIPBOARD_URL_MANY_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-url-many.png"
+CLIPBOARD_URL_MANY_CROP="$SHOT_DIR/xinm-plasma-tray-clipboard-url-many-crop.png"
+CLIPBOARD_CLEAR_DNA_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-clear-do-not-ask.png"
+CLIPBOARD_CLEAR_DNA_CROP="$SHOT_DIR/xinm-plasma-tray-clipboard-clear-do-not-ask-crop.png"
 OK_APPLIED_SHOT="$SHOT_DIR/xinm-plasma-tray-settings-ok-applied.png"
 OK_REVERTED_SHOT="$SHOT_DIR/xinm-plasma-tray-settings-ok-reverted.png"
 CONFLICT_STD_SHOT="$SHOT_DIR/xinm-plasma-tray-settings-shortcut-conflict.png"
@@ -674,6 +691,34 @@ for py in range(by0, by1 + 1):
         if r + g + b < 150:
             dark += 1
 print(len(bright), dark, bx1 - bx0 + 1, by1 - by0 + 1)
+PY
+}
+
+# Count ink pixels in the URL delegate's overflow label slot to the right of
+# the five 72 px preview tiles (x 396..435, y 140..172 in the 444x444 popup).
+# The purple background is 43+20+80=143; text at 0.6 opacity clears 190.
+# A single/two-item URL row must leave this slot at 0; six URLs paint "+1"
+# here (~25 ink pixels / 10 columns). Prints "<ink_pixels> <ink_columns>".
+clipboard_url_overflow_metrics() {
+    python3 - "$1" "$2" "$3" "$4" "$5" <<'PY'
+import sys
+from PIL import Image
+
+img = Image.open(sys.argv[1]).convert("RGB")
+x, y, w, h = (int(v) for v in sys.argv[2:6])
+x0 = x + w * 396 // 444
+x1 = x + w * 435 // 444
+y0 = y + h * 140 // 444
+y1 = y + h * 172 // 444
+pixels = 0
+cols = set()
+for py in range(y0, y1):
+    for px in range(x0, x1):
+        r, g, b = img.getpixel((px, py))
+        if r + g + b > 190:
+            pixels += 1
+            cols.add(px)
+print(pixels, len(cols))
 PY
 }
 
@@ -2668,6 +2713,282 @@ if wait_new_window "$entries_popup_baseline" 6 200; then
             fi
         fi
         echo "entries_shortcut_clipboard_clear_confirmed=$entries_clear_confirmed entries_shortcut_clipboard_clear_popup_after=$entries_clear_popup_after_confirm entries_shortcut_clipboard_clear_history_after=${entries_clear_history_after:-none}"
+
+        # URL clipboard entries: seed a real text/uri-list owner through
+        # PySide6. Klipper only selects UrlItemDelegate when the MIME list
+        # contains text/uri-list. The fix under test splits the joined URL
+        # string once (empty display during delegate reuse used to throw
+        # "Cannot read property 'split' of undefined") and computes the
+        # overflow badge as Math.max(0, count - maximumNumberOfPreviews)
+        # instead of the old `length ?? 0 - max` precedence bug that showed
+        # "+1" even for a single URL.
+        entries_kde_root="${XINM_KDE_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
+        entries_url_helper="$entries_kde_root/scripts/clipboard-seed-url.py"
+        entries_url_dir=/tmp/xinm-clipboard-urls
+        rm -rf "$entries_url_dir"
+        mkdir -p "$entries_url_dir"
+        python3 - "$entries_url_dir" <<'PY'
+import sys
+from pathlib import Path
+from PIL import Image, ImageDraw
+
+out = Path(sys.argv[1])
+for i in range(1, 7):
+    im = Image.new("RGB", (96, 96), (56 + i * 8, 30, 128 + i * 10))
+    draw = ImageDraw.Draw(im)
+    draw.rectangle((16, 16, 80, 80), fill=(124, 58, 237) if i % 2 else (168, 85, 247))
+    im.save(out / f"xinm-url-{i}.png")
+PY
+        entries_url_files=()
+        for entries_url_i in 1 2 3 4 5 6; do
+            entries_url_files+=("$entries_url_dir/xinm-url-${entries_url_i}.png")
+        done
+        entries_url_seed_log=/tmp/xinm-clipboard-url-seed.log
+        entries_url_one_win=""
+        entries_url_one_geom=none
+        entries_url_one_closed=no
+        entries_url_one_captured=no
+        entries_url_one_overflow_pixels=999
+        entries_url_one_overflow_cols=999
+        entries_url_many_win=""
+        entries_url_many_geom=none
+        entries_url_many_captured=no
+        entries_url_many_overflow_pixels=0
+        entries_url_many_overflow_cols=0
+        entries_url_qml_errors=99
+        entries_url_seed_pid=""
+
+        python3 "$entries_url_helper" --hold 120 "${entries_url_files[0]}" >"$entries_url_seed_log" 2>&1 &
+        entries_url_seed_pid=$!
+        for entries_url_i in $(seq 1 48); do
+            entries_url_hist=$(gdbus call --session --dest org.kde.klipper --object-path /klipper \
+                --method org.kde.klipper.klipper.getClipboardHistoryMenu 2>/dev/null || true)
+            case "$entries_url_hist" in
+                *"xinm-url-1.png"*) entries_url_one_captured=yes; break ;;
+            esac
+            sleep 0.25
+        done
+        entries_url_one_baseline=$(plasmashell_windows)
+        xdotool keydown ctrl 2>>"$XDOTOOL_LOG" || true; sleep 0.15
+        xdotool keydown alt 2>>"$XDOTOOL_LOG" || true; sleep 0.15
+        xdotool key k 2>>"$XDOTOOL_LOG" || true; sleep 0.2
+        xdotool keyup alt 2>>"$XDOTOOL_LOG" || true; sleep 0.1
+        xdotool keyup ctrl 2>>"$XDOTOOL_LOG" || true
+        if wait_new_window "$entries_url_one_baseline" 6 200; then
+            entries_url_one_win=$NEW_WIN
+            entries_url_one_geom=$NEW_GEOM
+            entries_url_one_x=$NEW_X; entries_url_one_y=$NEW_Y
+            entries_url_one_w=$NEW_W; entries_url_one_h=$NEW_H
+            xdotool windowfocus "$entries_url_one_win" 2>>"$XDOTOOL_LOG" || true
+            sleep 0.8
+            xdotool mousemove 100 100 2>>"$XDOTOOL_LOG" || true
+            sleep 0.5
+            import -window root "$CLIPBOARD_URL_ONE_SHOT" 2>>/tmp/xinm-import.log || true
+            crop_region "$CLIPBOARD_URL_ONE_SHOT" "$CLIPBOARD_URL_ONE_CROP" \
+                "$entries_url_one_x" "$entries_url_one_y" "$entries_url_one_w" "$entries_url_one_h"
+            read -r entries_url_one_overflow_pixels entries_url_one_overflow_cols <<<"$(clipboard_url_overflow_metrics "$CLIPBOARD_URL_ONE_SHOT" "$entries_url_one_x" "$entries_url_one_y" "$entries_url_one_w" "$entries_url_one_h")"
+            xdotool key Escape 2>>"$XDOTOOL_LOG" || true
+            sleep 0.6
+            if wait_window_gone "$entries_url_one_win" 4; then
+                entries_url_one_closed=yes
+            fi
+        fi
+        if [ -n "$entries_url_seed_pid" ]; then
+            kill "$entries_url_seed_pid" 2>/dev/null || true
+            wait "$entries_url_seed_pid" 2>/dev/null || true
+            entries_url_seed_pid=""
+        fi
+        sleep 0.5
+
+        python3 "$entries_url_helper" --hold 120 "${entries_url_files[@]}" >"$entries_url_seed_log" 2>&1 &
+        entries_url_seed_pid=$!
+        for entries_url_i in $(seq 1 48); do
+            entries_url_hist=$(gdbus call --session --dest org.kde.klipper --object-path /klipper \
+                --method org.kde.klipper.klipper.getClipboardHistoryMenu 2>/dev/null || true)
+            case "$entries_url_hist" in
+                *"xinm-url-6.png"*) entries_url_many_captured=yes; break ;;
+            esac
+            sleep 0.25
+        done
+        entries_url_many_baseline=$(plasmashell_windows)
+        xdotool keydown ctrl 2>>"$XDOTOOL_LOG" || true; sleep 0.15
+        xdotool keydown alt 2>>"$XDOTOOL_LOG" || true; sleep 0.15
+        xdotool key k 2>>"$XDOTOOL_LOG" || true; sleep 0.2
+        xdotool keyup alt 2>>"$XDOTOOL_LOG" || true; sleep 0.1
+        xdotool keyup ctrl 2>>"$XDOTOOL_LOG" || true
+        if wait_new_window "$entries_url_many_baseline" 6 200; then
+            entries_url_many_win=$NEW_WIN
+            entries_url_many_geom=$NEW_GEOM
+            entries_url_many_x=$NEW_X; entries_url_many_y=$NEW_Y
+            entries_url_many_w=$NEW_W; entries_url_many_h=$NEW_H
+            xdotool windowfocus "$entries_url_many_win" 2>>"$XDOTOOL_LOG" || true
+            sleep 0.9
+            xdotool mousemove 100 100 2>>"$XDOTOOL_LOG" || true
+            sleep 0.5
+            import -window root "$CLIPBOARD_URL_MANY_SHOT" 2>>/tmp/xinm-import.log || true
+            crop_region "$CLIPBOARD_URL_MANY_SHOT" "$CLIPBOARD_URL_MANY_CROP" \
+                "$entries_url_many_x" "$entries_url_many_y" "$entries_url_many_w" "$entries_url_many_h"
+            read -r entries_url_many_overflow_pixels entries_url_many_overflow_cols <<<"$(clipboard_url_overflow_metrics "$CLIPBOARD_URL_MANY_SHOT" "$entries_url_many_x" "$entries_url_many_y" "$entries_url_many_w" "$entries_url_many_h")"
+            xdotool key Escape 2>>"$XDOTOOL_LOG" || true
+            sleep 0.6
+            wait_window_gone "$entries_url_many_win" 4 || true
+        fi
+        if [ -n "$entries_url_seed_pid" ]; then
+            kill "$entries_url_seed_pid" 2>/dev/null || true
+            wait "$entries_url_seed_pid" 2>/dev/null || true
+            entries_url_seed_pid=""
+        fi
+        entries_url_qml_errors=$(grep -cE 'UrlItemDelegate|Cannot read property .split. of undefined' "$PLASMA_LOG" 2>/dev/null || true)
+        echo "entries_shortcut_clipboard_url_one_captured=$entries_url_one_captured popup=${entries_url_one_geom:-none} closed=$entries_url_one_closed overflow_pixels=${entries_url_one_overflow_pixels:-999} overflow_cols=${entries_url_one_overflow_cols:-999}"
+        echo "entries_shortcut_clipboard_url_many_captured=$entries_url_many_captured popup=${entries_url_many_geom:-none} overflow_pixels=${entries_url_many_overflow_pixels:-0} overflow_cols=${entries_url_many_overflow_cols:-0} qml_errors=${entries_url_qml_errors:-99}"
+        rm -rf "$entries_url_dir"
+
+        # Clear History "Do not ask again": the checkbox persists
+        # klipperClearHistoryAskAgain = SecondaryAction in KMessageBox's
+        # in-memory QSettings storage, so the next Clear History click skips
+        # the 419x122 confirmation dialog and clears immediately. Reset the
+        # URL row first via D-Bus so the two text markers are the only items.
+        gdbus call --session --dest org.kde.klipper --object-path /klipper \
+            --method org.kde.klipper.klipper.clearClipboardHistory >/dev/null 2>&1 || true
+        gdbus call --session --dest org.kde.klipper --object-path /klipper \
+            --method org.kde.klipper.klipper.clearClipboardContents >/dev/null 2>&1 || true
+        sleep 0.6
+        entries_dna_marker1="XinM Clipboard r27 dna marker"
+        entries_dna_marker2="XinM Clipboard r27 dna second"
+        entries_dna1_captured=no
+        entries_dna1_popup_win=""
+        entries_dna1_dialog_win=""
+        entries_dna1_dialog_geometry=none
+        entries_dna1_checked_screenshot=no
+        entries_dna1_dialog_closed=no
+        entries_dna1_cleared=no
+        entries_dna2_captured=no
+        entries_dna2_popup_win=""
+        entries_dna2_dialog_found=no
+        entries_dna2_cleared=no
+        entries_dna2_popup_closed=no
+
+        printf '%s' "$entries_dna_marker1" | xclip -selection clipboard -display "$DISPLAY" 2>>/tmp/xinm-xclip.log || true
+        for entries_dna_i in $(seq 1 32); do
+            entries_dna_hist=$(gdbus call --session --dest org.kde.klipper --object-path /klipper \
+                --method org.kde.klipper.klipper.getClipboardHistoryMenu 2>/dev/null || true)
+            case "$entries_dna_hist" in
+                *"$entries_dna_marker1"*) entries_dna1_captured=yes; break ;;
+            esac
+            sleep 0.25
+        done
+        entries_dna1_baseline=$(plasmashell_windows)
+        xdotool keydown ctrl 2>>"$XDOTOOL_LOG" || true; sleep 0.15
+        xdotool keydown alt 2>>"$XDOTOOL_LOG" || true; sleep 0.15
+        xdotool key k 2>>"$XDOTOOL_LOG" || true; sleep 0.2
+        xdotool keyup alt 2>>"$XDOTOOL_LOG" || true; sleep 0.1
+        xdotool keyup ctrl 2>>"$XDOTOOL_LOG" || true
+        if wait_new_window "$entries_dna1_baseline" 6 200; then
+            entries_dna1_popup_win=$NEW_WIN
+            entries_dna1_px=$NEW_X; entries_dna1_py=$NEW_Y
+            entries_dna1_pw=$NEW_W; entries_dna1_ph=$NEW_H
+            xdotool windowfocus "$entries_dna1_popup_win" 2>>"$XDOTOOL_LOG" || true
+            sleep 0.8
+            entries_dna1_wins_before=$(plasmashell_windows)
+            xdotool mousemove $((entries_dna1_px + entries_dna1_pw * 352 / 444)) \
+                $((entries_dna1_py + entries_dna1_ph * 20 / 444)) 2>>"$XDOTOOL_LOG" || true
+            sleep 0.4
+            xdotool click 1 2>>"$XDOTOOL_LOG" || true
+            if wait_new_window "$entries_dna1_wins_before" 8 80; then
+                entries_dna1_dialog_win=$NEW_WIN
+                entries_dna1_dialog_geometry=$NEW_GEOM
+                entries_dna1_dx=$NEW_X; entries_dna1_dy=$NEW_Y
+                entries_dna1_dw=$NEW_W; entries_dna1_dh=$NEW_H
+                sleep 0.4
+                import -window root /tmp/xinm-dna-dialog.png 2>/dev/null || true
+                entries_dna_buttons=$(conflict_buttons /tmp/xinm-dna-dialog.png \
+                    "$entries_dna1_dx" "$entries_dna1_dy" "$entries_dna1_dw" "$entries_dna1_dh")
+                read -r entries_dna_cancel_x entries_dna_cancel_y entries_dna_del_x entries_dna_del_y _ _ <<<"$entries_dna_buttons"
+                # Tick "Do not ask again" (relative 27,63 in the 419x122
+                # KMessageBox), capture the checked state, then click Delete.
+                xdotool mousemove $((entries_dna1_dx + entries_dna1_dw * 27 / 419)) \
+                    $((entries_dna1_dy + entries_dna1_dh * 63 / 122)) 2>>"$XDOTOOL_LOG" || true
+                sleep 0.4
+                xdotool click 1 2>>"$XDOTOOL_LOG" || true
+                sleep 0.6
+                import -window root "$CLIPBOARD_CLEAR_DNA_SHOT" 2>>/tmp/xinm-import.log || true
+                crop_region "$CLIPBOARD_CLEAR_DNA_SHOT" "$CLIPBOARD_CLEAR_DNA_CROP" \
+                    "$entries_dna1_dx" "$entries_dna1_dy" "$entries_dna1_dw" "$entries_dna1_dh"
+                entries_dna1_checked_screenshot=yes
+                if [ "${entries_dna_del_x:-0}" -gt 0 ]; then
+                    xdotool mousemove "$entries_dna_del_x" "$entries_dna_del_y" click 1 2>>"$XDOTOOL_LOG" || true
+                    if wait_window_gone "$entries_dna1_dialog_win" 8; then
+                        entries_dna1_dialog_closed=yes
+                    fi
+                    for entries_dna_i in $(seq 1 32); do
+                        entries_dna_hist=$(gdbus call --session --dest org.kde.klipper --object-path /klipper \
+                            --method org.kde.klipper.klipper.getClipboardHistoryMenu 2>/dev/null || true)
+                        case "$entries_dna_hist" in
+                            "(@as [],)"*) entries_dna1_cleared=yes; break ;;
+                        esac
+                        sleep 0.25
+                    done
+                fi
+            fi
+        fi
+        sleep 0.8
+
+        printf '%s' "$entries_dna_marker2" | xclip -selection clipboard -display "$DISPLAY" 2>>/tmp/xinm-xclip.log || true
+        for entries_dna_i in $(seq 1 32); do
+            entries_dna_hist=$(gdbus call --session --dest org.kde.klipper --object-path /klipper \
+                --method org.kde.klipper.klipper.getClipboardHistoryMenu 2>/dev/null || true)
+            case "$entries_dna_hist" in
+                *"$entries_dna_marker2"*) entries_dna2_captured=yes; break ;;
+            esac
+            sleep 0.25
+        done
+        entries_dna2_baseline=$(plasmashell_windows)
+        xdotool keydown ctrl 2>>"$XDOTOOL_LOG" || true; sleep 0.15
+        xdotool keydown alt 2>>"$XDOTOOL_LOG" || true; sleep 0.15
+        xdotool key k 2>>"$XDOTOOL_LOG" || true; sleep 0.2
+        xdotool keyup alt 2>>"$XDOTOOL_LOG" || true; sleep 0.1
+        xdotool keyup ctrl 2>>"$XDOTOOL_LOG" || true
+        if wait_new_window "$entries_dna2_baseline" 6 200; then
+            entries_dna2_popup_win=$NEW_WIN
+            entries_dna2_px=$NEW_X; entries_dna2_py=$NEW_Y
+            entries_dna2_pw=$NEW_W; entries_dna2_ph=$NEW_H
+            xdotool windowfocus "$entries_dna2_popup_win" 2>>"$XDOTOOL_LOG" || true
+            sleep 0.8
+            xdotool mousemove $((entries_dna2_px + entries_dna2_pw * 352 / 444)) \
+                $((entries_dna2_py + entries_dna2_ph * 20 / 444)) 2>>"$XDOTOOL_LOG" || true
+            sleep 0.4
+            xdotool click 1 2>>"$XDOTOOL_LOG" || true
+            sleep 1.4
+            for entries_dna_id in $(plasmashell_windows); do
+                eval "$(xdotool getwindowgeometry --shell "$entries_dna_id" 2>/dev/null || true)"
+                if [ "${WIDTH:-0}" -eq 419 ] && [ "${HEIGHT:-0}" -eq 122 ]; then
+                    entries_dna2_dialog_found=yes
+                fi
+            done
+            for entries_dna_i in $(seq 1 16); do
+                entries_dna_hist=$(gdbus call --session --dest org.kde.klipper --object-path /klipper \
+                    --method org.kde.klipper.klipper.getClipboardHistoryMenu 2>/dev/null || true)
+                case "$entries_dna_hist" in
+                    "(@as [],)"*) entries_dna2_cleared=yes; break ;;
+                esac
+                sleep 0.25
+            done
+            if case " $(plasmashell_windows) " in *" $entries_dna2_popup_win "*) true ;; *) false ;; esac; then
+                xdotool key Escape 2>>"$XDOTOOL_LOG" || true
+                sleep 0.6
+            fi
+            if ! case " $(plasmashell_windows) " in *" $entries_dna2_popup_win "*) true ;; *) false ;; esac; then
+                entries_dna2_popup_closed=yes
+            fi
+        fi
+        # If the skip failed and a confirmation dialog stayed open, dismiss it
+        # so the rest of the session's panel/settings assertions still run.
+        if [ "$entries_dna2_dialog_found" = yes ]; then
+            xdotool key Escape 2>>"$XDOTOOL_LOG" || true
+            sleep 0.6
+        fi
+        echo "entries_shortcut_clipboard_clear_dna_captured=${entries_dna1_captured:-no}/${entries_dna2_captured:-no} dialog1=${entries_dna1_dialog_geometry:-none} checked=${entries_dna1_checked_screenshot:-no} dialog_closed=${entries_dna1_dialog_closed:-no} cleared1=${entries_dna1_cleared:-no}"
+        echo "entries_shortcut_clipboard_clear_dna_second_dialog=${entries_dna2_dialog_found:-no} cleared2=${entries_dna2_cleared:-no} popup_closed=${entries_dna2_popup_closed:-no}"
 
         # Escape with an empty filter closes the popup when it is still open
         # after search testing / cancel path.
@@ -4752,6 +5073,23 @@ esac
 [ "${entries_clear2_ok_x:-0}" -le 0 ] && fail="$fail entries-shortcut-clipboard-clear-confirm-buttons-not-found"
 [ "${entries_clear_confirmed:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-clear-confirm-not-cleared"
 [ "${entries_clipboard_cleared:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-not-cleared"
+[ "${entries_url_one_captured:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-url-one-not-captured"
+[ "${entries_url_one_geom:-none}" = none ] && fail="$fail entries-shortcut-clipboard-url-one-popup-not-opened"
+[ "${entries_url_one_closed:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-url-one-popup-not-closed"
+[ "${entries_url_one_overflow_pixels:-999}" -gt 0 ] && fail="$fail entries-shortcut-clipboard-url-one-showed-overflow"
+[ "${entries_url_many_captured:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-url-many-not-captured"
+[ "${entries_url_many_geom:-none}" = none ] && fail="$fail entries-shortcut-clipboard-url-many-popup-not-opened"
+[ "${entries_url_many_overflow_pixels:-0}" -lt 8 ] && fail="$fail entries-shortcut-clipboard-url-many-missing-overflow"
+[ "${entries_url_qml_errors:-99}" -ne 0 ] && fail="$fail entries-shortcut-clipboard-url-qml-errors"
+[ "${entries_dna1_captured:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-clear-dna-not-captured"
+[ "${entries_dna1_dialog_geometry:-none}" = none ] && fail="$fail entries-shortcut-clipboard-clear-dna-dialog-not-found"
+[ "${entries_dna1_checked_screenshot:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-clear-dna-checkbox-not-captured"
+[ "${entries_dna1_dialog_closed:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-clear-dna-dialog-not-closed"
+[ "${entries_dna1_cleared:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-clear-dna-not-cleared"
+[ "${entries_dna2_captured:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-clear-dna-second-not-captured"
+[ "${entries_dna2_dialog_found:-no}" != no ] && fail="$fail entries-shortcut-clipboard-clear-dna-dialog-shown-again"
+[ "${entries_dna2_cleared:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-clear-dna-second-not-cleared"
+[ "${entries_dna2_popup_closed:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-clear-dna-popup-stayed-open"
 [ "${entries_clear_x:-0}" -le 0 ] && fail="$fail entries-shortcut-clear-button-not-found"
 [ "${cancel_discard_row_diff:-0}" -lt 100 ] && fail="$fail entries-cancel-row-not-changed"
 [ "${cancel_discard_apply_diff:-0}" -lt 20 ] && fail="$fail entries-cancel-apply-not-enabled"

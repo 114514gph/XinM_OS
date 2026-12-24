@@ -1,0 +1,63 @@
+--- a/klipper/declarative/qml/UrlItemDelegate.qml
++++ b/klipper/declarative/qml/UrlItemDelegate.qml
+@@ -16,6 +16,25 @@
+ ClipboardItemDelegate {
+     id: menuItem
+     Accessible.name: menuItem.model?.display ?? ""
++
++    // Split the space-joined URI list once and drop empty entries. An
++    // undefined display (delegate reuse / model handover) must not reach
++    // String.split(): it threw "Cannot read property 'split' of undefined"
++    // in UrlItemDelegate.qml. Keep the overflow count as a separate Math.max
++    // subtraction; the old `length ?? 0 - maximumNumberOfPreviews` parsed as
++    // `length ?? (...)`, so even a single URL displayed a bogus "+1".
++    readonly property var urlList: String(menuItem.model?.display ?? "").split(" ").filter(url => url.length > 0)
++
++    function urlLabel(url) {
++        const parts = url.split("/");
++        const last = parts[parts.length - 1];
++        try {
++            return decodeURIComponent(last);
++        } catch (error) {
++            return last;
++        }
++    }
++
+     mainItem: Item {
+         id: previewItem
+         implicitHeight: Kirigami.Units.gridUnit * 4 + Kirigami.Units.smallSpacing * 2
+@@ -24,12 +43,12 @@
+         Drag.dragType: Drag.Automatic
+         Drag.supportedActions: Qt.CopyAction
+         Drag.mimeData: {
+-            "text/uri-list": menuItem.model?.display.split(" ") ?? [],
++            "text/uri-list": menuItem.urlList,
+         }
+ 
+         ListView {
+             id: previewList
+-            model: menuItem.model?.display.split(" ", maximumNumberOfPreviews) ?? 0
++            model: menuItem.urlList.slice(0, maximumNumberOfPreviews)
+             property int itemWidth: Kirigami.Units.gridUnit * 4
+             property int itemHeight: Kirigami.Units.gridUnit * 4
+             interactive: false
+@@ -81,17 +100,14 @@
+                     }
+                     elide: Text.ElideRight
+                     horizontalAlignment: Text.AlignHCenter
+-                    text: {
+-                        let u = modelData.split("/");
+-                        return decodeURIComponent(u[u.length - 1]);
+-                    }
++                    text: menuItem.urlLabel(modelData)
+                     textFormat: Text.PlainText
+                     Accessible.ignored: true
+                 }
+             }
+         }
+         PlasmaComponents3.Label {
+-            property int additionalItems: menuItem.model?.display.split(" ").length ?? 0 - maximumNumberOfPreviews
++            property int additionalItems: Math.max(0, menuItem.urlList.length - maximumNumberOfPreviews)
+             visible: additionalItems > 0
+             opacity: 0.6
+             text: i18ndc("klipper", "Indicator that there are more urls in the clipboard than previews shown", "+%1", additionalItems)

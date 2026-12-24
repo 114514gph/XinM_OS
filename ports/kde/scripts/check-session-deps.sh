@@ -55,6 +55,14 @@ if have python3 && ! python3 -c 'import Xlib' >/dev/null 2>&1; then
     echo "missing: python-xlib for the root-message watcher (Ctrl+F12 show-desktop request) -> apt-get install python3-xlib"
     missing=$((missing + 1))
 fi
+if have python3 && ! python3 -c 'import PySide6.QtWidgets' >/dev/null 2>&1; then
+    echo "missing: PySide6 for the Clipboard URL-list owner -> pip install PySide6"
+    missing=$((missing + 1))
+fi
+if [ ! -x "$ROOT/scripts/clipboard-seed-url.py" ]; then
+    echo "missing: $ROOT/scripts/clipboard-seed-url.py (Clipboard URL delegate test helper)"
+    missing=$((missing + 1))
+fi
 
 # Runtime libraries: the binaries are linked against the host XCB stack.
 pkg_for_lib() {
