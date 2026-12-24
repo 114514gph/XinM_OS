@@ -177,6 +177,19 @@
 #      confirmation (419x122 at 741,439): Cancel keeps both entries in
 #      Klipper's history; confirming Delete on a reopened popup empties
 #      getClipboardHistoryMenu and hides the applet again.
+#  25. Clipboard row tools and pushed pages: hovering a row exposes the four
+#      action buttons; BarcodePage renders QR and Data Matrix (persisted in
+#      barcodeType, Escape and the type menu's Escape return to the list),
+#      EditPage discards on Escape/Cancel and saves + copies + reorders on
+#      Save, clicking a row copies it to the top, and the trash button removes
+#      one entry before the final Clear History Cancel/Delete flow.
+#  26. Clipboard literal search: the search field must match typed text
+#      literally, not as a regular expression. "." (which used to match every
+#      row as a wildcard) and "[" (which used to throw a QML SyntaxError and
+#      leave the previous list on screen) both show "No matches" with zero
+#      SyntaxError lines in plasmashell.log; uppercase "R23" still finds the
+#      lowercase r23 marker, and clicking the search field's clear X restores
+#      the two-row baseline while keeping the popup open.
 #
 # usage: tray-settings-dialog-test.sh SHOT_DIR [SCREENSHOT]
 set -uo pipefail
@@ -231,6 +244,14 @@ CLIPBOARD_REORDERED_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-reordered.png"
 CLIPBOARD_REORDERED_CROP="$SHOT_DIR/xinm-plasma-tray-clipboard-reordered-crop.png"
 CLIPBOARD_REMOVED_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-removed.png"
 CLIPBOARD_REMOVED_CROP="$SHOT_DIR/xinm-plasma-tray-clipboard-removed-crop.png"
+CLIPBOARD_LITERAL_DOT_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-filter-literal-dot.png"
+CLIPBOARD_LITERAL_DOT_CROP="$SHOT_DIR/xinm-plasma-tray-clipboard-filter-literal-dot-crop.png"
+CLIPBOARD_LITERAL_BRACKET_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-filter-literal-bracket.png"
+CLIPBOARD_LITERAL_BRACKET_CROP="$SHOT_DIR/xinm-plasma-tray-clipboard-filter-literal-bracket-crop.png"
+CLIPBOARD_UPPER_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-filter-uppercase.png"
+CLIPBOARD_UPPER_CROP="$SHOT_DIR/xinm-plasma-tray-clipboard-filter-uppercase-crop.png"
+CLIPBOARD_CLEARX_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-filter-clear-x.png"
+CLIPBOARD_CLEARX_CROP="$SHOT_DIR/xinm-plasma-tray-clipboard-filter-clear-x-crop.png"
 CLIPBOARD_BARCODE_ESCAPED=/tmp/xinm-tray-clipboard-barcode-escaped.png
 CLIPBOARD_BARCODE_REOPENED=/tmp/xinm-tray-clipboard-barcode-reopened.png
 CLIPBOARD_BARCODE_MENU_ESCAPED=/tmp/xinm-tray-clipboard-barcode-menu-escaped.png
@@ -2089,6 +2110,69 @@ if wait_new_window "$entries_popup_baseline" 6 200; then
         echo "entries_shortcut_clipboard_filter_escape_popup_visible=${entries_filter_popup_visible}"
         echo "entries_shortcut_clipboard_bands_restored=${entries_bands_restored:-0} entries_shortcut_clipboard_restored_top_width=${entries_restored_top_w:-0}"
         echo "entries_shortcut_clipboard_filter_restored_pixels=${entries_filter_restored_pixels:-999999}"
+
+        # Literal search regression: the filter used to build a RegExp from
+        # the raw search text, so "." matched every row as a wildcard and
+        # "[" or "(" threw a QML SyntaxError, leaving the previous unfiltered
+        # list on screen. The filter now escapes regex metacharacters and
+        # matches the typed text literally. Verify ".", "[", uppercase "R23"
+        # (case-insensitive), and the search field's clear X button.
+        entries_literal_dot_bands=99; entries_literal_dot_top_w=0
+        entries_literal_bracket_bands=99; entries_literal_bracket_top_w=0
+        entries_upper_bands=0; entries_upper_top_w=0
+        entries_clearx_popup_visible=no
+        entries_clearx_bands=0; entries_clearx_top_w=0; entries_clearx_pixels=999999
+        entries_regex_errors=99
+        entries_search_x=$(( entries_popup_x + entries_popup_w * 200 / 444 ))
+        entries_search_y=$(( entries_popup_y + entries_popup_h * 56 / 444 ))
+        entries_search_clear_x=$(( entries_popup_x + entries_popup_w * 420 / 444 ))
+        entries_search_clear_y=$(( entries_popup_y + entries_popup_h * 56 / 444 ))
+        xdotool mousemove "$entries_search_x" "$entries_search_y" click 1 2>>"$XDOTOOL_LOG" || true
+        sleep 0.4
+        xdotool key ctrl+a 2>>"$XDOTOOL_LOG" || true
+        xdotool key BackSpace 2>>"$XDOTOOL_LOG" || true
+        sleep 0.3
+        xdotool type --delay 80 '.' 2>>"$XDOTOOL_LOG" || true
+        sleep 1.0
+        import -window root "$CLIPBOARD_LITERAL_DOT_SHOT" 2>>/tmp/xinm-import.log || true
+        crop_region "$CLIPBOARD_LITERAL_DOT_SHOT" "$CLIPBOARD_LITERAL_DOT_CROP" \
+            "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h"
+        read -r entries_literal_dot_bands entries_literal_dot_top_w <<<"$(clipboard_list_bands "$CLIPBOARD_LITERAL_DOT_SHOT" "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h")"
+        echo "entries_shortcut_clipboard_literal_dot_bands=${entries_literal_dot_bands:-99} entries_shortcut_clipboard_literal_dot_top_width=${entries_literal_dot_top_w:-0}"
+        xdotool key ctrl+a 2>>"$XDOTOOL_LOG" || true
+        xdotool key BackSpace 2>>"$XDOTOOL_LOG" || true
+        sleep 0.3
+        xdotool type --delay 80 '[' 2>>"$XDOTOOL_LOG" || true
+        sleep 1.0
+        import -window root "$CLIPBOARD_LITERAL_BRACKET_SHOT" 2>>/tmp/xinm-import.log || true
+        crop_region "$CLIPBOARD_LITERAL_BRACKET_SHOT" "$CLIPBOARD_LITERAL_BRACKET_CROP" \
+            "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h"
+        read -r entries_literal_bracket_bands entries_literal_bracket_top_w <<<"$(clipboard_list_bands "$CLIPBOARD_LITERAL_BRACKET_SHOT" "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h")"
+        echo "entries_shortcut_clipboard_literal_bracket_bands=${entries_literal_bracket_bands:-99} entries_shortcut_clipboard_literal_bracket_top_width=${entries_literal_bracket_top_w:-0}"
+        xdotool key ctrl+a 2>>"$XDOTOOL_LOG" || true
+        xdotool key BackSpace 2>>"$XDOTOOL_LOG" || true
+        sleep 0.3
+        xdotool type --delay 80 'R23' 2>>"$XDOTOOL_LOG" || true
+        sleep 1.0
+        import -window root "$CLIPBOARD_UPPER_SHOT" 2>>/tmp/xinm-import.log || true
+        crop_region "$CLIPBOARD_UPPER_SHOT" "$CLIPBOARD_UPPER_CROP" \
+            "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h"
+        read -r entries_upper_bands entries_upper_top_w <<<"$(clipboard_list_bands "$CLIPBOARD_UPPER_SHOT" "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h")"
+        echo "entries_shortcut_clipboard_upper_bands=${entries_upper_bands:-0} entries_shortcut_clipboard_upper_top_width=${entries_upper_top_w:-0}"
+        xdotool mousemove "$entries_search_clear_x" "$entries_search_clear_y" click 1 2>>"$XDOTOOL_LOG" || true
+        sleep 0.8
+        xdotool mousemove 100 100 2>>"$XDOTOOL_LOG" || true
+        sleep 0.5
+        import -window root "$CLIPBOARD_CLEARX_SHOT" 2>>/tmp/xinm-import.log || true
+        crop_region "$CLIPBOARD_CLEARX_SHOT" "$CLIPBOARD_CLEARX_CROP" \
+            "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h"
+        case " $(plasmashell_windows) " in *" $entries_popup_win "*) entries_clearx_popup_visible=yes ;; esac
+        read -r entries_clearx_bands entries_clearx_top_w <<<"$(clipboard_list_bands "$CLIPBOARD_CLEARX_SHOT" "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h")"
+        entries_clearx_pixels=$(diff_region "$CLIPBOARD_APPLET_SHOT" "$CLIPBOARD_CLEARX_SHOT" \
+            "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h")
+        entries_regex_errors=$(grep -cE 'SyntaxError|Invalid regular expression' "$PLASMA_LOG" 2>/dev/null || true)
+        echo "entries_shortcut_clipboard_clear_x_popup_visible=${entries_clearx_popup_visible} bands=${entries_clearx_bands:-0} top_width=${entries_clearx_top_w:-0} pixels=${entries_clearx_pixels:-999999}"
+        echo "entries_shortcut_clipboard_regex_errors=${entries_regex_errors:-99}"
 
         # Row action buttons + pushed pages: hovering a Clipboard row reveals
         # invoke / QR / edit / remove buttons. Drive the real BarcodePage (QR
@@ -4608,6 +4692,13 @@ fi
 [ "${entries_filter_popup_visible:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-filter-escape-closed-popup"
 [ "${entries_bands_restored:-0}" -lt 2 ] && fail="$fail entries-shortcut-clipboard-filter-not-restored"
 [ "${entries_filter_restored_pixels:-999999}" -gt 200 ] && fail="$fail entries-shortcut-clipboard-filter-restored-pixels"
+[ "${entries_literal_dot_bands:-99}" -ne 0 ] && fail="$fail entries-shortcut-clipboard-literal-dot-not-filtered"
+[ "${entries_literal_bracket_bands:-99}" -ne 0 ] && fail="$fail entries-shortcut-clipboard-literal-bracket-not-filtered"
+[ "${entries_upper_bands:-0}" -ne 1 ] && fail="$fail entries-shortcut-clipboard-uppercase-filter-not-applied"
+[ "${entries_clearx_popup_visible:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-clear-x-closed-popup"
+[ "${entries_clearx_bands:-0}" -ne 2 ] && fail="$fail entries-shortcut-clipboard-clear-x-not-restored"
+[ "${entries_clearx_pixels:-999999}" -gt 200 ] && fail="$fail entries-shortcut-clipboard-clear-x-restore-pixels"
+[ "${entries_regex_errors:-99}" -ne 0 ] && fail="$fail entries-shortcut-clipboard-regex-syntax-error"
 [ "${entries_tools_diff:-0}" -lt 500 ] && fail="$fail entries-shortcut-clipboard-tools-not-shown"
 [ "${entries_barcode_visible:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-barcode-not-opened"
 if [ "${entries_barcode_bright:-0}" -lt 50000 ] || [ "${entries_barcode_dark:-0}" -lt 20000 ] || \

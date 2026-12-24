@@ -193,6 +193,23 @@ Host bring-up, all under `host-build/` and **not** committed:
   "Clear Clipboard History" confirmation keeps both entries, reopening the
   popup and pressing Delete empties `getClipboardHistoryMenu` to `(@as [],)`
   and hides the applet.
+  The search filter now matches typed text literally. `ClipboardMenu.qml`
+  used to bind `KSortFilterProxyModel.filterRegularExpression` directly to
+  `RegExp(filter.text, "i")`: a lone `[` or `(` threw `SyntaxError: Invalid
+  regular expression` in the QML log and left the previous unfiltered rows
+  on screen, while `.` acted as a regular-expression wildcard and matched
+  every entry. `escapeRegExp()` escapes `.*+?^${}()|[]\` before constructing
+  the case-insensitive RegExp (empty input still yields `RegExp("")` and
+  matches everything), so the fix also prevents regex injection/backtracking
+  from user input (`patches/plasma-workspace-xinm-clipboard-filter-literal.patch`).
+  The test types `.` and `[` and asserts zero text bands ("No matches") plus
+  zero `SyntaxError` / `Invalid regular expression` lines in the shell log,
+  types uppercase `R23` to prove the case-insensitive literal match still
+  finds the lowercase r23 marker, and clicks the search field's clear X to
+  verify the two-row baseline returns with the popup still open. The
+  whole-session QML audit now counts `syntaxerror` alongside `typeerror` /
+  `referenceerror` so warning-only JavaScript exceptions cannot slip past a
+  green shell run.
   Hovering a Clipboard row now exposes its four actions (copy text, QR/barcode,
   edit, remove) and the pushed Barcode/Edit pages are exercised end to end.
   `BarcodePage` used to keep showing the previous QR code when Data Matrix was
@@ -247,7 +264,9 @@ Host bring-up, all under `host-build/` and **not** committed:
   got the same null check
   (`patches/plasma-workspace-xinm-systemtray-stale-job.patch`). The session
   script audits the whole `plasmashell` log at the end and writes
-  `/tmp/xinm-qml-audit.txt` instead of only grepping inside a test window.
+  `/tmp/xinm-qml-audit.txt` instead of only grepping inside a test window;
+the audit counts `TypeError`, `ReferenceError`, `SyntaxError`, `Binding loop
+detected`, duplicate property assignments and desktop-containment load errors.
 - The expander popup no longer sits in a fixed 24x24 gridUnit square. Upstream
   pins `ExpandedRepresentation.qml` to `gridUnit * 24` in both directions and
   `HiddenItemsView` always splits its width in two, so a single hidden entry

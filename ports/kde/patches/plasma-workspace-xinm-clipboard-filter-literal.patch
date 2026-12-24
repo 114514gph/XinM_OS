@@ -1,0 +1,27 @@
+--- a/plasma-workspace/klipper/declarative/qml/ClipboardMenu.qml
++++ b/plasma-workspace/klipper/declarative/qml/ClipboardMenu.qml
+@@ -43,6 +43,15 @@
+     property alias view: menuListView
+     property alias filter: filter
+ 
++    // The search box is a literal substring filter. Building a RegExp from
++    // raw input made characters such as "[" or "(" throw a QML SyntaxError
++    // (leaving the previous, unfiltered result on screen) and let "." act as
++    // a wildcard. Escape every regex metacharacter so the typed text always
++    // matches itself; empty input still becomes RegExp("") and matches all.
++    function escapeRegExp(text) {
++        return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
++    }
++
+     background: null
+     contentWidth: availableWidth - (contentItem as ListView).leftMargin - (contentItem as ListView).rightMargin
+ 
+@@ -249,7 +258,7 @@
+         model: KItemModels.KSortFilterProxyModel {
+             sourceModel: clipboardMenu.model
+             filterRoleName: "display"
+-            filterRegularExpression: RegExp(filter.text, "i")
++            filterRegularExpression: RegExp(clipboardMenu.escapeRegExp(filter.text), "i")
+         }
+ 
+         topMargin: Kirigami.Units.largeSpacing

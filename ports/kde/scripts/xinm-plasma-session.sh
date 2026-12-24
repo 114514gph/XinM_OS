@@ -824,6 +824,10 @@ xwininfo -root -tree > /tmp/xinm-windows.txt 2>&1 || true
     echo "== qml audit =="
     echo "typeerror=$(grep -c 'TypeError' /tmp/xinm-plasmashell.log 2>/dev/null || true)"
     echo "referenceerror=$(grep -c 'ReferenceError' /tmp/xinm-plasmashell.log 2>/dev/null || true)"
+    # QML JavaScript exceptions (for example SyntaxError from a malformed
+    # RegExp built from search input) do not mention TypeError, so count them
+    # explicitly instead of letting a warning-only session pass the audit.
+    echo "syntaxerror=$(grep -c 'SyntaxError' /tmp/xinm-plasmashell.log 2>/dev/null || true)"
     echo "bindingloop=$(grep -c 'Binding loop detected' /tmp/xinm-plasmashell.log 2>/dev/null || true)"
     # A duplicated Component.onCompleted / property assignment does not throw a
     # TypeError: the applet simply refuses to load and the desktop shows the
