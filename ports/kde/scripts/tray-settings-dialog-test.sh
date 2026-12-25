@@ -281,6 +281,8 @@ CLIPBOARD_EDIT_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-edit.png"
 CLIPBOARD_EDIT_CROP="$SHOT_DIR/xinm-plasma-tray-clipboard-edit-crop.png"
 CLIPBOARD_EDIT_SAVED_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-edit-saved.png"
 CLIPBOARD_EDIT_SAVED_CROP="$SHOT_DIR/xinm-plasma-tray-clipboard-edit-saved-crop.png"
+CLIPBOARD_EDIT_EMPTY_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-edit-empty.png"
+CLIPBOARD_EDIT_EMPTY_CROP="$SHOT_DIR/xinm-plasma-tray-clipboard-edit-empty-crop.png"
 CLIPBOARD_REORDERED_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-reordered.png"
 CLIPBOARD_REORDERED_CROP="$SHOT_DIR/xinm-plasma-tray-clipboard-reordered-crop.png"
 CLIPBOARD_REMOVED_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-removed.png"
@@ -301,6 +303,10 @@ CLIPBOARD_BARCODE_RESTORED_LIST=/tmp/xinm-tray-clipboard-barcode-restored-list.p
 CLIPBOARD_EDIT_ESCAPED=/tmp/xinm-tray-clipboard-edit-escaped.png
 CLIPBOARD_EDIT_CANCELLED=/tmp/xinm-tray-clipboard-edit-cancelled.png
 CLIPBOARD_EDIT_CANCEL_DRAFT=/tmp/xinm-tray-clipboard-edit-cancel-draft.png
+CLIPBOARD_EDIT_EMPTY_SAVED=/tmp/xinm-tray-clipboard-edit-empty-saved.png
+CLIPBOARD_EDIT_EMPTY_RETURN=/tmp/xinm-tray-clipboard-edit-empty-return.png
+CLIPBOARD_EDIT_EMPTY_WS=/tmp/xinm-tray-clipboard-edit-empty-ws.png
+CLIPBOARD_EDIT_EMPTY_ESCAPED=/tmp/xinm-tray-clipboard-edit-empty-escaped.png
 CLIPBOARD_CLEAR_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-clear-confirm.png"
 CLIPBOARD_CLEAR_CROP="$SHOT_DIR/xinm-plasma-tray-clipboard-clear-confirm-crop.png"
 CLIPBOARD_CLEAR_FILTER_BEFORE=/tmp/xinm-tray-clipboard-clear-filter-before.png
@@ -685,6 +691,31 @@ for b in bands:
         merged.append(b)
 width = (merged[0][3] - merged[0][2]) if merged else 0
 print(len(merged), width)
+PY
+}
+
+# Count bright glyph pixels in the left part of the first Clipboard row.
+# A selected/current row must still show its text beside the inline tools;
+# the old OpacityMask path rendered blank there, leaving only ~474 highlight
+# border pixels in this slice versus ~900 with visible glyphs.
+clipboard_selected_row_ink() {
+    python3 - "$1" "$2" "$3" "$4" "$5" <<'PY'
+import sys
+from PIL import Image
+
+img = Image.open(sys.argv[1]).convert("RGB")
+x, y, w, h = (int(v) for v in sys.argv[2:6])
+x0 = x + w * 18 // 444
+x1 = x + w * 255 // 444
+y0 = y + h * 84 // 444
+y1 = y + h * 126 // 444
+ink = 0
+for py in range(y0, y1):
+    for px in range(x0, x1):
+        r, g, b = img.getpixel((px, py))
+        if r + g + b > 420:
+            ink += 1
+print(ink)
 PY
 }
 
@@ -2348,11 +2379,35 @@ if wait_new_window "$entries_popup_baseline" 6 200; then
         entries_edit_save_popup_visible=no
         entries_edit_save_bands=0
         entries_edit_save_top_w=0
+        entries_edit_save_text_ink=0
+        entries_edit_empty_history_before=""
+        entries_edit_empty_contents_before=""
+        entries_edit_empty_save_popup_visible=no
+        entries_edit_empty_save_buttons_pixels=0
+        entries_edit_empty_save_history=""
+        entries_edit_empty_save_contents=""
+        entries_edit_empty_save_clean=no
+        entries_edit_empty_return_popup_visible=no
+        entries_edit_empty_return_buttons_pixels=0
+        entries_edit_empty_return_history=""
+        entries_edit_empty_return_contents=""
+        entries_edit_empty_return_clean=no
+        entries_edit_empty_ws_save_popup_visible=no
+        entries_edit_empty_ws_save_buttons_pixels=0
+        entries_edit_empty_ws_save_history=""
+        entries_edit_empty_ws_save_contents=""
+        entries_edit_empty_ws_save_clean=no
+        entries_edit_empty_escape_popup_visible=no
+        entries_edit_empty_escape_bands=0
+        entries_edit_empty_escape_history=""
+        entries_edit_empty_escape_contents=""
+        entries_edit_empty_escape_clean=no
         entries_edit_cancel_popup_visible=no
         entries_edit_cancel_buttons_pixels=0
         entries_edit_cancel_bands=0
         entries_edit_cancel_history=""
         entries_edit_cancel_clean=no
+        entries_edit_cancel_text_ink=0
         entries_row_click_history=""
         entries_row_click_contents=""
         entries_row_click_order=no
@@ -2666,6 +2721,7 @@ if wait_new_window "$entries_popup_baseline" 6 200; then
         entries_edit_save_popup_visible=no
         case " $(plasmashell_windows) " in *" $entries_popup_win "*) entries_edit_save_popup_visible=yes ;; esac
         read -r entries_edit_save_bands entries_edit_save_top_w <<<"$(clipboard_list_bands "$CLIPBOARD_EDIT_SAVED_SHOT" "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h")"
+        entries_edit_save_text_ink=$(clipboard_selected_row_ink "$CLIPBOARD_EDIT_SAVED_SHOT" "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h")
         entries_edit_save_history=$(gdbus call --session --dest org.kde.klipper --object-path /klipper \
             --method org.kde.klipper.klipper.getClipboardHistoryMenu 2>/dev/null || true)
         entries_edit_save_contents=$(gdbus call --session --dest org.kde.klipper --object-path /klipper \
@@ -2675,7 +2731,7 @@ if wait_new_window "$entries_popup_baseline" 6 200; then
         if [[ "$entries_edit_save_history" == *"$entries_saved_pair"* ]]; then
             entries_edit_save_order=yes
         fi
-        echo "entries_shortcut_clipboard_edit_save_popup_visible=${entries_edit_save_popup_visible} bands=${entries_edit_save_bands:-0} top_width=${entries_edit_save_top_w:-0} order=${entries_edit_save_order} history=${entries_edit_save_history:-none} contents=${entries_edit_save_contents:-none}"
+        echo "entries_shortcut_clipboard_edit_save_popup_visible=${entries_edit_save_popup_visible} bands=${entries_edit_save_bands:-0} top_width=${entries_edit_save_top_w:-0} text_ink=${entries_edit_save_text_ink:-0} order=${entries_edit_save_order} history=${entries_edit_save_history:-none} contents=${entries_edit_save_contents:-none}"
 
         # EditPage row 1 again: append ' nope' and click Cancel -> list restored, no change.
         xdotool mousemove "$entries_tool_text_x" "$entries_tool_row1_y" 2>>"$XDOTOOL_LOG" || true
@@ -2696,6 +2752,7 @@ if wait_new_window "$entries_popup_baseline" 6 200; then
         entries_edit_cancel_popup_visible=no
         case " $(plasmashell_windows) " in *" $entries_popup_win "*) entries_edit_cancel_popup_visible=yes ;; esac
         read -r entries_edit_cancel_bands _ <<<"$(clipboard_list_bands "$CLIPBOARD_EDIT_CANCELLED" "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h")"
+        entries_edit_cancel_text_ink=$(clipboard_selected_row_ink "$CLIPBOARD_EDIT_CANCELLED" "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h")
         entries_edit_cancel_history=$(gdbus call --session --dest org.kde.klipper --object-path /klipper \
             --method org.kde.klipper.klipper.getClipboardHistoryMenu 2>/dev/null || true)
         entries_edit_cancel_clean=no
@@ -2704,7 +2761,116 @@ if wait_new_window "$entries_popup_baseline" 6 200; then
               "$entries_edit_cancel_history" != *"nope"* ]]; then
             entries_edit_cancel_clean=yes
         fi
-        echo "entries_shortcut_clipboard_edit_cancel_popup_visible=${entries_edit_cancel_popup_visible} buttons_pixels=${entries_edit_cancel_buttons_pixels:-0} bands=${entries_edit_cancel_bands:-0} clean=${entries_edit_cancel_clean}"
+        echo "entries_shortcut_clipboard_edit_cancel_popup_visible=${entries_edit_cancel_popup_visible} buttons_pixels=${entries_edit_cancel_buttons_pixels:-0} bands=${entries_edit_cancel_bands:-0} text_ink=${entries_edit_cancel_text_ink:-0} clean=${entries_edit_cancel_clean}"
+
+        # EditPage empty guard: clearing row 1 and clicking Save (or pressing
+        # Return) must keep the EditPage open, leave the two real history
+        # entries in place, and never write an empty/whitespace-only row or
+        # clear the clipboard. Escape then returns to the list with its text
+        # visible on the selected row.
+        entries_edit_empty_history_before=$(gdbus call --session --dest org.kde.klipper --object-path /klipper \
+            --method org.kde.klipper.klipper.getClipboardHistoryMenu 2>/dev/null || true)
+        entries_edit_empty_contents_before=$(gdbus call --session --dest org.kde.klipper --object-path /klipper \
+            --method org.kde.klipper.klipper.getClipboardContents 2>/dev/null || true)
+        xdotool mousemove "$entries_tool_text_x" "$entries_tool_row1_y" 2>>"$XDOTOOL_LOG" || true
+        sleep 0.8
+        xdotool mousemove "$entries_tool_edit_x" "$entries_tool_row1_y" click 1 2>>"$XDOTOOL_LOG" || true
+        sleep 1.2
+        xdotool key --clearmodifiers ctrl+a 2>>"$XDOTOOL_LOG" || true
+        sleep 0.2
+        xdotool key --clearmodifiers BackSpace 2>>"$XDOTOOL_LOG" || true
+        sleep 0.6
+        xdotool mousemove 100 100 2>>"$XDOTOOL_LOG" || true
+        sleep 0.4
+        import -window root "$CLIPBOARD_EDIT_EMPTY_SHOT" 2>>/tmp/xinm-import.log || true
+        crop_region "$CLIPBOARD_EDIT_EMPTY_SHOT" "$CLIPBOARD_EDIT_EMPTY_CROP" \
+            "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h"
+        xdotool mousemove "$entries_edit_save_x" "$entries_edit_save_y" click 1 2>>"$XDOTOOL_LOG" || true
+        sleep 1.2
+        import -window root "$CLIPBOARD_EDIT_EMPTY_SAVED" 2>>/tmp/xinm-import.log || true
+        entries_edit_empty_save_popup_visible=no
+        case " $(plasmashell_windows) " in *" $entries_popup_win "*) entries_edit_empty_save_popup_visible=yes ;; esac
+        entries_edit_empty_save_buttons_pixels=$(diff_region "$CLIPBOARD_APPLET_SHOT" "$CLIPBOARD_EDIT_EMPTY_SAVED" \
+            "$(( entries_popup_x + entries_popup_w * 280 / 444 ))" \
+            "$(( entries_popup_y + entries_popup_h * 388 / 444 ))" \
+            "$(( entries_popup_w * 164 / 444 ))" \
+            "$(( entries_popup_h * 56 / 444 ))")
+        entries_edit_empty_save_history=$(gdbus call --session --dest org.kde.klipper --object-path /klipper \
+            --method org.kde.klipper.klipper.getClipboardHistoryMenu 2>/dev/null || true)
+        entries_edit_empty_save_contents=$(gdbus call --session --dest org.kde.klipper --object-path /klipper \
+            --method org.kde.klipper.klipper.getClipboardContents 2>/dev/null || true)
+        entries_edit_empty_save_clean=no
+        if [[ "$entries_edit_empty_save_history" == "$entries_edit_empty_history_before" && \
+              "$entries_edit_empty_save_contents" == "$entries_edit_empty_contents_before" && \
+              "$entries_edit_empty_save_history" != *"''"* ]]; then
+            entries_edit_empty_save_clean=yes
+        fi
+        echo "entries_shortcut_clipboard_edit_empty_save popup_visible=${entries_edit_empty_save_popup_visible} buttons_pixels=${entries_edit_empty_save_buttons_pixels:-0} clean=${entries_edit_empty_save_clean} history=${entries_edit_empty_save_history:-none}"
+        xdotool mousemove 100 100 2>>"$XDOTOOL_LOG" || true
+        sleep 0.3
+        xdotool key --clearmodifiers Return 2>>"$XDOTOOL_LOG" || true
+        sleep 1.2
+        import -window root "$CLIPBOARD_EDIT_EMPTY_RETURN" 2>>/tmp/xinm-import.log || true
+        entries_edit_empty_return_popup_visible=no
+        case " $(plasmashell_windows) " in *" $entries_popup_win "*) entries_edit_empty_return_popup_visible=yes ;; esac
+        entries_edit_empty_return_buttons_pixels=$(diff_region "$CLIPBOARD_APPLET_SHOT" "$CLIPBOARD_EDIT_EMPTY_RETURN" \
+            "$(( entries_popup_x + entries_popup_w * 280 / 444 ))" \
+            "$(( entries_popup_y + entries_popup_h * 388 / 444 ))" \
+            "$(( entries_popup_w * 164 / 444 ))" \
+            "$(( entries_popup_h * 56 / 444 ))")
+        entries_edit_empty_return_history=$(gdbus call --session --dest org.kde.klipper --object-path /klipper \
+            --method org.kde.klipper.klipper.getClipboardHistoryMenu 2>/dev/null || true)
+        entries_edit_empty_return_contents=$(gdbus call --session --dest org.kde.klipper --object-path /klipper \
+            --method org.kde.klipper.klipper.getClipboardContents 2>/dev/null || true)
+        entries_edit_empty_return_clean=no
+        if [[ "$entries_edit_empty_return_history" == "$entries_edit_empty_history_before" && \
+              "$entries_edit_empty_return_contents" == "$entries_edit_empty_contents_before" && \
+              "$entries_edit_empty_return_history" != *"''"* ]]; then
+            entries_edit_empty_return_clean=yes
+        fi
+        # Whitespace-only drafts are blank rows too: type spaces and click Save.
+        xdotool type --delay 50 '   ' 2>>"$XDOTOOL_LOG" || true
+        sleep 0.4
+        xdotool mousemove "$entries_edit_save_x" "$entries_edit_save_y" click 1 2>>"$XDOTOOL_LOG" || true
+        sleep 1.2
+        import -window root "$CLIPBOARD_EDIT_EMPTY_WS" 2>>/tmp/xinm-import.log || true
+        entries_edit_empty_ws_save_popup_visible=no
+        case " $(plasmashell_windows) " in *" $entries_popup_win "*) entries_edit_empty_ws_save_popup_visible=yes ;; esac
+        entries_edit_empty_ws_save_buttons_pixels=$(diff_region "$CLIPBOARD_APPLET_SHOT" "$CLIPBOARD_EDIT_EMPTY_WS" \
+            "$(( entries_popup_x + entries_popup_w * 280 / 444 ))" \
+            "$(( entries_popup_y + entries_popup_h * 388 / 444 ))" \
+            "$(( entries_popup_w * 164 / 444 ))" \
+            "$(( entries_popup_h * 56 / 444 ))")
+        entries_edit_empty_ws_save_history=$(gdbus call --session --dest org.kde.klipper --object-path /klipper \
+            --method org.kde.klipper.klipper.getClipboardHistoryMenu 2>/dev/null || true)
+        entries_edit_empty_ws_save_contents=$(gdbus call --session --dest org.kde.klipper --object-path /klipper \
+            --method org.kde.klipper.klipper.getClipboardContents 2>/dev/null || true)
+        entries_edit_empty_ws_save_clean=no
+        if [[ "$entries_edit_empty_ws_save_history" == "$entries_edit_empty_history_before" && \
+              "$entries_edit_empty_ws_save_contents" == "$entries_edit_empty_contents_before" && \
+              "$entries_edit_empty_ws_save_history" != *"''"* ]]; then
+            entries_edit_empty_ws_save_clean=yes
+        fi
+        echo "entries_shortcut_clipboard_edit_empty_ws_save popup_visible=${entries_edit_empty_ws_save_popup_visible} buttons_pixels=${entries_edit_empty_ws_save_buttons_pixels:-0} clean=${entries_edit_empty_ws_save_clean} history=${entries_edit_empty_ws_save_history:-none}"
+        xdotool mousemove 100 100 2>>"$XDOTOOL_LOG" || true
+        sleep 0.3
+        xdotool key --clearmodifiers Escape 2>>"$XDOTOOL_LOG" || true
+        sleep 1.2
+        import -window root "$CLIPBOARD_EDIT_EMPTY_ESCAPED" 2>>/tmp/xinm-import.log || true
+        entries_edit_empty_escape_popup_visible=no
+        case " $(plasmashell_windows) " in *" $entries_popup_win "*) entries_edit_empty_escape_popup_visible=yes ;; esac
+        read -r entries_edit_empty_escape_bands _ <<<"$(clipboard_list_bands "$CLIPBOARD_EDIT_EMPTY_ESCAPED" "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h")"
+        entries_edit_empty_escape_history=$(gdbus call --session --dest org.kde.klipper --object-path /klipper \
+            --method org.kde.klipper.klipper.getClipboardHistoryMenu 2>/dev/null || true)
+        entries_edit_empty_escape_contents=$(gdbus call --session --dest org.kde.klipper --object-path /klipper \
+            --method org.kde.klipper.klipper.getClipboardContents 2>/dev/null || true)
+        entries_edit_empty_escape_clean=no
+        if [[ "$entries_edit_empty_escape_history" == "$entries_edit_empty_history_before" && \
+              "$entries_edit_empty_escape_contents" == "$entries_edit_empty_contents_before" && \
+              "$entries_edit_empty_escape_history" != *"''"* ]]; then
+            entries_edit_empty_escape_clean=yes
+        fi
+        echo "entries_shortcut_clipboard_edit_empty_escape popup_visible=${entries_edit_empty_escape_popup_visible} bands=${entries_edit_empty_escape_bands:-0} clean=${entries_edit_empty_escape_clean} history=${entries_edit_empty_escape_history:-none} contents=${entries_edit_empty_escape_contents:-none}"
 
         # Click the second row text: it copies that entry to the clipboard and moves it to the top.
         xdotool mousemove "$entries_row_click_x" "$entries_row_click_y" 2>>"$XDOTOOL_LOG" || true
@@ -5409,6 +5575,7 @@ fi
 [ "${entries_edit_save_popup_visible:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-edit-save-closed-popup"
 [ "${entries_edit_save_bands:-0}" -lt 2 ] && fail="$fail entries-shortcut-clipboard-edit-save-list-not-restored"
 [ "${entries_edit_save_order:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-edit-save-not-persisted"
+[ "${entries_edit_save_text_ink:-0}" -lt 700 ] && fail="$fail entries-shortcut-clipboard-edit-save-row-text-hidden"
 case "${entries_edit_save_contents:-}" in
     *"$entries_expected_edited"*) ;;
     *) fail="$fail entries-shortcut-clipboard-edit-save-not-copied" ;;
@@ -5417,6 +5584,19 @@ esac
 [ "${entries_edit_cancel_buttons_pixels:-0}" -lt 500 ] && fail="$fail entries-shortcut-clipboard-edit-cancel-not-opened"
 [ "${entries_edit_cancel_bands:-0}" -lt 2 ] && fail="$fail entries-shortcut-clipboard-edit-cancel-not-returned"
 [ "${entries_edit_cancel_clean:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-edit-cancel-changed-history"
+[ "${entries_edit_cancel_text_ink:-0}" -lt 700 ] && fail="$fail entries-shortcut-clipboard-edit-cancel-row-text-hidden"
+[ "${entries_edit_empty_save_popup_visible:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-edit-empty-save-closed-popup"
+[ "${entries_edit_empty_save_buttons_pixels:-0}" -lt 500 ] && fail="$fail entries-shortcut-clipboard-edit-empty-save-left-edit-page"
+[ "${entries_edit_empty_save_clean:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-edit-empty-save-changed-history"
+[ "${entries_edit_empty_return_popup_visible:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-edit-empty-return-closed-popup"
+[ "${entries_edit_empty_return_buttons_pixels:-0}" -lt 500 ] && fail="$fail entries-shortcut-clipboard-edit-empty-return-left-edit-page"
+[ "${entries_edit_empty_return_clean:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-edit-empty-return-changed-history"
+[ "${entries_edit_empty_ws_save_popup_visible:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-edit-empty-ws-closed-popup"
+[ "${entries_edit_empty_ws_save_buttons_pixels:-0}" -lt 500 ] && fail="$fail entries-shortcut-clipboard-edit-empty-ws-left-edit-page"
+[ "${entries_edit_empty_ws_save_clean:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-edit-empty-ws-changed-history"
+[ "${entries_edit_empty_escape_popup_visible:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-edit-empty-escape-closed-popup"
+[ "${entries_edit_empty_escape_bands:-0}" -lt 2 ] && fail="$fail entries-shortcut-clipboard-edit-empty-escape-not-returned"
+[ "${entries_edit_empty_escape_clean:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-edit-empty-escape-changed-history"
 [ "${entries_row_click_order:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-row-click-not-copied"
 [ -z "${entries_row_click_popup_win:-}" ] && fail="$fail entries-shortcut-clipboard-row-click-popup-not-reopened"
 [ "${entries_row_click_bands:-0}" -lt 2 ] && fail="$fail entries-shortcut-clipboard-reordered-rows-missing"

@@ -284,6 +284,26 @@ Host bring-up, all under `host-build/` and **not** committed:
   strings now say "barcode" instead of "QR code" for the six supported types
   (`patches/plasma-workspace-xinm-barcode-wording.patch`,
   `patches/plasma-workspace-xinm-clipboard-clear-cancel-filter.patch`).
+  Clearing a Clipboard entry in the Edit page and saving used to write an
+  empty string into the history, leaving a blank selectable row and clearing
+  the clipboard contents. `EditPage.qml` now exposes a trimmed `hasText`
+  guard (whitespace-only drafts count as empty too), disables Save and makes
+  `saveAndExit()` return early; `HistoryModel::setData()` independently
+  rejects empty or whitespace-only text as a second line of defence. The test
+  opens row 1's Edit page, selects all and deletes the draft, clicks Save and
+  presses Return (both keep the Edit page open with history and clipboard
+  contents unchanged), types three spaces and clicks Save again, then presses
+  Escape and verifies the two real rows and the clipboard are still intact.
+  The selected/current Clipboard row also used to hide its label behind an
+  `OpacityMask`, which rendered nothing under the software scene graph, so
+  hovering a row or returning from Edit/Save showed the highlight and tool
+  buttons with no text. `ClipboardItemDelegate.qml` keeps the label visible
+  and reserves horizontal space for the inline tool buttons instead; the test
+  measures glyph ink in the left half of the selected row (`text_ink=998`
+  versus 474 for the old blank highlight) and saves
+  `plasma-tray-clipboard-edit-empty{,-crop}.png` plus the updated
+  `plasma-tray-clipboard-edit-saved{,-crop}.png`
+  (`patches/plasma-workspace-xinm-clipboard-edit-empty.patch`).
   `PlasmoidPopupsContainer.qml`'s heading/footer merge bindings now null-guard
   `activeApplet.fullRepresentationItem.header/footer`; closing the new pushed
   pages exposed `TypeError: Cannot read property 'visible' of null` in the

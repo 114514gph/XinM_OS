@@ -1,0 +1,133 @@
+--- a/klipper/declarative/qml/ClipboardItemDelegate.qml
++++ b/klipper/declarative/qml/ClipboardItemDelegate.qml
+@@ -10,7 +10,6 @@
+ import QtQuick
+ import QtQuick.Controls as QQC
+ import QtQuick.Layouts 1.1
+-import Qt5Compat.GraphicalEffects
+ 
+ import org.kde.plasma.components 3.0 as PlasmaComponents
+ import org.kde.kirigami 2.20 as Kirigami
+@@ -34,7 +33,6 @@
+     property alias mainItem: label.contentItem
+ 
+     property int maximumNumberOfPreviews: Math.floor(width / (Kirigami.Units.gridUnit * 4 + Kirigami.Units.smallSpacing))
+-    readonly property real gradientThreshold: (label.width - toolButtonsLoader.width) / label.width
+     // Consider tall to be > about 1.5x the default height for purposes of top-aligning
+     // the buttons to preserve Fitts' Law when deleting multiple items in a row,
+     // or else the top-alignment doesn't look deliberate enough and people will think
+@@ -76,11 +74,6 @@
+     Keys.onDeletePressed: menuItem.remove()
+     KeyNavigation.right: toolButtonsLoader.active ? toolButtonsLoader.item.defaultButton : toolButtonsLoader
+ 
+-    ListView.onIsCurrentItemChanged: {
+-        if (ListView.isCurrentItem) {
+-            labelMask.source = label // calculate on demand
+-        }
+-    }
+     ListView.onPooled: if (expandButtonLoader.active) {
+         expandButtonLoader.item.checked = false;
+     }
+@@ -103,51 +96,18 @@
+         target: null
+     }
+ 
+-    // this stuff here is used so we can fade out the text behind the tool buttons
+-    Item {
+-        id: labelMaskSource
+-        anchors.fill: label
+-        visible: false
+-
+-        Rectangle {
+-            anchors.centerIn: parent
+-            rotation: LayoutMirroring.enabled ? 90 : -90 // you cannot even rotate gradients without Qt5Compat.GraphicalEffects
+-            width: parent.height
+-            height: parent.width
+-
+-            gradient: Gradient {
+-                GradientStop { position: 0.0; color: "white" }
+-                GradientStop { position: gradientThreshold - 0.25; color: "white"}
+-                GradientStop { position: gradientThreshold; color: "transparent"}
+-                GradientStop { position: 1; color: "transparent"}
+-            }
+-        }
+-    }
+-
+-    OpacityMask {
+-        id: labelMask
+-        anchors.fill: label
+-        cached: true
+-        maskSource: labelMaskSource
+-        visible: !!source && menuItem.ListView.isCurrentItem
+-
+-        TapHandler {
+-            enabled: !toolButtonsLoader.item?.hovered // https://bugreports.qt.io/browse/QTBUG-108821
+-            onTapped: {
+-                menuItem.clicked() // https://bugreports.qt.io/browse/QTBUG-63395
+-            }
+-        }
+-    }
+-
++    // XinM: keep the label visible for the current item too. Qt5Compat's
++    // OpacityMask rendered nothing once the source label was hidden, so hovering
++    // a row or returning from EditPage made its text disappear. Reserve room for
++    // the inline tool buttons instead and elide the label normally.
+     QQC.Control {
+         id: label
+         height: implicitHeight
+-        visible: !menuItem.ListView.isCurrentItem
+         anchors {
+             left: parent.left
+             leftMargin: Math.ceil(Kirigami.Units.gridUnit / 2) - menuItem.listMargins.left
+             right: parent.right
+-            rightMargin: expandButtonLoader.implicitWidth + expandButtonLoader.anchors.rightMargin
++            rightMargin: expandButtonLoader.implicitWidth + expandButtonLoader.anchors.rightMargin + ((toolButtonsLoader.active && !menuItem.shouldUseOverflowButton) ? toolButtonsLoader.width + Kirigami.Units.smallSpacing : 0)
+             verticalCenter: parent.verticalCenter
+         }
+         states: [
+--- a/klipper/declarative/qml/EditPage.qml
++++ b/klipper/declarative/qml/EditPage.qml
+@@ -23,12 +23,22 @@
+     required property Private.HistoryModel historyModel
+     required property var modelData
+     property alias text: textArea.text
++    // Treat whitespace-only drafts as empty too: they would otherwise become
++    // a visually blank history row, just like an empty string.
++    readonly property bool hasText: textArea.text.trim().length > 0
+ 
+     property Item header: null
+ 
+     Keys.onEscapePressed: T.StackView.view.popCurrentItem()
+ 
+     function saveAndExit() {
++        // Saving an empty or whitespace-only string used to turn the entry into
++        // a blank history row (the history model only rejects an unchanged
++        // value). Keep the page open and let the user enter text, cancel or
++        // remove the row.
++        if (!editPage.hasText) {
++            return;
++        }
+         modelData.display = text;
+         historyModel.moveToTop(modelData.uuid);
+         T.StackView.view.popCurrentItem();
+@@ -79,6 +89,7 @@
+         PlasmaComponents3.Button {
+             text: i18ndc("klipper", "@action:button", "Save")
+             icon.name: "document-save"
++            enabled: editPage.hasText
+             KeyNavigation.up: textArea
+             KeyNavigation.right: cancelButton
+             onClicked: editPage.saveAndExit()
+--- a/klipper/historymodel.cpp
++++ b/klipper/historymodel.cpp
+@@ -309,7 +309,9 @@
+             return false;
+         }
+         QString text = value.toString();
+-        if (text == item->text()) {
++        // Klipper never records an empty clipboard entry, and whitespace-only
++        // text would render as a blank row too. Reject both while editing.
++        if (text.trimmed().isEmpty() || text == item->text()) {
+             return false;
+         }
+         QStringList mimetypes{u"text/plain"_s, u"text/plain;charset=utf-8"_s};
