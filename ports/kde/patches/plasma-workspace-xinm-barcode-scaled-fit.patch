@@ -1,0 +1,19 @@
+--- a/klipper/declarative/qml/BarcodePage.qml
++++ b/klipper/declarative/qml/BarcodePage.qml
+@@ -24,8 +24,14 @@
+     required property T.StackView stack
+     required property string barcodeType
+ 
+-    readonly property bool valid: barcodeItem.implicitWidth > 0 && barcodeItem.implicitHeight > 0
+-    readonly property bool fit: barcodeItem.implicitWidth <= barcodeItem.width && barcodeItem.implicitHeight <= barcodeItem.height
++    // Prison reports two sizes: minimumWidth/Height (the unscaled module
++    // matrix; toImage() refuses anything smaller) and implicitWidth/Height
++    // (the 2x/4x preferred size). Requiring the preferred size made ordinary
++    // 1D codes such as Code 128 / Code 39 with a 20+ character clipboard text
++    // show the "not enough space" placeholder even though they fit at 1x,
++    // because Barcode::toImage() only scales by integer factors >= 1.
++    readonly property bool valid: barcodeItem.minimumWidth > 0 && barcodeItem.minimumHeight > 0
++    readonly property bool fit: barcodeItem.minimumWidth <= barcodeItem.width && barcodeItem.minimumHeight <= barcodeItem.height
+     property alias text: barcodeItem.content
+ 
+     readonly property var barcodeMap: [

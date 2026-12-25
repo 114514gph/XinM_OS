@@ -254,6 +254,18 @@ Host bring-up, all under `host-build/` and **not** committed:
   Data Matrix rendering (QR vs Data Matrix pixel diff), persistence across
   reopen, menu-Escape return, switching back to QR, EditPage append + Escape
   discard, Save, Cancel, row-click copy/reorder and per-row remove.
+  `BarcodePage`'s `valid` and `fit` checks now compare against Prison's
+  `minimumWidth`/`minimumHeight` (the unscaled module matrix that
+  `Barcode::toImage()` requires) instead of `implicitWidth`/`implicitHeight`
+  (the 2x/4x preferred bitmap size). Requiring the preferred size made
+  Code 128 and Code 39 on ordinary 20+ character clipboard text show
+  "There is not enough space to display the QR code" even though the
+  barcode fits at 1x; the test now switches the 32-character r24 row to
+  Aztec and Code 128, the 25-character r23 row to Code 39, restores QR
+  pixel-identically, and proves Code 93 on a fresh short `XINM28` entry
+  (Code 93's shift-expanded ASCII makes the long marker legitimately too
+  wide at 1x, so that boundary stays a placeholder)
+  (`patches/plasma-workspace-xinm-barcode-scaled-fit.patch`).
   `PlasmoidPopupsContainer.qml`'s heading/footer merge bindings now null-guard
   `activeApplet.fullRepresentationItem.header/footer`; closing the new pushed
   pages exposed `TypeError: Cannot read property 'visible' of null` in the
