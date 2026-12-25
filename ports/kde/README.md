@@ -266,6 +266,24 @@ Host bring-up, all under `host-build/` and **not** committed:
   (Code 93's shift-expanded ASCII makes the long marker legitimately too
   wide at 1x, so that boundary stays a placeholder)
   (`patches/plasma-workspace-xinm-barcode-scaled-fit.patch`).
+  Cancelling Clear History now preserves a live search filter:
+  `ClipboardMenu.qml`'s header button ran `filter.clear()` unconditionally
+  after the blocking `KMessageBox`, so Cancel wiped the typed search even
+  though history was kept; it now clears the filter only when
+  `clipboardMenu.model.count === 0` (Delete confirmed). `main.qml`'s
+  `action_clearHistory` and contextual Clear History use the same count
+  guard, and `clearSearchField()` tolerates a lazily-created
+  `fullRepresentationItem`. `scripts/build-clipboard-applet.sh` now also
+  installs the edited plasmoid `main.qml` and `cmp`-checks it, so a rebuilt
+  `libklipperplugin.so` cannot run against a stale shell QML. The test types
+  `r23` before opening the Clear Clipboard History dialog, cancels, reopens
+  the popup with Ctrl+Alt+K (the modal hides the tray popup in this session),
+  and asserts the SearchField clear-X ink count is still 218 (screenshot
+  `plasma-tray-clipboard-clear-filter-cancel{,-crop}.png`); Delete then still
+  clears history and the filter. `BarcodePage`'s tooltip and placeholder
+  strings now say "barcode" instead of "QR code" for the six supported types
+  (`patches/plasma-workspace-xinm-barcode-wording.patch`,
+  `patches/plasma-workspace-xinm-clipboard-clear-cancel-filter.patch`).
   `PlasmoidPopupsContainer.qml`'s heading/footer merge bindings now null-guard
   `activeApplet.fullRepresentationItem.header/footer`; closing the new pushed
   pages exposed `TypeError: Cannot read property 'visible' of null` in the

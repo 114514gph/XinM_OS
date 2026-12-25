@@ -52,6 +52,17 @@ ln -sfn libklipper.so.6.2.91 "$PREFIX/lib/x86_64-linux-gnu/libklipper.so.6"
 ln -sfn libklipper.so.6 "$PREFIX/lib/x86_64-linux-gnu/libklipper.so"
 cmake -DCMAKE_INSTALL_PREFIX="$PREFIX" -P "$BUILD/klipper/declarative/cmake_install.cmake"
 
+# The plasmoid shell (fullRepresentation, contextual Clear History action and
+# its search-field cleanup) lives outside the private QML module. Install the
+# edited source alongside the plugin so a rebuilt libklipperplugin.so can
+# never run against a stale main.qml.
+CLIPBOARD_APPLET_DIR="$PREFIX/share/plasma/plasmoids/org.kde.plasma.clipboard/contents/ui"
+install -Dm644 "$ROOT/third_party/plasma-workspace/applets/clipboard/contents/ui/main.qml" "$CLIPBOARD_APPLET_DIR/main.qml"
+cmp -s "$ROOT/third_party/plasma-workspace/applets/clipboard/contents/ui/main.qml" "$CLIPBOARD_APPLET_DIR/main.qml" || {
+    echo "clipboard applet main.qml was not installed intact" >&2
+    exit 1
+}
+
 MODULE_DIR="$PREFIX/lib/x86_64-linux-gnu/qml/org/kde/plasma/private/clipboard"
 test -f "$MODULE_DIR/libklipperplugin.so"
 test -f "$MODULE_DIR/qmldir"

@@ -212,6 +212,17 @@
 #      sequences, the 25-char marker exceeds its minimum width; a fresh short
 #      "XINM28" entry then proves Code 93 renders and persists too before
 #      history is cleared.
+#  30. Clear History cancel keeps the live search filter: with "r23" typed in
+#      the search field, clicking Clear History and then Cancel must leave
+#      the search text and its clear-X icon untouched (the old onClicked
+#      cleared filter.text unconditionally after the blocking dialog, hiding
+#      the filter even though history was kept). The modal dialog hides the
+#      tray popup in this session, so the test reopens it with Ctrl+Alt+K and
+#      compares the SearchField clear-X bright-pixel count before the dialog
+#      (~218) and after reopening; the screenshot shows the still-filtered
+#      popup. The same count-guarded cleanup is applied to main.qml's
+#      action_clearHistory / contextual Clear History; clearSearchField also
+#      tolerates a not-yet-created full representation.
 #
 # usage: tray-settings-dialog-test.sh SHOT_DIR [SCREENSHOT]
 set -uo pipefail
@@ -292,6 +303,9 @@ CLIPBOARD_EDIT_CANCELLED=/tmp/xinm-tray-clipboard-edit-cancelled.png
 CLIPBOARD_EDIT_CANCEL_DRAFT=/tmp/xinm-tray-clipboard-edit-cancel-draft.png
 CLIPBOARD_CLEAR_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-clear-confirm.png"
 CLIPBOARD_CLEAR_CROP="$SHOT_DIR/xinm-plasma-tray-clipboard-clear-confirm-crop.png"
+CLIPBOARD_CLEAR_FILTER_BEFORE=/tmp/xinm-tray-clipboard-clear-filter-before.png
+CLIPBOARD_CLEAR_FILTER_CANCEL_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-clear-filter-cancel.png"
+CLIPBOARD_CLEAR_FILTER_CANCEL_CROP="$SHOT_DIR/xinm-plasma-tray-clipboard-clear-filter-cancel-crop.png"
 CLIPBOARD_FILTER_CLEARED=/tmp/xinm-tray-clipboard-filter-cleared.png
 CLIPBOARD_CLEAR_CANCELED=/tmp/xinm-tray-clipboard-clear-canceled.png
 CLIPBOARD_CLEAR_DONE=/tmp/xinm-tray-clipboard-clear-done.png
@@ -738,6 +752,31 @@ for py in range(y0, y1):
             pixels += 1
             cols.add(px)
 print(pixels, len(cols))
+PY
+}
+
+# Count bright pixels of the SearchField clear-X icon, which is hidden when
+# filter.text is empty (x 404..435, y 40..71 in the 444x444 popup). With an
+# active filter the icon plus border paints ~220 bright pixels; a cleared
+# field keeps only the ~64 px border. Prints the bright pixel count.
+clipboard_search_clear_x_ink() {
+    python3 - "$1" "$2" "$3" "$4" "$5" <<'PY'
+import sys
+from PIL import Image
+
+img = Image.open(sys.argv[1]).convert("RGB")
+x, y, w, h = (int(v) for v in sys.argv[2:6])
+x0 = x + w * 404 // 444
+x1 = x + w * 436 // 444
+y0 = y + h * 40 // 444
+y1 = y + h * 72 // 444
+pixels = 0
+for py in range(y0, y1):
+    for px in range(x0, x1):
+        r, g, b = img.getpixel((px, py))
+        if r + g + b > 300:
+            pixels += 1
+print(pixels)
 PY
 }
 
@@ -2760,6 +2799,28 @@ if wait_new_window "$entries_popup_baseline" 6 200; then
         entries_clear_cancel_close_ms=""
         entries_clear_cancel_kept=no
         entries_clear_cancel_popup_visible=no
+        entries_clear_filter_search_x=$(( entries_popup_x + entries_popup_w * 200 / 444 ))
+        entries_clear_filter_search_y=$(( entries_popup_y + entries_popup_h * 56 / 444 ))
+        entries_clear_filter_bands_before=0
+        entries_clear_filter_ink_before=0
+        entries_clear_filter_ink_after=0
+        entries_clear_filter_kept=no
+        # Type a filter before opening the confirmation dialog: cancelling
+        # Clear History must leave the typed text and the clear-X icon intact
+        # (the old onClicked ran filter.clear() unconditionally after the
+        # blocking KMessageBox returned, wiping a live search on Cancel).
+        xdotool windowfocus "$entries_popup_win" 2>>"$XDOTOOL_LOG" || true
+        sleep 0.3
+        xdotool mousemove "$entries_clear_filter_search_x" "$entries_clear_filter_search_y" click 1 2>>"$XDOTOOL_LOG" || true
+        sleep 0.4
+        xdotool type --delay 60 'r23' 2>>"$XDOTOOL_LOG" || true
+        sleep 0.8
+        xdotool mousemove 100 100 2>>"$XDOTOOL_LOG" || true
+        sleep 0.4
+        import -window root "$CLIPBOARD_CLEAR_FILTER_BEFORE" 2>>/tmp/xinm-import.log || true
+        read -r entries_clear_filter_bands_before _ <<<"$(clipboard_list_bands "$CLIPBOARD_CLEAR_FILTER_BEFORE" "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h")"
+        entries_clear_filter_ink_before=$(clipboard_search_clear_x_ink "$CLIPBOARD_CLEAR_FILTER_BEFORE" "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h")
+        echo "entries_shortcut_clipboard_clear_filter_ink_before=${entries_clear_filter_ink_before:-0} bands_before=${entries_clear_filter_bands_before:-0}"
         entries_clear_wins_before=$(plasmashell_windows)
         xdotool mousemove "$entries_clear_action_x" "$entries_clear_action_y" click 1 2>>"$XDOTOOL_LOG" || true
         if wait_new_window "$entries_clear_wins_before" 8 80; then
@@ -2823,6 +2884,25 @@ if wait_new_window "$entries_popup_baseline" 6 200; then
                 ;;
         esac
         echo "entries_shortcut_clipboard_clear2_popup=${entries_clear2_geom:-none} reopened=$entries_clear2_reopened"
+        # The modal KMessageBox takes focus from the tray popup and Plasma
+        # hides the popup while it is open; once Cancel closes the dialog the
+        # popup is reopened above (shortcut) with the same ClipboardMenu. The
+        # filter guard must survive that round trip: the reopened 444x444
+        # popup still shows "r23" and its clear-X icon (checked before the
+        # second Clear History click, which confirms Delete and empties the
+        # history).
+        if [ -n "$entries_clear2_popup_win" ]; then
+            xdotool mousemove 100 100 2>>"$XDOTOOL_LOG" || true
+            sleep 0.5
+            import -window root "$CLIPBOARD_CLEAR_FILTER_CANCEL_SHOT" 2>>/tmp/xinm-import.log || true
+            crop_region "$CLIPBOARD_CLEAR_FILTER_CANCEL_SHOT" "$CLIPBOARD_CLEAR_FILTER_CANCEL_CROP" \
+                "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h"
+            entries_clear_filter_ink_after=$(clipboard_search_clear_x_ink "$CLIPBOARD_CLEAR_FILTER_CANCEL_SHOT" "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h")
+            if [ "${entries_clear_filter_ink_before:-0}" -ge 150 ] && [ "${entries_clear_filter_ink_after:-0}" -ge 150 ]; then
+                entries_clear_filter_kept=yes
+            fi
+        fi
+        echo "entries_shortcut_clipboard_clear_filter_ink_after=${entries_clear_filter_ink_after:-0} kept=${entries_clear_filter_kept}"
         entries_clear_confirmed=no
         entries_clear_dialog2_win=""
         entries_clear_dialog2_geometry=none
@@ -5349,6 +5429,10 @@ esac
 [ "${entries_clear_cancel_x:-0}" -le 0 ] && fail="$fail entries-shortcut-clipboard-clear-dialog-buttons-not-found"
 [ "${entries_clear_cancelled:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-clear-cancel-not-closed"
 [ "${entries_clear_cancel_kept:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-clear-cancel-lost-history"
+[ "${entries_clear_filter_bands_before:-0}" -ne 1 ] && fail="$fail entries-shortcut-clipboard-clear-filter-bands"
+[ "${entries_clear_filter_ink_before:-0}" -lt 150 ] && fail="$fail entries-shortcut-clipboard-clear-filter-baseline-missing"
+[ "${entries_clear_filter_ink_after:-0}" -lt 150 ] && fail="$fail entries-shortcut-clipboard-clear-cancel-dropped-filter"
+[ "${entries_clear_filter_kept:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-clear-cancel-filter-not-kept"
 [ -z "${entries_clear_dialog2_win:-}" ] && fail="$fail entries-shortcut-clipboard-clear-confirm-dialog-not-found"
 [ "${entries_clear2_ok_x:-0}" -le 0 ] && fail="$fail entries-shortcut-clipboard-clear-confirm-buttons-not-found"
 [ "${entries_clear_confirmed:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-clear-confirm-not-cleared"

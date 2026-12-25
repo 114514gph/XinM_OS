@@ -1,0 +1,60 @@
+--- a/klipper/declarative/qml/ClipboardMenu.qml
++++ b/klipper/declarative/qml/ClipboardMenu.qml
+@@ -205,8 +205,14 @@
+                 text: i18nd("klipper", "Clear History")
+ 
+                 onClicked: {
++                    // clearHistory() opens a blocking confirmation dialog.
++                    // Only reset the search filter when the history really
++                    // became empty (Delete confirmed); cancelling the dialog
++                    // must leave the filtered list exactly as it was.
+                     clipboardMenu.model.clearHistory();
+-                    filter.clear();
++                    if (clipboardMenu.model.count === 0) {
++                        filter.clear();
++                    }
+                 }
+ 
+                 PlasmaComponents3.ToolTip {
+--- a/applets/clipboard/contents/ui/main.qml
++++ b/applets/clipboard/contents/ui/main.qml
+@@ -37,7 +37,12 @@
+ 
+     function action_clearHistory() {
+         historyModel.clearHistory();
+-        clearSearchField()
++        // clearHistory() shows a blocking confirmation dialog. Keep an active
++        // search filter when the user cancels, and only touch the filter once
++        // the history is actually empty.
++        if (historyModel.count === 0) {
++            clearSearchField();
++        }
+     }
+ 
+     onIsClipboardEmptyChanged: {
+@@ -53,7 +58,13 @@
+     }
+ 
+     function clearSearchField() {
+-        (fullRepresentationItem.clipboardMenu as Private.ClipboardMenu).filter.clear();
++        // The full representation is created lazily, so an earlier Clear
++        // History invocation (for example from the context menu while the
++        // popup is closed) can reach this with no menu item yet.
++        const menu = fullRepresentationItem?.clipboardMenu;
++        if (menu && menu.filter) {
++            menu.filter.clear();
++        }
+     }
+ 
+     Plasmoid.contextualActions: [
+@@ -64,7 +75,9 @@
+             visible: !main.isClipboardEmpty && !(main.fullRepresentationItem?.clipboardMenu as Private.ClipboardMenu)?.editing
+             onTriggered: {
+                 historyModel.clearHistory();
+-                main.clearSearchField()
++                if (historyModel.count === 0) {
++                    main.clearSearchField();
++                }
+             }
+         }
+     ]
