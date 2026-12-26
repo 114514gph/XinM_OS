@@ -331,6 +331,21 @@ Host bring-up, all under `host-build/` and **not** committed:
   `data/<beta-uuid>/<beta-uuid>` file still contains `beta`, then clears
   history and clipboard, with screenshots
   `plasma-tray-clipboard-edit-merge{,-crop}.png`.
+  The duplicate merge is now one SQLite transaction covering the duplicate
+  `main`/`aux` deletion, the edited row's `UPDATE` and its `aux` re-insert;
+  the model row removal and data-folder operations happen only after that
+  transaction commits. An UPDATE failure therefore rolls back the duplicate
+  deletion instead of losing an existing history entry. `TransactionGuard`'s
+  destructor also returns immediately after `rollback()` rather than calling
+  `commit()` on a rolled-back transaction. The automated test now edits the
+  top row (`beta`) into the lower `alpha` text (covering the
+  `duplicateRow < row` index adjustment and asserting the old beta data
+  folder is removed), then installs a temporary SQLite `BEFORE UPDATE` trigger
+  that aborts the merge's UPDATE: both entries and both data files must
+  survive (`db_count=2`, history `[alpha, beta]`, alpha copied) before the
+  trigger is dropped; screenshots are
+  `plasma-tray-clipboard-edit-merge-reverse{,-crop}.png` and
+  `plasma-tray-clipboard-edit-merge-rollback{,-crop}.png`.
   `PlasmoidPopupsContainer.qml`'s heading/footer merge bindings now null-guard
   `activeApplet.fullRepresentationItem.header/footer`; closing the new pushed
   pages exposed `TypeError: Cannot read property 'visible' of null` in the

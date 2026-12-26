@@ -1,6 +1,14 @@
 --- a/klipper/historymodel.cpp
 +++ b/klipper/historymodel.cpp
-@@ -303,29 +303,66 @@
+@@ -54,6 +54,7 @@
+         if (!committed) {
+             qCWarning(KLIPPER_LOG) << "Transaction failed:" << db->lastError().text();
+             db->rollback();
++            return;
+         }
+         db->commit();
+     }
+@@ -303,29 +304,66 @@
          return false;
      }
  
@@ -36,9 +44,19 @@
 +        // KIO::del on data/<newUuid>/ which would race with (and delete) the
 +        // data folder freshly written for the edited row below. The duplicate's
 +        // data folder is intentionally kept and overwritten by saveToFile().
-+        if (const int duplicateRow = indexOf(newUuid); duplicateRow >= 0 && duplicateRow != row) {
-+            {
-+                TransactionGuard transaction(&m_db);
++        //
++        // The duplicate removal and the UPDATE/aux INSERT share one
++        // transaction. Previously they were two transactions: if UPDATE (for
++        // example an injected or disk-full constraint failure) failed, the
++        // duplicate row had already been committed as deleted while the model
++        // still reported failure, losing an existing history entry. Keep the
++        // model and data folder untouched until the transaction commits.
++        const int duplicateRow = indexOf(newUuid);
++        const bool mergeDuplicate = duplicateRow >= 0 && duplicateRow != row;
++        const QString oldUuid = originalItem->uuid();
+         {
+             TransactionGuard transaction(&m_db);
++            if (mergeDuplicate) {
 +                QSqlQuery mainQuery(m_db);
 +                mainQuery.prepare(u"DELETE FROM main WHERE uuid=?"_s);
 +                mainQuery.addBindValue(newUuid);
@@ -49,16 +67,6 @@
 +                    return false;
 +                }
 +            }
-+            beginRemoveRows(QModelIndex(), duplicateRow, duplicateRow);
-+            m_items.removeAt(duplicateRow);
-+            endRemoveRows();
-+            if (duplicateRow < row) {
-+                --row;
-+            }
-+        }
-+        const QString oldUuid = m_items.at(row)->uuid();
-         {
-             TransactionGuard transaction(&m_db);
              {
                  QSqlQuery query(m_db);
 -                query.prepare(u"UPDATE main SET (uuid, mimetypes, text)=(?, ?, ?) WHERE uuid='%1'"_s.arg(item->uuid()));
@@ -72,11 +80,20 @@
                      return false;
                  }
              }
-@@ -342,11 +379,12 @@
+@@ -342,11 +380,21 @@
              }
          }
  
 -        KIO::del(QUrl::fromLocalFile(m_dbFolder + u"/data/" + item->uuid() + u'/'), KIO::HideProgressInfo);
++        if (mergeDuplicate) {
++            beginRemoveRows(QModelIndex(), duplicateRow, duplicateRow);
++            m_items.removeAt(duplicateRow);
++            endRemoveRows();
++            if (duplicateRow < row) {
++                --row;
++            }
++        }
++
 +        KIO::del(QUrl::fromLocalFile(m_dbFolder + u"/data/" + oldUuid + u'/'), KIO::HideProgressInfo);
          saveToFile(m_dbFolder, text.toUtf8(), newUuid, newUuid); // Must be synchronous so the clipboard can be updated immediately
  
