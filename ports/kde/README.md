@@ -342,10 +342,30 @@ Host bring-up, all under `host-build/` and **not** committed:
   `duplicateRow < row` index adjustment and asserting the old beta data
   folder is removed), then installs a temporary SQLite `BEFORE UPDATE` trigger
   that aborts the merge's UPDATE: both entries and both data files must
-  survive (`db_count=2`, history `[alpha, beta]`, alpha copied) before the
-  trigger is dropped; screenshots are
+  survive (`db_count=2`) before the trigger is dropped; screenshots are
   `plasma-tray-clipboard-edit-merge-reverse{,-crop}.png` and
   `plasma-tray-clipboard-edit-merge-rollback{,-crop}.png`.
+  Saving an edit is now a checked model operation instead of a fire-and-forget
+  QML role write: `DeclarativeHistoryModel.edit(uuid, text)` returns false
+  when `HistoryModel::setData()` rejects or rolls back the edit (unchanged
+  text is treated as an applied save and still moves the row to the top; on
+  success the row with the new text-hash uuid is moved to the top so the
+  clipboard follows). `EditPage.saveAndExit()` only pops the page when
+  `edit()` returns true. On failure it keeps EditPage open, shows a red
+  `Kirigami.Theme.negativeTextColor` label "Could not save changes. Clipboard
+  history was left unchanged." above the Save/Cancel row, returns keyboard
+  focus to the text area at the draft end, and clears the message as soon as
+  the text changes. The rollback test now expects EditPage to stay open with
+  the error label visible (~789 red-dominant pixels), history order
+  `[beta, alpha]` and clipboard `beta` unchanged, and both database rows and
+  data files intact; replacing the draft with `XinM Clipboard r33 retry gamma`
+  and pressing Save again while the trigger is still installed succeeds
+  (`[gamma, beta]`, clipboard gamma, gamma data written, old alpha data folder
+  removed). Re-opening EditPage and saving gamma unchanged still closes the
+  page with zero error pixels and leaves history/clipboard untouched.
+  Screenshots: `plasma-tray-clipboard-edit-merge-rollback{,-crop}.png` (error
+  state) and `plasma-tray-clipboard-edit-merge-retry{,-crop}.png`
+  (`patches/plasma-workspace-xinm-clipboard-save-failure.patch`).
   `PlasmoidPopupsContainer.qml`'s heading/footer merge bindings now null-guard
   `activeApplet.fullRepresentationItem.header/footer`; closing the new pushed
   pages exposed `TypeError: Cannot read property 'visible' of null` in the

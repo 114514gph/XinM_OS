@@ -1,0 +1,114 @@
+diff -ruN a/klipper/declarative/declarativehistorymodel.cpp b/klipper/declarative/declarativehistorymodel.cpp
+--- a/klipper/declarative/declarativehistorymodel.cpp	2026-12-27 02:51:37.248336744 +0800
++++ b/klipper/declarative/declarativehistorymodel.cpp	2026-12-27 02:51:37.258336809 +0800
+@@ -8,6 +8,8 @@
+ #include "historyitem.h"
+ #include "historymodel.h"
+ 
++#include <QCryptographicHash>
++
+ DeclarativeHistoryModel::DeclarativeHistoryModel(QObject *parent)
+     : QIdentityProxyModel(parent)
+     , m_model(HistoryModel::self())
+@@ -29,6 +31,29 @@
+     return m_model->rowCount() == 0 ? QString() : m_model->index(0).data(Qt::DisplayRole).toString();
+ }
+ 
++bool DeclarativeHistoryModel::edit(const QString &uuid, const QString &text)
++{
++    const int row = m_model->indexOf(uuid);
++    if (row < 0) {
++        return false;
++    }
++    if (m_model->m_items.at(row)->text() == text) {
++        // Saving an unchanged entry still moves it to the top and makes it the
++        // clipboard contents; that is an applied save, not a failure.
++        m_model->moveToTop(row);
++        return true;
++    }
++    if (!m_model->setData(m_model->index(row, 0), text, Qt::DisplayRole)) {
++        return false;
++    }
++    // setData() may merge a duplicate above the edited row and rewrites the
++    // entry's uuid to the text hash. Move the resulting entry to the top so
++    // the clipboard follows the edit, just like the old QML save path did.
++    const QString newUuid = QString::fromLatin1(QCryptographicHash::hash(text.toUtf8(), QCryptographicHash::Sha1).toHex());
++    m_model->moveToTop(newUuid);
++    return true;
++}
++
+ void DeclarativeHistoryModel::moveToTop(const QString &uuid)
+ {
+     m_model->moveToTop(uuid);
+diff -ruN a/klipper/declarative/declarativehistorymodel.h b/klipper/declarative/declarativehistorymodel.h
+--- a/klipper/declarative/declarativehistorymodel.h	2026-12-27 02:51:37.246336731 +0800
++++ b/klipper/declarative/declarativehistorymodel.h	2026-12-27 02:51:37.255336790 +0800
+@@ -28,6 +28,10 @@
+ 
+     QString currentText() const;
+ 
++    // Apply text to the entry with uuid and move the edited entry to the top
++    // (which also updates the clipboard). Returns false and leaves the history
++    // and clipboard untouched when the model rejects the edit.
++    Q_INVOKABLE bool edit(const QString &uuid, const QString &text);
+     Q_INVOKABLE void moveToTop(const QString &uuid);
+ 
+     Q_INVOKABLE void remove(const QString &uuid);
+diff -ruN a/klipper/declarative/qml/EditPage.qml b/klipper/declarative/qml/EditPage.qml
+--- a/klipper/declarative/qml/EditPage.qml	2026-12-27 02:51:37.244336718 +0800
++++ b/klipper/declarative/qml/EditPage.qml	2026-12-27 02:51:37.252336770 +0800
+@@ -26,6 +26,7 @@
+     // Treat whitespace-only drafts as empty too: they would otherwise become
+     // a visually blank history row, just like an empty string.
+     readonly property bool hasText: textArea.text.trim().length > 0
++    property string saveError: ""
+ 
+     property Item header: null
+ 
+@@ -39,8 +40,17 @@
+         if (!editPage.hasText) {
+             return;
+         }
+-        modelData.display = text;
+-        historyModel.moveToTop(modelData.uuid);
++        // Do not close the page unless the model really applied the edit. A
++        // rejected or rolled-back update (for example a failed duplicate merge)
++        // used to close EditPage and move the old row to the top, hiding the
++        // failure from the user.
++        if (!editPage.historyModel.edit(editPage.modelData.uuid, editPage.text)) {
++            editPage.saveError = i18ndc("klipper", "@info", "Could not save changes. Clipboard history was left unchanged.");
++            textArea.forceActiveFocus(Qt.ActiveWindowFocusReason);
++            textArea.cursorPosition = textArea.text.length;
++            return;
++        }
++        editPage.saveError = "";
+         T.StackView.view.popCurrentItem();
+         T.StackView.view.initialItem.view.currentIndex = 0;
+     }
+@@ -72,6 +82,7 @@
+ 
+             Accessible.name: i18ndc("klipper", "@info:whatsthis", "Text edit area")
+             KeyNavigation.up: editPage.dialogItem.KeyNavigation.up
++            onTextChanged: editPage.saveError = ""
+             Keys.onPressed: event => {
+                 if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && !(event.modifiers & Qt.ShiftModifier)) {
+                     editPage.saveAndExit();
+@@ -83,6 +94,18 @@
+         }
+     }
+ 
++    PlasmaComponents3.Label {
++        id: saveErrorLabel
++        visible: editPage.saveError.length > 0
++        text: editPage.saveError
++        color: Kirigami.Theme.negativeTextColor
++        wrapMode: Text.Wrap
++        Layout.fillWidth: true
++        Layout.leftMargin: Kirigami.Units.smallSpacing * 2
++        Layout.rightMargin: Kirigami.Units.smallSpacing * 2
++        Layout.topMargin: Kirigami.Units.smallSpacing
++    }
++
+     RowLayout {
+         Layout.alignment: Qt.AlignRight
+         Layout.margins: Kirigami.Units.smallSpacing * 2

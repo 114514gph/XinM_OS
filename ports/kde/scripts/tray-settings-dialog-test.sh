@@ -246,6 +246,18 @@
 #      transaction, so the merge rolls back instead of committing the beta
 #      deletion before failing; both history entries and both data files
 #      survive (the old two-transaction code lost the duplicate beta entry).
+#  33. Save failure keeps EditPage open: EditPage.saveAndExit() now calls
+#      Private.HistoryModel.edit(uuid, text), which returns false when the
+#      edit was rejected or rolled back (same injected BEFORE UPDATE trigger as
+#      r32). On failure the page must stay open with the red error label
+#      visible, history order [beta, alpha] and clipboard contents [beta]
+#      unchanged, both db rows and both data files intact, and focus returned
+#      to the text area. Replacing the draft with a non-conflicting gamma text
+#      and clicking Save again (trigger still installed) must then succeed:
+#      history [gamma, beta], clipboard gamma, gamma data file written, alpha
+#      data folder removed, popup still visible. Escape closes the list popup.
+#      Also verifies an unchanged Save still closes the page without error and
+#      keeps the single history entry and clipboard intact.
 #
 # usage: tray-settings-dialog-test.sh SHOT_DIR [SCREENSHOT]
 set -uo pipefail
@@ -312,6 +324,8 @@ CLIPBOARD_EDIT_MERGE_REV_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-edit-merge-r
 CLIPBOARD_EDIT_MERGE_REV_CROP="$SHOT_DIR/xinm-plasma-tray-clipboard-edit-merge-reverse-crop.png"
 CLIPBOARD_EDIT_MERGE_RB_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-edit-merge-rollback.png"
 CLIPBOARD_EDIT_MERGE_RB_CROP="$SHOT_DIR/xinm-plasma-tray-clipboard-edit-merge-rollback-crop.png"
+CLIPBOARD_EDIT_MERGE_RETRY_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-edit-merge-retry.png"
+CLIPBOARD_EDIT_MERGE_RETRY_CROP="$SHOT_DIR/xinm-plasma-tray-clipboard-edit-merge-retry-crop.png"
 CLIPBOARD_REORDERED_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-reordered.png"
 CLIPBOARD_REORDERED_CROP="$SHOT_DIR/xinm-plasma-tray-clipboard-reordered-crop.png"
 CLIPBOARD_REMOVED_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-removed.png"
@@ -748,6 +762,31 @@ for py in range(y0, y1):
         if r + g + b > 420:
             ink += 1
 print(ink)
+PY
+}
+
+# Count red/pink error-label glyph pixels in the strip between the EditPage
+# text area and the Save/Cancel row. The empty strip has 0 such pixels; the
+# "Could not save changes" label renders ~800 red-dominant pixels, and purple
+# buttons/highlights keep blue high so they do not match r > g+30 && r > b+30.
+clipboard_error_text_pixels() {
+    python3 - "$1" "$2" "$3" "$4" "$5" <<'PY'
+import sys
+from PIL import Image
+
+img = Image.open(sys.argv[1]).convert("RGB")
+x, y, w, h = (int(v) for v in sys.argv[2:6])
+x0 = x + w * 8 // 444
+x1 = x + w * 436 // 444
+y0 = y + h * 318 // 444
+y1 = y + h * 388 // 444
+count = 0
+for py in range(y0, y1):
+    for px in range(x0, x1):
+        r, g, b = img.getpixel((px, py))
+        if r > 120 and r > g + 30 and r > b + 30:
+            count += 1
+print(count)
 PY
 }
 
@@ -2463,7 +2502,7 @@ if wait_new_window "$entries_popup_baseline" 6 200; then
         entries_edit_merge_rb_captured=no
         entries_edit_merge_rb_buttons_pixels=0
         entries_edit_merge_rb_popup_visible=no
-        entries_edit_merge_rb_text_ink=0
+        entries_edit_merge_rb_error_pixels=0
         entries_edit_merge_rb_history=""
         entries_edit_merge_rb_contents=""
         entries_edit_merge_rb_db_count=0
@@ -2472,7 +2511,22 @@ if wait_new_window "$entries_popup_baseline" 6 200; then
         entries_edit_merge_rb_trigger_created=no
         entries_edit_merge_rb_trigger_dropped=no
         entries_edit_merge_rb_history_preserved=no
-        entries_edit_merge_rb_copied=no
+        entries_edit_merge_rb_contents_unchanged=no
+        entries_edit_merge_rb_retry_captured=no
+        entries_edit_merge_rb_retry_popup_visible=no
+        entries_edit_merge_rb_retry_text_ink=0
+        entries_edit_merge_rb_retry_history=""
+        entries_edit_merge_rb_retry_contents=""
+        entries_edit_merge_rb_retry_db_count=0
+        entries_edit_merge_rb_retry_data_gamma=no
+        entries_edit_merge_rb_retry_old_removed=no
+        entries_edit_merge_rb_retry_done=no
+        entries_edit_merge_rb_retry_copied=no
+        entries_edit_merge_rb_retry_unchanged_captured=no
+        entries_edit_merge_rb_retry_unchanged_popup_visible=no
+        entries_edit_merge_rb_retry_unchanged_error_pixels=0
+        entries_edit_merge_rb_retry_unchanged_text_ink=0
+        entries_edit_merge_rb_retry_unchanged_clean=no
         entries_edit_merge_rb_cleaned=no
         entries_edit_cancel_popup_visible=no
         entries_edit_cancel_buttons_pixels=0
@@ -3788,15 +3842,22 @@ PY
         done
         echo "entries_shortcut_clipboard_edit_merge_reverse_cleared=${entries_edit_merge_rev_cleared:-no}"
 
-        # Transactional rollback (r32): install a SQLite BEFORE UPDATE trigger
+        # Save failure handling (r33): install a SQLite BEFORE UPDATE trigger
         # that aborts an UPDATE targeting the exact rollback beta text, then
         # try to merge row 2 (alpha) into the existing beta row. The duplicate
         # deletion and UPDATE/aux INSERT must roll back together: both history
-        # entries and both data files must survive. EditPage ignores the false
-        # result and still moves the edited row (alpha) to the top, so history
-        # becomes [alpha, beta] with alpha copied. Drop the trigger afterwards.
-        entries_edit_merge_rb_alpha="XinM Clipboard r32 rollback alpha"
-        entries_edit_merge_rb_beta="XinM Clipboard r32 rollback beta"
+        # entries, their order and both data files survive, and the clipboard
+        # contents keep beta. EditPage must now stay open with the red error
+        # label visible instead of closing and moving alpha to the top. The
+        # failed save returns focus to the text area, so replacing the draft
+        # with non-conflicting gamma text and saving again (trigger still
+        # installed) must succeed, copy gamma and remove the old alpha data
+        # folder. Then re-open EditPage and Save without changing gamma: that
+        # unchanged save still closes the page without showing the error and
+        # keeps history/clipboard intact.
+        entries_edit_merge_rb_alpha="XinM Clipboard r33 rollback alpha"
+        entries_edit_merge_rb_beta="XinM Clipboard r33 rollback beta"
+        entries_edit_merge_rb_gamma="XinM Clipboard r33 retry gamma"
         printf '%s' "$entries_edit_merge_rb_alpha" | xclip -selection clipboard -display "$DISPLAY" 2>/dev/null || true
         for entries_merge_i in $(seq 1 40); do
             entries_merge_hist=$(gdbus call --session --dest org.kde.klipper --object-path /klipper \
@@ -3859,7 +3920,7 @@ c.commit(); c.close(); print("yes")' "$KLIPPER_DATABASE" "$entries_edit_merge_rb
                 "$(( entries_edit_merge_rb_w * 164 / 444 ))" \
                 "$(( entries_edit_merge_rb_h * 56 / 444 ))")
             xdotool mousemove "$(( entries_edit_merge_rb_x + entries_edit_merge_rb_w * 327 / 444 ))" \
-                "$(( entries_edit_merge_rb_y + entries_edit_merge_rb_h * 415 / 444 ))" 2>>"$XDOTOOL_LOG" || true
+                "$(( entries_edit_merge_rb_y + entries_edit_merge_rb_h * 416 / 444 ))" 2>>"$XDOTOOL_LOG" || true
             sleep 0.4
             xdotool click 1 2>>"$XDOTOOL_LOG" || true
             sleep 1.5
@@ -3870,16 +3931,17 @@ c.commit(); c.close(); print("yes")' "$KLIPPER_DATABASE" "$entries_edit_merge_rb
                 "$entries_edit_merge_rb_x" "$entries_edit_merge_rb_y" "$entries_edit_merge_rb_w" "$entries_edit_merge_rb_h"
             entries_edit_merge_rb_captured=yes
             case " $(plasmashell_windows) " in *" $entries_edit_merge_rb_win "*) entries_edit_merge_rb_popup_visible=yes ;; esac
-            entries_edit_merge_rb_text_ink=$(clipboard_selected_row_ink "$CLIPBOARD_EDIT_MERGE_RB_SHOT" "$entries_edit_merge_rb_x" "$entries_edit_merge_rb_y" "$entries_edit_merge_rb_w" "$entries_edit_merge_rb_h")
+            entries_edit_merge_rb_error_pixels=$(clipboard_error_text_pixels "$CLIPBOARD_EDIT_MERGE_RB_SHOT" \
+                "$entries_edit_merge_rb_x" "$entries_edit_merge_rb_y" "$entries_edit_merge_rb_w" "$entries_edit_merge_rb_h")
             entries_edit_merge_rb_history=$(gdbus call --session --dest org.kde.klipper --object-path /klipper \
                 --method org.kde.klipper.klipper.getClipboardHistoryMenu 2>/dev/null || true)
             entries_edit_merge_rb_contents=$(gdbus call --session --dest org.kde.klipper --object-path /klipper \
                 --method org.kde.klipper.klipper.getClipboardContents 2>/dev/null || true)
-            if [ "$entries_edit_merge_rb_history" = "(['${entries_edit_merge_rb_alpha}', '${entries_edit_merge_rb_beta}'],)" ]; then
+            if [ "$entries_edit_merge_rb_history" = "(['${entries_edit_merge_rb_beta}', '${entries_edit_merge_rb_alpha}'],)" ]; then
                 entries_edit_merge_rb_history_preserved=yes
             fi
-            if [ "$entries_edit_merge_rb_contents" = "('${entries_edit_merge_rb_alpha}',)" ]; then
-                entries_edit_merge_rb_copied=yes
+            if [ "$entries_edit_merge_rb_contents" = "('${entries_edit_merge_rb_beta}',)" ]; then
+                entries_edit_merge_rb_contents_unchanged=yes
             fi
             if [ -n "${KLIPPER_DATABASE:-}" ]; then
                 entries_edit_merge_rb_db_count=$(python3 -c 'import sqlite3, sys
@@ -3897,6 +3959,92 @@ c.close()' "$KLIPPER_DATABASE" 2>/dev/null || echo 0)
                     entries_edit_merge_rb_data_beta=yes
                 fi
             fi
+            # The failed save returns keyboard focus to the text area, so the
+            # draft can be replaced directly and saved again. Gamma does not
+            # match the injected trigger and must apply normally.
+            xdotool key --clearmodifiers ctrl+a 2>>"$XDOTOOL_LOG" || true
+            sleep 0.3
+            xdotool key --clearmodifiers BackSpace 2>>"$XDOTOOL_LOG" || true
+            sleep 0.3
+            xdotool type --delay 40 "$entries_edit_merge_rb_gamma" 2>>"$XDOTOOL_LOG" || true
+            sleep 0.5
+            xdotool mousemove 100 100 2>>"$XDOTOOL_LOG" || true
+            sleep 0.3
+            xdotool mousemove "$(( entries_edit_merge_rb_x + entries_edit_merge_rb_w * 327 / 444 ))" \
+                "$(( entries_edit_merge_rb_y + entries_edit_merge_rb_h * 416 / 444 ))" 2>>"$XDOTOOL_LOG" || true
+            sleep 0.4
+            xdotool click 1 2>>"$XDOTOOL_LOG" || true
+            sleep 1.5
+            xdotool mousemove 100 100 2>>"$XDOTOOL_LOG" || true
+            sleep 0.4
+            import -window root "$CLIPBOARD_EDIT_MERGE_RETRY_SHOT" 2>>/tmp/xinm-import.log || true
+            crop_region "$CLIPBOARD_EDIT_MERGE_RETRY_SHOT" "$CLIPBOARD_EDIT_MERGE_RETRY_CROP" \
+                "$entries_edit_merge_rb_x" "$entries_edit_merge_rb_y" "$entries_edit_merge_rb_w" "$entries_edit_merge_rb_h"
+            entries_edit_merge_rb_retry_captured=yes
+            case " $(plasmashell_windows) " in *" $entries_edit_merge_rb_win "*) entries_edit_merge_rb_retry_popup_visible=yes ;; esac
+            entries_edit_merge_rb_retry_text_ink=$(clipboard_selected_row_ink "$CLIPBOARD_EDIT_MERGE_RETRY_SHOT" \
+                "$entries_edit_merge_rb_x" "$entries_edit_merge_rb_y" "$entries_edit_merge_rb_w" "$entries_edit_merge_rb_h")
+            entries_edit_merge_rb_retry_history=$(gdbus call --session --dest org.kde.klipper --object-path /klipper \
+                --method org.kde.klipper.klipper.getClipboardHistoryMenu 2>/dev/null || true)
+            entries_edit_merge_rb_retry_contents=$(gdbus call --session --dest org.kde.klipper --object-path /klipper \
+                --method org.kde.klipper.klipper.getClipboardContents 2>/dev/null || true)
+            if [ "$entries_edit_merge_rb_retry_history" = "(['${entries_edit_merge_rb_gamma}', '${entries_edit_merge_rb_beta}'],)" ]; then
+                entries_edit_merge_rb_retry_done=yes
+            fi
+            if [ "$entries_edit_merge_rb_retry_contents" = "('${entries_edit_merge_rb_gamma}',)" ]; then
+                entries_edit_merge_rb_retry_copied=yes
+            fi
+            if [ -n "${KLIPPER_DATABASE:-}" ]; then
+                entries_edit_merge_rb_retry_db_count=$(python3 -c 'import sqlite3, sys
+c = sqlite3.connect(sys.argv[1], timeout=10)
+print(c.execute("SELECT count(*) FROM main").fetchone()[0])
+c.close()' "$KLIPPER_DATABASE" 2>/dev/null || echo 0)
+                entries_edit_merge_rb_gamma_uuid=$(printf '%s' "$entries_edit_merge_rb_gamma" | sha1sum | cut -d' ' -f1)
+                entries_edit_merge_rb_gamma_path="$(dirname "$KLIPPER_DATABASE")/data/${entries_edit_merge_rb_gamma_uuid}/${entries_edit_merge_rb_gamma_uuid}"
+                if [ -s "$entries_edit_merge_rb_gamma_path" ] && [ "$(cat "$entries_edit_merge_rb_gamma_path")" = "$entries_edit_merge_rb_gamma" ]; then
+                    entries_edit_merge_rb_retry_data_gamma=yes
+                fi
+                for entries_merge_i in $(seq 1 24); do
+                    if [ ! -e "$(dirname "$KLIPPER_DATABASE")/data/${entries_edit_merge_rb_alpha_uuid}" ]; then
+                        entries_edit_merge_rb_retry_old_removed=yes
+                        break
+                    fi
+                    sleep 0.25
+                done
+            fi
+            # Unchanged Save on the top gamma row: skip setData, close EditPage
+            # normally, show no error and keep history/clipboard as-is.
+            xdotool mousemove "$(( entries_edit_merge_rb_x + entries_edit_merge_rb_w * 120 / 444 ))" \
+                "$(( entries_edit_merge_rb_y + entries_edit_merge_rb_h * 104 / 444 ))" 2>>"$XDOTOOL_LOG" || true
+            sleep 0.5
+            xdotool mousemove "$(( entries_edit_merge_rb_x + entries_edit_merge_rb_w * 379 / 444 ))" \
+                "$(( entries_edit_merge_rb_y + entries_edit_merge_rb_h * 104 / 444 ))" 2>>"$XDOTOOL_LOG" || true
+            sleep 0.5
+            xdotool click 1 2>>"$XDOTOOL_LOG" || true
+            sleep 1.2
+            xdotool mousemove "$(( entries_edit_merge_rb_x + entries_edit_merge_rb_w * 327 / 444 ))" \
+                "$(( entries_edit_merge_rb_y + entries_edit_merge_rb_h * 416 / 444 ))" 2>>"$XDOTOOL_LOG" || true
+            sleep 0.4
+            xdotool click 1 2>>"$XDOTOOL_LOG" || true
+            sleep 1.2
+            xdotool mousemove 100 100 2>>"$XDOTOOL_LOG" || true
+            sleep 0.4
+            import -window root /tmp/xinm-tray-clipboard-edit-unchanged.png 2>>/tmp/xinm-import.log || true
+            entries_edit_merge_rb_retry_unchanged_captured=yes
+            case " $(plasmashell_windows) " in *" $entries_edit_merge_rb_win "*) entries_edit_merge_rb_retry_unchanged_popup_visible=yes ;; esac
+            entries_edit_merge_rb_retry_unchanged_error_pixels=$(clipboard_error_text_pixels /tmp/xinm-tray-clipboard-edit-unchanged.png \
+                "$entries_edit_merge_rb_x" "$entries_edit_merge_rb_y" "$entries_edit_merge_rb_w" "$entries_edit_merge_rb_h")
+            entries_edit_merge_rb_retry_unchanged_text_ink=$(clipboard_selected_row_ink /tmp/xinm-tray-clipboard-edit-unchanged.png \
+                "$entries_edit_merge_rb_x" "$entries_edit_merge_rb_y" "$entries_edit_merge_rb_w" "$entries_edit_merge_rb_h")
+            entries_edit_merge_rb_retry_unchanged_history=$(gdbus call --session --dest org.kde.klipper --object-path /klipper \
+                --method org.kde.klipper.klipper.getClipboardHistoryMenu 2>/dev/null || true)
+            entries_edit_merge_rb_retry_unchanged_contents=$(gdbus call --session --dest org.kde.klipper --object-path /klipper \
+                --method org.kde.klipper.klipper.getClipboardContents 2>/dev/null || true)
+            if [ "${entries_edit_merge_rb_retry_unchanged_error_pixels:-1}" -eq 0 ] \
+               && [ "$entries_edit_merge_rb_retry_unchanged_history" = "(['${entries_edit_merge_rb_gamma}', '${entries_edit_merge_rb_beta}'],)" ] \
+               && [ "$entries_edit_merge_rb_retry_unchanged_contents" = "('${entries_edit_merge_rb_gamma}',)" ]; then
+                entries_edit_merge_rb_retry_unchanged_clean=yes
+            fi
         fi
         if [ -n "${KLIPPER_DATABASE:-}" ]; then
             entries_edit_merge_rb_drop_out=$(python3 -c 'import sqlite3, sys
@@ -3907,7 +4055,9 @@ c.commit(); c.close(); print("yes")' "$KLIPPER_DATABASE" 2>/dev/null || true)
                 entries_edit_merge_rb_trigger_dropped=yes
             fi
         fi
-        echo "entries_shortcut_clipboard_edit_merge_rollback_captured=${entries_edit_merge_rb_captured:-no} popup=${entries_edit_merge_rb_win:-none} popup_visible=${entries_edit_merge_rb_popup_visible:-no} buttons_pixels=${entries_edit_merge_rb_buttons_pixels:-0} text_ink=${entries_edit_merge_rb_text_ink:-0} trigger_created=${entries_edit_merge_rb_trigger_created:-no} trigger_dropped=${entries_edit_merge_rb_trigger_dropped:-no} preserved=${entries_edit_merge_rb_history_preserved:-no} copied=${entries_edit_merge_rb_copied:-no} db_count=${entries_edit_merge_rb_db_count:-0} data_alpha=${entries_edit_merge_rb_data_alpha:-no} data_beta=${entries_edit_merge_rb_data_beta:-no} history=${entries_edit_merge_rb_history:-none} contents=${entries_edit_merge_rb_contents:-none}"
+        echo "entries_shortcut_clipboard_edit_merge_rollback_captured=${entries_edit_merge_rb_captured:-no} popup=${entries_edit_merge_rb_win:-none} popup_visible=${entries_edit_merge_rb_popup_visible:-no} buttons_pixels=${entries_edit_merge_rb_buttons_pixels:-0} error_pixels=${entries_edit_merge_rb_error_pixels:-0} trigger_created=${entries_edit_merge_rb_trigger_created:-no} trigger_dropped=${entries_edit_merge_rb_trigger_dropped:-no} preserved=${entries_edit_merge_rb_history_preserved:-no} unchanged=${entries_edit_merge_rb_contents_unchanged:-no} db_count=${entries_edit_merge_rb_db_count:-0} data_alpha=${entries_edit_merge_rb_data_alpha:-no} data_beta=${entries_edit_merge_rb_data_beta:-no} history=${entries_edit_merge_rb_history:-none} contents=${entries_edit_merge_rb_contents:-none}"
+        echo "entries_shortcut_clipboard_edit_merge_rollback_retry_captured=${entries_edit_merge_rb_retry_captured:-no} popup_visible=${entries_edit_merge_rb_retry_popup_visible:-no} text_ink=${entries_edit_merge_rb_retry_text_ink:-0} applied=${entries_edit_merge_rb_retry_done:-no} copied=${entries_edit_merge_rb_retry_copied:-no} db_count=${entries_edit_merge_rb_retry_db_count:-0} data_gamma=${entries_edit_merge_rb_retry_data_gamma:-no} old_data_removed=${entries_edit_merge_rb_retry_old_removed:-no} history=${entries_edit_merge_rb_retry_history:-none} contents=${entries_edit_merge_rb_retry_contents:-none}"
+        echo "entries_shortcut_clipboard_edit_merge_rollback_unchanged_captured=${entries_edit_merge_rb_retry_unchanged_captured:-no} popup_visible=${entries_edit_merge_rb_retry_unchanged_popup_visible:-no} error_pixels=${entries_edit_merge_rb_retry_unchanged_error_pixels:-99} text_ink=${entries_edit_merge_rb_retry_unchanged_text_ink:-0} clean=${entries_edit_merge_rb_retry_unchanged_clean:-no}"
         if [ -n "${entries_edit_merge_rb_win:-}" ]; then
             if case " $(plasmashell_windows) " in *" $entries_edit_merge_rb_win "*) true ;; *) false ;; esac; then
                 xdotool windowfocus "$entries_edit_merge_rb_win" 2>>"$XDOTOOL_LOG" || true
@@ -6100,15 +6250,28 @@ esac
 [ "${entries_edit_merge_rb_captured:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-edit-merge-rollback-not-captured"
 [ "${entries_edit_merge_rb_buttons_pixels:-0}" -lt 500 ] && fail="$fail entries-shortcut-clipboard-edit-merge-rollback-not-opened"
 [ "${entries_edit_merge_rb_popup_visible:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-edit-merge-rollback-closed-popup"
-[ "${entries_edit_merge_rb_text_ink:-0}" -lt 700 ] && fail="$fail entries-shortcut-clipboard-edit-merge-rollback-row-text-hidden"
+[ "${entries_edit_merge_rb_error_pixels:-0}" -lt 300 ] && fail="$fail entries-shortcut-clipboard-edit-merge-rollback-error-not-shown"
 [ "${entries_edit_merge_rb_trigger_created:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-edit-merge-rollback-trigger-not-created"
 [ "${entries_edit_merge_rb_trigger_dropped:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-edit-merge-rollback-trigger-not-dropped"
 [ "${entries_edit_merge_rb_history_preserved:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-edit-merge-rollback-history-lost"
-[ "${entries_edit_merge_rb_copied:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-edit-merge-rollback-not-copied"
+[ "${entries_edit_merge_rb_contents_unchanged:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-edit-merge-rollback-contents-changed"
 [ "${entries_edit_merge_rb_db_count:-0}" -ne 2 ] && fail="$fail entries-shortcut-clipboard-edit-merge-rollback-db-count-wrong"
 [ "${entries_edit_merge_rb_data_alpha:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-edit-merge-rollback-data-alpha-missing"
 [ "${entries_edit_merge_rb_data_beta:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-edit-merge-rollback-data-beta-missing"
 [ "${entries_edit_merge_rb_cleaned:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-edit-merge-rollback-not-cleaned"
+[ "${entries_edit_merge_rb_retry_captured:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-edit-merge-rollback-retry-not-captured"
+[ "${entries_edit_merge_rb_retry_popup_visible:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-edit-merge-rollback-retry-closed-popup"
+[ "${entries_edit_merge_rb_retry_text_ink:-0}" -lt 700 ] && fail="$fail entries-shortcut-clipboard-edit-merge-rollback-retry-row-text-hidden"
+[ "${entries_edit_merge_rb_retry_done:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-edit-merge-rollback-retry-not-applied"
+[ "${entries_edit_merge_rb_retry_copied:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-edit-merge-rollback-retry-not-copied"
+[ "${entries_edit_merge_rb_retry_db_count:-0}" -ne 2 ] && fail="$fail entries-shortcut-clipboard-edit-merge-rollback-retry-db-count-wrong"
+[ "${entries_edit_merge_rb_retry_data_gamma:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-edit-merge-rollback-retry-data-missing"
+[ "${entries_edit_merge_rb_retry_old_removed:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-edit-merge-rollback-retry-old-data-not-removed"
+[ "${entries_edit_merge_rb_retry_unchanged_captured:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-edit-merge-rollback-unchanged-not-captured"
+[ "${entries_edit_merge_rb_retry_unchanged_popup_visible:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-edit-merge-rollback-unchanged-closed-popup"
+[ "${entries_edit_merge_rb_retry_unchanged_error_pixels:-99}" -ne 0 ] && fail="$fail entries-shortcut-clipboard-edit-merge-rollback-unchanged-error-shown"
+[ "${entries_edit_merge_rb_retry_unchanged_text_ink:-0}" -lt 700 ] && fail="$fail entries-shortcut-clipboard-edit-merge-rollback-unchanged-row-text-hidden"
+[ "${entries_edit_merge_rb_retry_unchanged_clean:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-edit-merge-rollback-unchanged-state-changed"
 [ "${entries_clear_x:-0}" -le 0 ] && fail="$fail entries-shortcut-clear-button-not-found"
 [ "${cancel_discard_row_diff:-0}" -lt 100 ] && fail="$fail entries-cancel-row-not-changed"
 [ "${cancel_discard_apply_diff:-0}" -lt 20 ] && fail="$fail entries-cancel-apply-not-enabled"
