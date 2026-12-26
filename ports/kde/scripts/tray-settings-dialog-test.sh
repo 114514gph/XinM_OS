@@ -223,6 +223,20 @@
 #      popup. The same count-guarded cleanup is applied to main.qml's
 #      action_clearHistory / contextual Clear History; clearSearchField also
 #      tolerates a not-yet-created full representation.
+#  31. Duplicate edit merge: history rows are keyed by the SHA1 of their text,
+#      so editing one row to match another existing row used to fail the
+#      PRIMARY KEY UPDATE silently while EditPage still closed and moved the
+#      old row to the top (clipboard still showed the old text). With alpha
+#      then beta seeded (beta top), edit row 2 (alpha) to the exact beta text
+#      and Save: Klipper's history collapses to exactly one beta entry (the
+#      alpha row is removed and beta stays), beta is copied to the clipboard,
+#      the popup stays open and its selected row still shows visible text
+#      (glyph ink, since the selected row's highlight/tool buttons make the
+#      raw band count 3 rather than the unselected-row 1) and Klipper's
+#      data/<beta-uuid>/<beta-uuid> file still exists with the beta text
+#      (catching async deletion of the reused content-uuid folder). Also
+#      covers the r30 empty/whitespace EditPage guard and selected-row text
+#      ink before the row-click/remove steps.
 #
 # usage: tray-settings-dialog-test.sh SHOT_DIR [SCREENSHOT]
 set -uo pipefail
@@ -283,6 +297,8 @@ CLIPBOARD_EDIT_SAVED_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-edit-saved.png"
 CLIPBOARD_EDIT_SAVED_CROP="$SHOT_DIR/xinm-plasma-tray-clipboard-edit-saved-crop.png"
 CLIPBOARD_EDIT_EMPTY_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-edit-empty.png"
 CLIPBOARD_EDIT_EMPTY_CROP="$SHOT_DIR/xinm-plasma-tray-clipboard-edit-empty-crop.png"
+CLIPBOARD_EDIT_MERGE_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-edit-merge.png"
+CLIPBOARD_EDIT_MERGE_CROP="$SHOT_DIR/xinm-plasma-tray-clipboard-edit-merge-crop.png"
 CLIPBOARD_REORDERED_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-reordered.png"
 CLIPBOARD_REORDERED_CROP="$SHOT_DIR/xinm-plasma-tray-clipboard-reordered-crop.png"
 CLIPBOARD_REMOVED_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-removed.png"
@@ -307,6 +323,7 @@ CLIPBOARD_EDIT_EMPTY_SAVED=/tmp/xinm-tray-clipboard-edit-empty-saved.png
 CLIPBOARD_EDIT_EMPTY_RETURN=/tmp/xinm-tray-clipboard-edit-empty-return.png
 CLIPBOARD_EDIT_EMPTY_WS=/tmp/xinm-tray-clipboard-edit-empty-ws.png
 CLIPBOARD_EDIT_EMPTY_ESCAPED=/tmp/xinm-tray-clipboard-edit-empty-escaped.png
+CLIPBOARD_EDIT_MERGE_DRAFT=/tmp/xinm-tray-clipboard-edit-merge-draft.png
 CLIPBOARD_CLEAR_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-clear-confirm.png"
 CLIPBOARD_CLEAR_CROP="$SHOT_DIR/xinm-plasma-tray-clipboard-clear-confirm-crop.png"
 CLIPBOARD_CLEAR_FILTER_BEFORE=/tmp/xinm-tray-clipboard-clear-filter-before.png
@@ -2402,6 +2419,19 @@ if wait_new_window "$entries_popup_baseline" 6 200; then
         entries_edit_empty_escape_history=""
         entries_edit_empty_escape_contents=""
         entries_edit_empty_escape_clean=no
+        entries_edit_merge_win=""
+        entries_edit_merge_captured=no
+        entries_edit_merge_buttons_pixels=0
+        entries_edit_merge_popup_visible=no
+        entries_edit_merge_bands=0
+        entries_edit_merge_top_w=0
+        entries_edit_merge_text_ink=0
+        entries_edit_merge_history=""
+        entries_edit_merge_contents=""
+        entries_edit_merge_done=no
+        entries_edit_merge_copied=no
+        entries_edit_merge_data_file=no
+        entries_edit_merge_cleared=no
         entries_edit_cancel_popup_visible=no
         entries_edit_cancel_buttons_pixels=0
         entries_edit_cancel_bands=0
@@ -3484,6 +3514,119 @@ PY
         fi
         echo "entries_shortcut_clipboard_clear_dna_captured=${entries_dna1_captured:-no}/${entries_dna2_captured:-no} dialog1=${entries_dna1_dialog_geometry:-none} checked=${entries_dna1_checked_screenshot:-no} dialog_closed=${entries_dna1_dialog_closed:-no} cleared1=${entries_dna1_cleared:-no}"
         echo "entries_shortcut_clipboard_clear_dna_second_dialog=${entries_dna2_dialog_found:-no} cleared2=${entries_dna2_cleared:-no} popup_closed=${entries_dna2_popup_closed:-no}"
+
+        # Duplicate edit merge (r31): editing a row to text that already exists
+        # in history must merge the two entries instead of failing the
+        # content-uuid PRIMARY KEY UPDATE silently. Seed alpha then beta (beta
+        # ends up on top), open the popup, edit row 2 (alpha) to the exact beta
+        # text and Save: the list must collapse to one beta row while the popup
+        # stays open, beta must become the clipboard text, and alpha must be
+        # gone from Klipper's history.
+        entries_edit_merge_alpha="XinM Clipboard r31 alpha"
+        entries_edit_merge_beta="XinM Clipboard r31 beta"
+        printf '%s' "$entries_edit_merge_alpha" | xclip -selection clipboard -display "$DISPLAY" 2>/dev/null || true
+        for entries_merge_i in $(seq 1 40); do
+            entries_merge_hist=$(gdbus call --session --dest org.kde.klipper --object-path /klipper \
+                --method org.kde.klipper.klipper.getClipboardHistoryMenu 2>/dev/null || true)
+            case "$entries_merge_hist" in *"$entries_edit_merge_alpha"*) break ;; esac
+            sleep 0.25
+        done
+        printf '%s' "$entries_edit_merge_beta" | xclip -selection clipboard -display "$DISPLAY" 2>/dev/null || true
+        for entries_merge_i in $(seq 1 40); do
+            entries_merge_hist=$(gdbus call --session --dest org.kde.klipper --object-path /klipper \
+                --method org.kde.klipper.klipper.getClipboardHistoryMenu 2>/dev/null || true)
+            case "$entries_merge_hist" in *"$entries_edit_merge_beta"*) break ;; esac
+            sleep 0.25
+        done
+        entries_edit_merge_baseline=$(plasmashell_windows)
+        xdotool keydown ctrl 2>>"$XDOTOOL_LOG" || true; sleep 0.15
+        xdotool keydown alt 2>>"$XDOTOOL_LOG" || true; sleep 0.15
+        xdotool key k 2>>"$XDOTOOL_LOG" || true; sleep 0.2
+        xdotool keyup alt 2>>"$XDOTOOL_LOG" || true; sleep 0.1
+        xdotool keyup ctrl 2>>"$XDOTOOL_LOG" || true
+        if wait_new_window "$entries_edit_merge_baseline" 6 200; then
+            entries_edit_merge_win=$NEW_WIN
+            entries_edit_merge_x=$NEW_X; entries_edit_merge_y=$NEW_Y
+            entries_edit_merge_w=$NEW_W; entries_edit_merge_h=$NEW_H
+            xdotool windowfocus "$entries_edit_merge_win" 2>>"$XDOTOOL_LOG" || true
+            sleep 0.8
+            xdotool mousemove "$(( entries_edit_merge_x + entries_edit_merge_w * 120 / 444 ))" \
+                "$(( entries_edit_merge_y + entries_edit_merge_h * 139 / 444 ))" 2>>"$XDOTOOL_LOG" || true
+            sleep 0.5
+            xdotool mousemove "$(( entries_edit_merge_x + entries_edit_merge_w * 379 / 444 ))" \
+                "$(( entries_edit_merge_y + entries_edit_merge_h * 139 / 444 ))" 2>>"$XDOTOOL_LOG" || true
+            sleep 0.5
+            xdotool click 1 2>>"$XDOTOOL_LOG" || true
+            sleep 1.2
+            xdotool key --clearmodifiers ctrl+a 2>>"$XDOTOOL_LOG" || true
+            sleep 0.3
+            xdotool key --clearmodifiers BackSpace 2>>"$XDOTOOL_LOG" || true
+            sleep 0.3
+            xdotool type --delay 40 "$entries_edit_merge_beta" 2>>"$XDOTOOL_LOG" || true
+            sleep 0.5
+            xdotool mousemove 100 100 2>>"$XDOTOOL_LOG" || true
+            sleep 0.4
+            import -window root "$CLIPBOARD_EDIT_MERGE_DRAFT" 2>>/tmp/xinm-import.log || true
+            entries_edit_merge_buttons_pixels=$(diff_region "$CLIPBOARD_APPLET_SHOT" "$CLIPBOARD_EDIT_MERGE_DRAFT" \
+                "$(( entries_edit_merge_x + entries_edit_merge_w * 280 / 444 ))" \
+                "$(( entries_edit_merge_y + entries_edit_merge_h * 388 / 444 ))" \
+                "$(( entries_edit_merge_w * 164 / 444 ))" \
+                "$(( entries_edit_merge_h * 56 / 444 ))")
+            xdotool mousemove "$(( entries_edit_merge_x + entries_edit_merge_w * 327 / 444 ))" \
+                "$(( entries_edit_merge_y + entries_edit_merge_h * 415 / 444 ))" 2>>"$XDOTOOL_LOG" || true
+            sleep 0.4
+            xdotool click 1 2>>"$XDOTOOL_LOG" || true
+            sleep 1.5
+            xdotool mousemove 100 100 2>>"$XDOTOOL_LOG" || true
+            sleep 0.4
+            import -window root "$CLIPBOARD_EDIT_MERGE_SHOT" 2>>/tmp/xinm-import.log || true
+            crop_region "$CLIPBOARD_EDIT_MERGE_SHOT" "$CLIPBOARD_EDIT_MERGE_CROP" \
+                "$entries_edit_merge_x" "$entries_edit_merge_y" "$entries_edit_merge_w" "$entries_edit_merge_h"
+            entries_edit_merge_captured=yes
+            case " $(plasmashell_windows) " in *" $entries_edit_merge_win "*) entries_edit_merge_popup_visible=yes ;; esac
+            read -r entries_edit_merge_bands entries_edit_merge_top_w <<<"$(clipboard_list_bands "$CLIPBOARD_EDIT_MERGE_SHOT" "$entries_edit_merge_x" "$entries_edit_merge_y" "$entries_edit_merge_w" "$entries_edit_merge_h")"
+            entries_edit_merge_text_ink=$(clipboard_selected_row_ink "$CLIPBOARD_EDIT_MERGE_SHOT" "$entries_edit_merge_x" "$entries_edit_merge_y" "$entries_edit_merge_w" "$entries_edit_merge_h")
+            entries_edit_merge_history=$(gdbus call --session --dest org.kde.klipper --object-path /klipper \
+                --method org.kde.klipper.klipper.getClipboardHistoryMenu 2>/dev/null || true)
+            entries_edit_merge_contents=$(gdbus call --session --dest org.kde.klipper --object-path /klipper \
+                --method org.kde.klipper.klipper.getClipboardContents 2>/dev/null || true)
+            if [ "$entries_edit_merge_history" = "(['${entries_edit_merge_beta}'],)" ]; then
+                entries_edit_merge_done=yes
+            fi
+            if [ "$entries_edit_merge_contents" = "('${entries_edit_merge_beta}',)" ]; then
+                entries_edit_merge_copied=yes
+            fi
+            if [ -n "${KLIPPER_DATABASE:-}" ]; then
+                entries_edit_merge_uuid=$(printf '%s' "$entries_edit_merge_beta" | sha1sum | cut -d' ' -f1)
+                entries_edit_merge_data_path="$(dirname "$KLIPPER_DATABASE")/data/${entries_edit_merge_uuid}/${entries_edit_merge_uuid}"
+                if [ -s "$entries_edit_merge_data_path" ] && [ "$(cat "$entries_edit_merge_data_path")" = "$entries_edit_merge_beta" ]; then
+                    entries_edit_merge_data_file=yes
+                fi
+            fi
+        fi
+        echo "entries_shortcut_clipboard_edit_merge_captured=${entries_edit_merge_captured:-no} popup=${entries_edit_merge_win:-none} popup_visible=${entries_edit_merge_popup_visible:-no} buttons_pixels=${entries_edit_merge_buttons_pixels:-0} bands=${entries_edit_merge_bands:-0} top_width=${entries_edit_merge_top_w:-0} text_ink=${entries_edit_merge_text_ink:-0} merged=${entries_edit_merge_done:-no} copied=${entries_edit_merge_copied:-no} data_file=${entries_edit_merge_data_file:-no} history=${entries_edit_merge_history:-none} contents=${entries_edit_merge_contents:-none}"
+        if [ -n "${entries_edit_merge_win:-}" ]; then
+            if case " $(plasmashell_windows) " in *" $entries_edit_merge_win "*) true ;; *) false ;; esac; then
+                xdotool windowfocus "$entries_edit_merge_win" 2>>"$XDOTOOL_LOG" || true
+                sleep 0.3
+                xdotool key Escape 2>>"$XDOTOOL_LOG" || true
+                sleep 0.6
+                wait_window_gone "$entries_edit_merge_win" 4 || true
+            fi
+        fi
+        gdbus call --session --dest org.kde.klipper --object-path /klipper \
+            --method org.kde.klipper.klipper.clearClipboardHistory >/dev/null 2>&1 || true
+        gdbus call --session --dest org.kde.klipper --object-path /klipper \
+            --method org.kde.klipper.klipper.clearClipboardContents >/dev/null 2>&1 || true
+        for entries_merge_i in $(seq 1 20); do
+            entries_merge_hist=$(gdbus call --session --dest org.kde.klipper --object-path /klipper \
+                --method org.kde.klipper.klipper.getClipboardHistoryMenu 2>/dev/null || true)
+            case "$entries_merge_hist" in
+                "(@as [],)"*) entries_edit_merge_cleared=yes; break ;;
+            esac
+            sleep 0.2
+        done
+        echo "entries_shortcut_clipboard_edit_merge_cleared=${entries_edit_merge_cleared:-no}"
 
         # Escape with an empty filter closes the popup when it is still open
         # after search testing / cancel path.
@@ -5634,6 +5777,14 @@ esac
 [ "${entries_dna2_dialog_found:-no}" != no ] && fail="$fail entries-shortcut-clipboard-clear-dna-dialog-shown-again"
 [ "${entries_dna2_cleared:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-clear-dna-second-not-cleared"
 [ "${entries_dna2_popup_closed:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-clear-dna-popup-stayed-open"
+[ "${entries_edit_merge_captured:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-edit-merge-not-captured"
+[ "${entries_edit_merge_buttons_pixels:-0}" -lt 500 ] && fail="$fail entries-shortcut-clipboard-edit-merge-not-opened"
+[ "${entries_edit_merge_popup_visible:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-edit-merge-closed-popup"
+[ "${entries_edit_merge_text_ink:-0}" -lt 700 ] && fail="$fail entries-shortcut-clipboard-edit-merge-row-text-hidden"
+[ "${entries_edit_merge_done:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-edit-merge-not-applied"
+[ "${entries_edit_merge_copied:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-edit-merge-not-copied"
+[ "${entries_edit_merge_data_file:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-edit-merge-data-file-missing"
+[ "${entries_edit_merge_cleared:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-edit-merge-not-cleared"
 [ "${entries_clear_x:-0}" -le 0 ] && fail="$fail entries-shortcut-clear-button-not-found"
 [ "${cancel_discard_row_diff:-0}" -lt 100 ] && fail="$fail entries-cancel-row-not-changed"
 [ "${cancel_discard_apply_diff:-0}" -lt 20 ] && fail="$fail entries-cancel-apply-not-enabled"

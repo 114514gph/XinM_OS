@@ -304,6 +304,33 @@ Host bring-up, all under `host-build/` and **not** committed:
   `plasma-tray-clipboard-edit-empty{,-crop}.png` plus the updated
   `plasma-tray-clipboard-edit-saved{,-crop}.png`
   (`patches/plasma-workspace-xinm-clipboard-edit-empty.patch`).
+  Editing a Clipboard history row to text that already exists in the history
+  used to fail silently: `HistoryModel::setData()` keys entries by the SHA1 of
+  their text (`main.uuid`, a PRIMARY KEY), so the `UPDATE` collided with the
+  existing duplicate, yet `EditPage.saveAndExit()` ignored the `false` result
+  and closed the page, leaving history unchanged while moving the edited
+  row's old text to the top and leaving the clipboard on its old value.
+  `setData()` now looks up `indexOf(newUuid)` first and merges: it deletes
+  the existing duplicate's `main`/`aux` rows directly — not through
+  `removeRow()`, whose asynchronous `KIO::del` on the reused content-uuid
+  `data/<uuid>/` folder would otherwise delete the folder freshly written by
+  `saveToFile()` — adjusts the edited row index when the duplicate was above
+  it, rewrites the remaining edited row in the database and in `m_items` to
+  the new uuid/text, and emits `dataChanged` for the adjusted row so EditPage
+  reads back the new `modelData.uuid` and moves it to top. The duplicate's
+  data folder is intentionally retained and overwritten with the edited text.
+  Editing either the lower or the upper duplicate now collapses history to
+  one entry with the edited text and copies it to the clipboard
+  (`patches/plasma-workspace-xinm-clipboard-duplicate-edit-merge.patch`).
+  The test seeds `XinM Clipboard r31 alpha` and `XinM Clipboard r31 beta`,
+  edits row 2 to `beta` and saves, verifies Klipper D-Bus history is exactly
+  `['XinM Clipboard r31 beta']`, clipboard contents are that text, the popup
+  stays open with a visible selected row (`text_ink=865`; the selected row's
+  highlight and tools produce `bands=3`/`top_width=407`, so row count relies
+  on the exact D-Bus history assertion), Klipper's
+  `data/<beta-uuid>/<beta-uuid>` file still contains `beta`, then clears
+  history and clipboard, with screenshots
+  `plasma-tray-clipboard-edit-merge{,-crop}.png`.
   `PlasmoidPopupsContainer.qml`'s heading/footer merge bindings now null-guard
   `activeApplet.fullRepresentationItem.header/footer`; closing the new pushed
   pages exposed `TypeError: Cannot read property 'visible' of null` in the

@@ -1,0 +1,90 @@
+--- a/klipper/historymodel.cpp
++++ b/klipper/historymodel.cpp
+@@ -303,29 +303,66 @@
+         return false;
+     }
+ 
+-    switch (auto &item = m_items[index.row()]; role) {
++    switch (role) {
+     case Qt::DisplayRole: {
+-        if (item->type() != HistoryItemType::Text || !value.canConvert<QString>()) [[unlikely]] {
++        int row = index.row();
++        if (row < 0 || row >= m_items.size()) {
++            return false;
++        }
++        const std::shared_ptr<HistoryItem> &originalItem = m_items.at(row);
++        if (originalItem->type() != HistoryItemType::Text || !value.canConvert<QString>()) [[unlikely]] {
+             return false;
+         }
+         QString text = value.toString();
+         // Klipper never records an empty clipboard entry, and whitespace-only
+         // text would render as a blank row too. Reject both while editing.
+-        if (text.trimmed().isEmpty() || text == item->text()) {
++        if (text.trimmed().isEmpty() || text == originalItem->text()) {
+             return false;
+         }
+         QStringList mimetypes{u"text/plain"_s, u"text/plain;charset=utf-8"_s};
+         QString newUuid = QString::fromLatin1(QCryptographicHash::hash(text.toUtf8(), QCryptographicHash::Sha1).toHex());
++        // History entries are deduplicated by their content uuid, so editing a
++        // row to text that already exists in the history used to fail the
++        // PRIMARY KEY UPDATE silently. Merge the two entries instead: drop
++        // the existing duplicate and let the edited row take over its uuid
++        // below. Keeping the edited row alive also keeps QML's delegate model
++        // wrapper valid while EditPage reads back the new uuid and moves the
++        // row to the top. Remove the duplicate's main/aux rows directly rather
++        // than via removeRow(), because removeRow() schedules an asynchronous
++        // KIO::del on data/<newUuid>/ which would race with (and delete) the
++        // data folder freshly written for the edited row below. The duplicate's
++        // data folder is intentionally kept and overwritten by saveToFile().
++        if (const int duplicateRow = indexOf(newUuid); duplicateRow >= 0 && duplicateRow != row) {
++            {
++                TransactionGuard transaction(&m_db);
++                QSqlQuery mainQuery(m_db);
++                mainQuery.prepare(u"DELETE FROM main WHERE uuid=?"_s);
++                mainQuery.addBindValue(newUuid);
++                QSqlQuery auxQuery(m_db);
++                auxQuery.prepare(u"DELETE FROM aux WHERE uuid=?"_s);
++                auxQuery.addBindValue(newUuid);
++                if (!transaction.exec(mainQuery) || !transaction.exec(auxQuery)) {
++                    return false;
++                }
++            }
++            beginRemoveRows(QModelIndex(), duplicateRow, duplicateRow);
++            m_items.removeAt(duplicateRow);
++            endRemoveRows();
++            if (duplicateRow < row) {
++                --row;
++            }
++        }
++        const QString oldUuid = m_items.at(row)->uuid();
+         {
+             TransactionGuard transaction(&m_db);
+             {
+                 QSqlQuery query(m_db);
+-                query.prepare(u"UPDATE main SET (uuid, mimetypes, text)=(?, ?, ?) WHERE uuid='%1'"_s.arg(item->uuid()));
++                query.prepare(u"UPDATE main SET (uuid, mimetypes, text)=(?, ?, ?) WHERE uuid='%1'"_s.arg(oldUuid));
+                 query.addBindValue(newUuid);
+                 query.addBindValue(mimetypes.join(u','));
+                 query.addBindValue(text);
+                 // last_used_time is updated in the signal slot
+-                if (!transaction.exec(query) || !transaction.exec(u"DELETE FROM aux WHERE uuid='%1'"_s.arg(item->uuid()))) {
++                if (!transaction.exec(query) || !transaction.exec(u"DELETE FROM aux WHERE uuid='%1'"_s.arg(oldUuid))) {
+                     return false;
+                 }
+             }
+@@ -342,11 +379,12 @@
+             }
+         }
+ 
+-        KIO::del(QUrl::fromLocalFile(m_dbFolder + u"/data/" + item->uuid() + u'/'), KIO::HideProgressInfo);
++        KIO::del(QUrl::fromLocalFile(m_dbFolder + u"/data/" + oldUuid + u'/'), KIO::HideProgressInfo);
+         saveToFile(m_dbFolder, text.toUtf8(), newUuid, newUuid); // Must be synchronous so the clipboard can be updated immediately
+ 
+-        item = std::make_shared<HistoryItem>(std::move(newUuid), std::move(mimetypes), std::move(text));
+-        Q_EMIT dataChanged(index, index, {Qt::DisplayRole, UuidRole});
++        m_items[row] = std::make_shared<HistoryItem>(std::move(newUuid), std::move(mimetypes), std::move(text));
++        const QModelIndex updatedIndex = this->index(row, 0);
++        Q_EMIT dataChanged(updatedIndex, updatedIndex, {Qt::DisplayRole, UuidRole});
+         return true;
+     }
+     }
