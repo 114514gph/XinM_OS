@@ -258,6 +258,18 @@
 #      data folder removed, popup still visible. Escape closes the list popup.
 #      Also verifies an unchanged Save still closes the page without error and
 #      keeps the single history entry and clipboard intact.
+#  34. Real X11 clipboard sync: DatabaseRecordToMimeDataJob now resolves the
+#      payload folder from Klipper's live database path (honouring
+#      KLIPPER_DATABASE) instead of hard-coding ~/.local/share/klipper, and
+#      refuses to overwrite the clipboard with empty mime data when a payload
+#      file is missing. Also moveToTop(row 0) now emits changed(true) so
+#      clicking the already-top row or saving an unchanged entry refreshes the
+#      system clipboard. The test reads the actual X11 clipboard with xclip
+#      (not only Klipper's D-Bus history): clicking row 2 copies alpha to both
+#      CLIPBOARD and PRIMARY; a password-manager-hinted secret clipboard (which
+#      Klipper ignores) is replaced by the top row on a top-row click and on an
+#      unchanged EditPage Save; saving an edited text also updates the real
+#      CLIPBOARD/PRIMARY.
 #
 # usage: tray-settings-dialog-test.sh SHOT_DIR [SCREENSHOT]
 set -uo pipefail
@@ -788,6 +800,16 @@ for py in range(y0, y1):
             count += 1
 print(count)
 PY
+}
+
+# Read the actual X11 CLIPBOARD/PRIMARY payloads with xclip. Klipper's D-Bus
+# getClipboardContents() only returns history row 0, so these helpers are what
+# prove that clicking/copying a row really updates what apps paste.
+clipboard_x11_text() {
+    timeout 2 xclip -selection clipboard -o -display "$DISPLAY" 2>/dev/null | tr '\n' '|' || true
+}
+clipboard_x11_primary_text() {
+    timeout 2 xclip -selection primary -o -display "$DISPLAY" 2>/dev/null | tr '\n' '|' || true
 }
 
 # Measure the barcode render inside the Clipboard popup. The white QR/Data
@@ -4081,6 +4103,274 @@ c.commit(); c.close(); print("yes")' "$KLIPPER_DATABASE" 2>/dev/null || true)
         done
         echo "entries_shortcut_clipboard_edit_merge_rollback_cleaned=${entries_edit_merge_rb_cleaned:-no}"
 
+        # Real X11 clipboard sync (r34): HistoryModel writes payload files under
+        # its database folder, but DatabaseRecordToMimeDataJob used to read
+        # ~/.local/share/klipper/data, which made the actual CLIPBOARD/PRIMARY
+        # empty after clicking a row or saving an edit. Verify the real X11
+        # clipboard with xclip, including top-row click and unchanged Save when
+        # the clipboard holds a password-hinted secret that Klipper ignores.
+        entries_clip_sync_root="${XINM_KDE_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
+        entries_clip_sync_helper="$entries_clip_sync_root/scripts/clipboard-seed-secret.py"
+        entries_clip_sync_alpha="XinM Clipboard r34 alpha"
+        entries_clip_sync_beta="XinM Clipboard r34 beta"
+        entries_clip_sync_secret="XinM Clipboard r34 secret"
+        entries_clip_sync_secret2="XinM Clipboard r34 secret2"
+        entries_clip_sync_edited="XinM Clipboard r34 edited gamma"
+        gdbus call --session --dest org.kde.klipper --object-path /klipper \
+            --method org.kde.klipper.klipper.clearClipboardHistory >/dev/null 2>&1 || true
+        gdbus call --session --dest org.kde.klipper --object-path /klipper \
+            --method org.kde.klipper.klipper.clearClipboardContents >/dev/null 2>&1 || true
+        for entries_clip_sync_i in $(seq 1 20); do
+            entries_clip_sync_hist=$(gdbus call --session --dest org.kde.klipper --object-path /klipper \
+                --method org.kde.klipper.klipper.getClipboardHistoryMenu 2>/dev/null || true)
+            case "$entries_clip_sync_hist" in "(@as [],)"*) break ;; esac
+            sleep 0.2
+        done
+        printf '%s' "$entries_clip_sync_alpha" | xclip -selection clipboard -display "$DISPLAY" 2>/dev/null || true
+        for entries_clip_sync_i in $(seq 1 40); do
+            entries_clip_sync_hist=$(gdbus call --session --dest org.kde.klipper --object-path /klipper \
+                --method org.kde.klipper.klipper.getClipboardHistoryMenu 2>/dev/null || true)
+            case "$entries_clip_sync_hist" in *"$entries_clip_sync_alpha"*) break ;; esac
+            sleep 0.25
+        done
+        printf '%s' "$entries_clip_sync_beta" | xclip -selection clipboard -display "$DISPLAY" 2>/dev/null || true
+        for entries_clip_sync_i in $(seq 1 40); do
+            entries_clip_sync_hist=$(gdbus call --session --dest org.kde.klipper --object-path /klipper \
+                --method org.kde.klipper.klipper.getClipboardHistoryMenu 2>/dev/null || true)
+            case "$entries_clip_sync_hist" in *"$entries_clip_sync_beta"*) break ;; esac
+            sleep 0.25
+        done
+
+        # A) Click row 2 (alpha): it moves to the top and both real X11
+        # selections must carry alpha.
+        entries_clip_sync_baseline=$(plasmashell_windows)
+        xdotool keydown ctrl 2>>"$XDOTOOL_LOG" || true; sleep 0.15
+        xdotool keydown alt 2>>"$XDOTOOL_LOG" || true; sleep 0.15
+        xdotool key k 2>>"$XDOTOOL_LOG" || true; sleep 0.2
+        xdotool keyup alt 2>>"$XDOTOOL_LOG" || true; sleep 0.1
+        xdotool keyup ctrl 2>>"$XDOTOOL_LOG" || true
+        if wait_new_window "$entries_clip_sync_baseline" 6 200; then
+            entries_clip_sync_row_win=$NEW_WIN
+            entries_clip_sync_row_x=$NEW_X; entries_clip_sync_row_y=$NEW_Y
+            entries_clip_sync_row_w=$NEW_W; entries_clip_sync_row_h=$NEW_H
+            xdotool windowfocus "$entries_clip_sync_row_win" 2>>"$XDOTOOL_LOG" || true
+            sleep 0.8
+            xdotool mousemove "$(( entries_clip_sync_row_x + entries_clip_sync_row_w * 120 / 444 ))" \
+                "$(( entries_clip_sync_row_y + entries_clip_sync_row_h * 139 / 444 ))" 2>>"$XDOTOOL_LOG" || true
+            sleep 0.5
+            xdotool click 1 2>>"$XDOTOOL_LOG" || true
+            sleep 1.2
+            for entries_clip_sync_i in $(seq 1 20); do
+                [ "$(clipboard_x11_text)" = "$entries_clip_sync_alpha" ] && break
+                sleep 0.2
+            done
+            entries_clip_sync_row_clipboard=$(clipboard_x11_text)
+            entries_clip_sync_row_primary=$(clipboard_x11_primary_text)
+            entries_clip_sync_row_history=$(gdbus call --session --dest org.kde.klipper --object-path /klipper \
+                --method org.kde.klipper.klipper.getClipboardHistoryMenu 2>/dev/null || true)
+            if [ "$entries_clip_sync_row_clipboard" = "$entries_clip_sync_alpha" ] \
+               && [ "$entries_clip_sync_row_primary" = "$entries_clip_sync_alpha" ] \
+               && [ "$entries_clip_sync_row_history" = "(['${entries_clip_sync_alpha}', '${entries_clip_sync_beta}'],)" ]; then
+                entries_clip_sync_row_ok=yes
+            fi
+        fi
+
+        # B) Put a secret-hinted clipboard in place (Klipper ignores it, so the
+        # history top remains alpha), then click the top row: the real
+        # clipboard must switch from the secret to alpha.
+        python3 "$entries_clip_sync_helper" --hold 30 "$entries_clip_sync_secret" \
+            >>/tmp/xinm-clipboard-seed-secret.log 2>&1 &
+        entries_clip_sync_secret_pid=$!
+        for entries_clip_sync_i in $(seq 1 30); do
+            [ "$(clipboard_x11_text)" = "$entries_clip_sync_secret" ] && break
+            sleep 0.2
+        done
+        entries_clip_sync_secret_before=$(clipboard_x11_text)
+        entries_clip_sync_secret_hist=$(gdbus call --session --dest org.kde.klipper --object-path /klipper \
+            --method org.kde.klipper.klipper.getClipboardHistoryMenu 2>/dev/null || true)
+        entries_clip_sync_top_baseline=$(plasmashell_windows)
+        xdotool keydown ctrl 2>>"$XDOTOOL_LOG" || true; sleep 0.15
+        xdotool keydown alt 2>>"$XDOTOOL_LOG" || true; sleep 0.15
+        xdotool key k 2>>"$XDOTOOL_LOG" || true; sleep 0.2
+        xdotool keyup alt 2>>"$XDOTOOL_LOG" || true; sleep 0.1
+        xdotool keyup ctrl 2>>"$XDOTOOL_LOG" || true
+        if wait_new_window "$entries_clip_sync_top_baseline" 6 200; then
+            entries_clip_sync_top_win=$NEW_WIN
+            entries_clip_sync_top_x=$NEW_X; entries_clip_sync_top_y=$NEW_Y
+            entries_clip_sync_top_w=$NEW_W; entries_clip_sync_top_h=$NEW_H
+            xdotool windowfocus "$entries_clip_sync_top_win" 2>>"$XDOTOOL_LOG" || true
+            sleep 0.8
+            xdotool mousemove "$(( entries_clip_sync_top_x + entries_clip_sync_top_w * 120 / 444 ))" \
+                "$(( entries_clip_sync_top_y + entries_clip_sync_top_h * 104 / 444 ))" 2>>"$XDOTOOL_LOG" || true
+            sleep 0.5
+            xdotool click 1 2>>"$XDOTOOL_LOG" || true
+            sleep 1.2
+            for entries_clip_sync_i in $(seq 1 20); do
+                [ "$(clipboard_x11_text)" = "$entries_clip_sync_alpha" ] && break
+                sleep 0.2
+            done
+            entries_clip_sync_top_clipboard=$(clipboard_x11_text)
+            entries_clip_sync_top_primary=$(clipboard_x11_primary_text)
+            entries_clip_sync_top_history=$(gdbus call --session --dest org.kde.klipper --object-path /klipper \
+                --method org.kde.klipper.klipper.getClipboardHistoryMenu 2>/dev/null || true)
+            if [ "$entries_clip_sync_secret_before" = "$entries_clip_sync_secret" ] \
+               && [ "$entries_clip_sync_secret_hist" = "(['${entries_clip_sync_alpha}', '${entries_clip_sync_beta}'],)" ] \
+               && [ "$entries_clip_sync_top_clipboard" = "$entries_clip_sync_alpha" ] \
+               && [ "$entries_clip_sync_top_primary" = "$entries_clip_sync_alpha" ] \
+               && [ "$entries_clip_sync_top_history" = "(['${entries_clip_sync_alpha}', '${entries_clip_sync_beta}'],)" ]; then
+                entries_clip_sync_top_ok=yes
+            fi
+        fi
+        kill "$entries_clip_sync_secret_pid" 2>/dev/null || true
+        wait "$entries_clip_sync_secret_pid" 2>/dev/null || true
+
+        # C) Same secret clipboard, then open EditPage on alpha and Save without
+        # changing the text: moveToTop(0) must refresh the real clipboard too.
+        python3 "$entries_clip_sync_helper" --hold 30 "$entries_clip_sync_secret2" \
+            >>/tmp/xinm-clipboard-seed-secret.log 2>&1 &
+        entries_clip_sync_secret_pid=$!
+        for entries_clip_sync_i in $(seq 1 30); do
+            [ "$(clipboard_x11_text)" = "$entries_clip_sync_secret2" ] && break
+            sleep 0.2
+        done
+        entries_clip_sync_secret2_before=$(clipboard_x11_text)
+        entries_clip_sync_unchanged_baseline=$(plasmashell_windows)
+        xdotool keydown ctrl 2>>"$XDOTOOL_LOG" || true; sleep 0.15
+        xdotool keydown alt 2>>"$XDOTOOL_LOG" || true; sleep 0.15
+        xdotool key k 2>>"$XDOTOOL_LOG" || true; sleep 0.2
+        xdotool keyup alt 2>>"$XDOTOOL_LOG" || true; sleep 0.1
+        xdotool keyup ctrl 2>>"$XDOTOOL_LOG" || true
+        if wait_new_window "$entries_clip_sync_unchanged_baseline" 6 200; then
+            entries_clip_sync_unchanged_win=$NEW_WIN
+            entries_clip_sync_unchanged_x=$NEW_X; entries_clip_sync_unchanged_y=$NEW_Y
+            entries_clip_sync_unchanged_w=$NEW_W; entries_clip_sync_unchanged_h=$NEW_H
+            xdotool windowfocus "$entries_clip_sync_unchanged_win" 2>>"$XDOTOOL_LOG" || true
+            sleep 0.8
+            xdotool mousemove "$(( entries_clip_sync_unchanged_x + entries_clip_sync_unchanged_w * 120 / 444 ))" \
+                "$(( entries_clip_sync_unchanged_y + entries_clip_sync_unchanged_h * 104 / 444 ))" 2>>"$XDOTOOL_LOG" || true
+            sleep 0.5
+            xdotool mousemove "$(( entries_clip_sync_unchanged_x + entries_clip_sync_unchanged_w * 379 / 444 ))" \
+                "$(( entries_clip_sync_unchanged_y + entries_clip_sync_unchanged_h * 104 / 444 ))" 2>>"$XDOTOOL_LOG" || true
+            sleep 0.5
+            xdotool click 1 2>>"$XDOTOOL_LOG" || true
+            sleep 1.2
+            xdotool mousemove "$(( entries_clip_sync_unchanged_x + entries_clip_sync_unchanged_w * 327 / 444 ))" \
+                "$(( entries_clip_sync_unchanged_y + entries_clip_sync_unchanged_h * 415 / 444 ))" 2>>"$XDOTOOL_LOG" || true
+            sleep 0.4
+            xdotool click 1 2>>"$XDOTOOL_LOG" || true
+            sleep 1.2
+            xdotool mousemove 100 100 2>>"$XDOTOOL_LOG" || true
+            sleep 0.4
+            import -window root /tmp/xinm-tray-clipboard-r34-unchanged.png 2>>/tmp/xinm-import.log || true
+            for entries_clip_sync_i in $(seq 1 20); do
+                [ "$(clipboard_x11_text)" = "$entries_clip_sync_alpha" ] && break
+                sleep 0.2
+            done
+            entries_clip_sync_unchanged_popup=no
+            case " $(plasmashell_windows) " in *" $entries_clip_sync_unchanged_win "*) entries_clip_sync_unchanged_popup=yes ;; esac
+            entries_clip_sync_unchanged_error_pixels=$(clipboard_error_text_pixels /tmp/xinm-tray-clipboard-r34-unchanged.png \
+                "$entries_clip_sync_unchanged_x" "$entries_clip_sync_unchanged_y" \
+                "$entries_clip_sync_unchanged_w" "$entries_clip_sync_unchanged_h")
+            entries_clip_sync_unchanged_clipboard=$(clipboard_x11_text)
+            entries_clip_sync_unchanged_primary=$(clipboard_x11_primary_text)
+            entries_clip_sync_unchanged_history=$(gdbus call --session --dest org.kde.klipper --object-path /klipper \
+                --method org.kde.klipper.klipper.getClipboardHistoryMenu 2>/dev/null || true)
+            if [ "$entries_clip_sync_secret2_before" = "$entries_clip_sync_secret2" ] \
+               && [ "$entries_clip_sync_unchanged_popup" = yes ] \
+               && [ "${entries_clip_sync_unchanged_error_pixels:-1}" -eq 0 ] \
+               && [ "$entries_clip_sync_unchanged_clipboard" = "$entries_clip_sync_alpha" ] \
+               && [ "$entries_clip_sync_unchanged_primary" = "$entries_clip_sync_alpha" ] \
+               && [ "$entries_clip_sync_unchanged_history" = "(['${entries_clip_sync_alpha}', '${entries_clip_sync_beta}'],)" ]; then
+                entries_clip_sync_unchanged_ok=yes
+            fi
+            xdotool windowfocus "$entries_clip_sync_unchanged_win" 2>>"$XDOTOOL_LOG" || true
+            sleep 0.3
+            xdotool key Escape 2>>"$XDOTOOL_LOG" || true
+            sleep 0.6
+            wait_window_gone "$entries_clip_sync_unchanged_win" 4 || true
+        fi
+        kill "$entries_clip_sync_secret_pid" 2>/dev/null || true
+        wait "$entries_clip_sync_secret_pid" 2>/dev/null || true
+
+        # D) Edit alpha to gamma and Save: the real clipboard/selection must
+        # carry gamma as well as Klipper's history.
+        entries_clip_sync_edited_baseline=$(plasmashell_windows)
+        xdotool keydown ctrl 2>>"$XDOTOOL_LOG" || true; sleep 0.15
+        xdotool keydown alt 2>>"$XDOTOOL_LOG" || true; sleep 0.15
+        xdotool key k 2>>"$XDOTOOL_LOG" || true; sleep 0.2
+        xdotool keyup alt 2>>"$XDOTOOL_LOG" || true; sleep 0.1
+        xdotool keyup ctrl 2>>"$XDOTOOL_LOG" || true
+        if wait_new_window "$entries_clip_sync_edited_baseline" 6 200; then
+            entries_clip_sync_edited_win=$NEW_WIN
+            entries_clip_sync_edited_x=$NEW_X; entries_clip_sync_edited_y=$NEW_Y
+            entries_clip_sync_edited_w=$NEW_W; entries_clip_sync_edited_h=$NEW_H
+            xdotool windowfocus "$entries_clip_sync_edited_win" 2>>"$XDOTOOL_LOG" || true
+            sleep 0.8
+            xdotool mousemove "$(( entries_clip_sync_edited_x + entries_clip_sync_edited_w * 120 / 444 ))" \
+                "$(( entries_clip_sync_edited_y + entries_clip_sync_edited_h * 104 / 444 ))" 2>>"$XDOTOOL_LOG" || true
+            sleep 0.5
+            xdotool mousemove "$(( entries_clip_sync_edited_x + entries_clip_sync_edited_w * 379 / 444 ))" \
+                "$(( entries_clip_sync_edited_y + entries_clip_sync_edited_h * 104 / 444 ))" 2>>"$XDOTOOL_LOG" || true
+            sleep 0.5
+            xdotool click 1 2>>"$XDOTOOL_LOG" || true
+            sleep 1.2
+            xdotool key --clearmodifiers ctrl+a 2>>"$XDOTOOL_LOG" || true
+            sleep 0.3
+            xdotool key --clearmodifiers BackSpace 2>>"$XDOTOOL_LOG" || true
+            sleep 0.3
+            xdotool type --delay 40 "$entries_clip_sync_edited" 2>>"$XDOTOOL_LOG" || true
+            sleep 0.5
+            xdotool mousemove 100 100 2>>"$XDOTOOL_LOG" || true
+            sleep 0.3
+            xdotool mousemove "$(( entries_clip_sync_edited_x + entries_clip_sync_edited_w * 327 / 444 ))" \
+                "$(( entries_clip_sync_edited_y + entries_clip_sync_edited_h * 415 / 444 ))" 2>>"$XDOTOOL_LOG" || true
+            sleep 0.4
+            xdotool click 1 2>>"$XDOTOOL_LOG" || true
+            sleep 1.5
+            xdotool mousemove 100 100 2>>"$XDOTOOL_LOG" || true
+            sleep 0.4
+            import -window root /tmp/xinm-tray-clipboard-r34-edited.png 2>>/tmp/xinm-import.log || true
+            for entries_clip_sync_i in $(seq 1 20); do
+                [ "$(clipboard_x11_text)" = "$entries_clip_sync_edited" ] && break
+                sleep 0.2
+            done
+            entries_clip_sync_edited_popup=no
+            case " $(plasmashell_windows) " in *" $entries_clip_sync_edited_win "*) entries_clip_sync_edited_popup=yes ;; esac
+            entries_clip_sync_edited_clipboard=$(clipboard_x11_text)
+            entries_clip_sync_edited_primary=$(clipboard_x11_primary_text)
+            entries_clip_sync_edited_history=$(gdbus call --session --dest org.kde.klipper --object-path /klipper \
+                --method org.kde.klipper.klipper.getClipboardHistoryMenu 2>/dev/null || true)
+            entries_clip_sync_edited_contents=$(gdbus call --session --dest org.kde.klipper --object-path /klipper \
+                --method org.kde.klipper.klipper.getClipboardContents 2>/dev/null || true)
+            if [ "$entries_clip_sync_edited_popup" = yes ] \
+               && [ "$entries_clip_sync_edited_history" = "(['${entries_clip_sync_edited}', '${entries_clip_sync_beta}'],)" ] \
+               && [ "$entries_clip_sync_edited_contents" = "('${entries_clip_sync_edited}',)" ] \
+               && [ "$entries_clip_sync_edited_clipboard" = "$entries_clip_sync_edited" ] \
+               && [ "$entries_clip_sync_edited_primary" = "$entries_clip_sync_edited" ]; then
+                entries_clip_sync_edited_ok=yes
+            fi
+            xdotool windowfocus "$entries_clip_sync_edited_win" 2>>"$XDOTOOL_LOG" || true
+            sleep 0.3
+            xdotool key Escape 2>>"$XDOTOOL_LOG" || true
+            sleep 0.6
+            wait_window_gone "$entries_clip_sync_edited_win" 4 || true
+        fi
+        gdbus call --session --dest org.kde.klipper --object-path /klipper \
+            --method org.kde.klipper.klipper.clearClipboardHistory >/dev/null 2>&1 || true
+        gdbus call --session --dest org.kde.klipper --object-path /klipper \
+            --method org.kde.klipper.klipper.clearClipboardContents >/dev/null 2>&1 || true
+        for entries_clip_sync_i in $(seq 1 20); do
+            entries_clip_sync_hist=$(gdbus call --session --dest org.kde.klipper --object-path /klipper \
+                --method org.kde.klipper.klipper.getClipboardHistoryMenu 2>/dev/null || true)
+            case "$entries_clip_sync_hist" in "(@as [],)"*) entries_clip_sync_cleaned=yes; break ;; esac
+            sleep 0.2
+        done
+        echo "entries_shortcut_clipboard_x11_row_copy=${entries_clip_sync_row_ok:-no} clipboard=${entries_clip_sync_row_clipboard:-|none} primary=${entries_clip_sync_row_primary:-|none} history=${entries_clip_sync_row_history:-none}"
+        echo "entries_shortcut_clipboard_x11_top_row=${entries_clip_sync_top_ok:-no} secret=${entries_clip_sync_secret_before:-|none} clipboard=${entries_clip_sync_top_clipboard:-|none} primary=${entries_clip_sync_top_primary:-|none} history=${entries_clip_sync_top_history:-none}"
+        echo "entries_shortcut_clipboard_x11_unchanged_save=${entries_clip_sync_unchanged_ok:-no} secret=${entries_clip_sync_secret2_before:-|none} popup=${entries_clip_sync_unchanged_popup:-no} error_pixels=${entries_clip_sync_unchanged_error_pixels:-99} clipboard=${entries_clip_sync_unchanged_clipboard:-|none} primary=${entries_clip_sync_unchanged_primary:-|none} history=${entries_clip_sync_unchanged_history:-none}"
+        echo "entries_shortcut_clipboard_x11_edit_save=${entries_clip_sync_edited_ok:-no} popup=${entries_clip_sync_edited_popup:-no} clipboard=${entries_clip_sync_edited_clipboard:-|none} primary=${entries_clip_sync_edited_primary:-|none} history=${entries_clip_sync_edited_history:-none}"
+        echo "entries_shortcut_clipboard_x11_cleaned=${entries_clip_sync_cleaned:-no}"
+
         # Escape with an empty filter closes the popup when it is still open
         # after search testing / cancel path.
         if case " $(plasmashell_windows) " in *" $entries_popup_win "*) true ;; *) false ;; esac; then
@@ -6272,6 +6562,11 @@ esac
 [ "${entries_edit_merge_rb_retry_unchanged_error_pixels:-99}" -ne 0 ] && fail="$fail entries-shortcut-clipboard-edit-merge-rollback-unchanged-error-shown"
 [ "${entries_edit_merge_rb_retry_unchanged_text_ink:-0}" -lt 700 ] && fail="$fail entries-shortcut-clipboard-edit-merge-rollback-unchanged-row-text-hidden"
 [ "${entries_edit_merge_rb_retry_unchanged_clean:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-edit-merge-rollback-unchanged-state-changed"
+[ "${entries_clip_sync_row_ok:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-x11-row-copy"
+[ "${entries_clip_sync_top_ok:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-x11-top-row"
+[ "${entries_clip_sync_unchanged_ok:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-x11-unchanged-save"
+[ "${entries_clip_sync_edited_ok:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-x11-edit-save"
+[ "${entries_clip_sync_cleaned:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-x11-not-cleaned"
 [ "${entries_clear_x:-0}" -le 0 ] && fail="$fail entries-shortcut-clear-button-not-found"
 [ "${cancel_discard_row_diff:-0}" -lt 100 ] && fail="$fail entries-cancel-row-not-changed"
 [ "${cancel_discard_apply_diff:-0}" -lt 20 ] && fail="$fail entries-cancel-apply-not-enabled"

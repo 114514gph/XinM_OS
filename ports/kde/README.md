@@ -366,6 +366,22 @@ Host bring-up, all under `host-build/` and **not** committed:
   Screenshots: `plasma-tray-clipboard-edit-merge-rollback{,-crop}.png` (error
   state) and `plasma-tray-clipboard-edit-merge-retry{,-crop}.png`
   (`patches/plasma-workspace-xinm-clipboard-save-failure.patch`).
+  Copying a history row or saving an edit used to leave the real X11
+  clipboard empty: `HistoryModel` writes payloads under its database folder
+  (honouring `KLIPPER_DATABASE`), while `DatabaseRecordToMimeDataJob` read
+  `~/.local/share/klipper/data/...`. The test only checked Klipper's D-Bus
+  `getClipboardContents()`, which returns history row 0 rather than the
+  actual clipboard, so the bug stayed hidden. The job now resolves the data
+  folder from the live `klipper` `QSqlDatabase` path, logs and skips missing
+  payload files, and refuses to overwrite the clipboard with empty
+  `QMimeData` when no formats load. `HistoryModel::moveToTop(row 0)` also
+  emits `changed(true)` now, so clicking the already-top row or saving an
+  unchanged EditPage entry refreshes the real clipboard and `last_used_time`
+  instead of returning silently. `scripts/clipboard-seed-secret.py` owns the
+  clipboard with `x-kde-passwordManagerHint=secret` (which Klipper ignores)
+  so the test can check with `xclip -o` that row 2 click, top-row click,
+  unchanged Save and edit Save all put the expected text into both
+  CLIPBOARD and PRIMARY (`patches/plasma-workspace-xinm-clipboard-x11-data-path.patch`).
   `PlasmoidPopupsContainer.qml`'s heading/footer merge bindings now null-guard
   `activeApplet.fullRepresentationItem.header/footer`; closing the new pushed
   pages exposed `TypeError: Cannot read property 'visible' of null` in the

@@ -1,0 +1,81 @@
+diff -ruN a/klipper/historymodel.cpp b/klipper/historymodel.cpp
+--- a/klipper/historymodel.cpp	2026-12-27 10:57:50.190340047 +0800
++++ b/klipper/historymodel.cpp	2026-12-27 10:57:50.220339694 +0800
+@@ -688,9 +688,12 @@
+         return;
+     }
+     if (row == 0) {
+-        // The item is already at the top, but it still may be not be set as the actual clipboard
+-        // contents, normally this happens if the item is only in the X11 mouse selection but
+-        // not in the Ctrl+V clipboard.
++        // The item is already at the top, but it still may not be the actual
++        // clipboard contents (for example when a mouse selection is on top
++        // while the Ctrl+V clipboard holds something else, or an unchanged
++        // EditPage save is clicked). Emit changed(true) so last_used_time and
++        // the system clipboard are refreshed instead of doing nothing.
++        Q_EMIT changed(true);
+         return;
+     }
+     beginMoveRows(QModelIndex(), row, row, QModelIndex(), 0);
+diff -ruN a/klipper/systemclipboard.cpp b/klipper/systemclipboard.cpp
+--- a/klipper/systemclipboard.cpp	2026-12-27 10:57:50.183340129 +0800
++++ b/klipper/systemclipboard.cpp	2026-12-27 10:57:50.206339859 +0800
+@@ -13,7 +13,9 @@
+ 
+ #include <QApplication>
+ #include <QBuffer>
++#include <QDir>
+ #include <QFile>
++#include <QFileInfo>
+ #include <QImageWriter>
+ #include <QMimeData>
+ #include <QSqlDatabase>
+@@ -125,6 +127,15 @@
+         return;
+     }
+ 
++    // HistoryModel stores clipboard payloads under its database folder, which
++    // honours KLIPPER_DATABASE instead of always using
++    // ~/.local/share/klipper. Resolve the same folder from the live
++    // "klipper" connection; otherwise copying a history row tries to read a
++    // nonexistent file and replaces the X11 clipboard with empty data.
++    const QString databasePath = db.databaseName();
++    const QString dataFolder = (databasePath.isEmpty() || databasePath == u":memory:"_s)
++        ? QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + u"/klipper"_s
++        : QFileInfo(databasePath).absoluteDir().absolutePath();
+     QSqlQuery query(db);
+     query.exec(u"SELECT mimetype,data_uuid FROM aux WHERE uuid='%1'"_s.arg(m_uuid));
+     while (query.next()) {
+@@ -133,7 +144,11 @@
+         if (mimeType.isEmpty() || dataUuid.isEmpty()) {
+             continue;
+         }
+-        const QString dataPath = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + u"/klipper/data/" + m_uuid + u'/' + dataUuid;
++        const QString dataPath = dataFolder + u"/data/"_s + m_uuid + u'/' + dataUuid;
++        if (!QFileInfo::exists(dataPath)) {
++            qCWarning(KLIPPER_LOG) << "Clipboard data file is missing:" << dataPath;
++            continue;
++        }
+         auto job = KIO::open(QUrl::fromLocalFile(dataPath), QIODevice::ReadOnly);
+         connect(job, &KIO::FileJob::open, this, [this, job, mimeType] {
+             connect(job, &KIO::FileJob::data, this, [this, job, mimeType](KJob *, const QByteArray &data) {
+@@ -224,7 +239,18 @@
+ 
+     auto job = new DatabaseRecordToMimeDataJob(this, data);
+     connect(job, &KJob::finished, this, [this, job, mode, updateReason] {
+-        setMimeDataInternal(mode & Selection ? job->mimeData() : nullptr, mode & Clipboard ? job->mimeData() : nullptr, updateReason);
++        QMimeData *selectionMimeData = (mode & Selection) ? job->mimeData() : nullptr;
++        QMimeData *clipboardMimeData = (mode & Clipboard) ? job->mimeData() : nullptr;
++        if ((selectionMimeData && selectionMimeData->formats().isEmpty())
++            || (clipboardMimeData && clipboardMimeData->formats().isEmpty())) {
++            // Never overwrite the current clipboard with an empty mime object
++            // when the payload is missing or unreadable.
++            delete selectionMimeData;
++            delete clipboardMimeData;
++            qCWarning(KLIPPER_LOG) << "No clipboard data could be loaded from the database";
++            return;
++        }
++        setMimeDataInternal(selectionMimeData, clipboardMimeData, updateReason);
+     });
+     job->start();
+ }
