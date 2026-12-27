@@ -1,0 +1,129 @@
+--- a/klipper/declarative/qml/DelegateToolButtons.qml
++++ b/klipper/declarative/qml/DelegateToolButtons.qml
+@@ -71,6 +71,11 @@
+             display: toolButtonsLayout.shouldUseOverflowButton ? PlasmaComponents3.AbstractButton.TextBesideIcon : PlasmaComponents3.AbstractButton.IconOnly
+             text: toolButtonsLayout.actionNames[index]
+             icon.name: toolButtonsLayout.actionIcons[index]
++            // Icon-only row actions must not register invisible automatic
++            // Alt+letter shortcuts. Kirigami assigns e.g. Alt+F to "Remove
++            // from history"; while the popup is open that silently deleted
++            // the selected entry without any confirmation.
++            Kirigami.MnemonicData.enabled: false
+             KeyNavigation.right: (index === repeater.count - 1 ? this : repeater.itemAt(index + 1)) as PlasmaComponents3.ToolButton
+             PlasmaComponents3.ToolTip.text: text
+             PlasmaComponents3.ToolTip.delay: Kirigami.Units.toolTipDelay
+--- a/klipper/declarative/qml/ClipboardMenu.qml
++++ b/klipper/declarative/qml/ClipboardMenu.qml
+@@ -39,6 +39,10 @@
+ 
+     readonly property int pageUpPageDownSkipCount: menuListView.visibleArea.heightRatio * menuListView.count
+     readonly property bool editing: T.StackView.view.currentItem instanceof EditPage
++    // Set after removing a row so the delegate that moves under the idle
++    // mouse pointer cannot become current/highlighted when the pointer
++    // leaves; cleared by the debounced HoverHandler once the pointer is gone.
++    property bool resetSelectionAfterRemove: false
+ 
+     property alias view: menuListView
+     property alias filter: filter
+@@ -58,7 +62,23 @@
+     PlasmaComponents3.ScrollBar.horizontal.policy: PlasmaComponents3.ScrollBar.AlwaysOff
+ 
+     onItemSelected: uuid => model.moveToTop(uuid);
+-    onRemove: uuid => model.remove(uuid)
++    onRemove: uuid => {
++        model.remove(uuid);
++        // Keep the list unselected after deleting a row: otherwise the next
++        // entry becomes current/highlighted (with its inline tools) and a
++        // subsequent Return/Delete can act on a different entry than the one
++        // the user clicked.
++        menuListView.currentIndex = -1;
++        resetSelectionAfterRemove = true;
++        // If the pointer is not over the list (e.g. keyboard deletion while
++        // the mouse is outside), arm the debounced release so hover selection
++        // is not left disabled. A pointer that is over the list releases it
++        // from HoverHandler when it really leaves; the delay ignores the
++        // transient hovered=false emitted while delegates are replaced.
++        if (!listHoverHandler.hovered) {
++            resetReleaseTimer.restart();
++        }
++    }
+     onEdit: modelData => {
+         clipboardMenu.T.StackView.view.push(Qt.resolvedUrl("EditPage.qml"), {
+             dialogItem: clipboardMenu.dialogItem,
+@@ -219,6 +239,8 @@
+ 
+                 display: PlasmaComponents3.AbstractButton.IconOnly
+                 text: i18nd("klipper", "Clear History")
++                // Icon-only button: no invisible Alt+letter shortcut.
++                Kirigami.MnemonicData.enabled: false
+ 
+                 onClicked: {
+                     // clearHistory() opens a blocking confirmation dialog.
+@@ -267,6 +289,33 @@
+             }
+         }
+     }
++
++    // Delegate replacement during model.remove() briefly emits hovered=false
++    // and then hovered=true again while the pointer is still over the list.
++    // Wait before clearing the guard so that transient bounce does not turn
++    // hover selection back on and select the row that slid under the pointer.
++    Timer {
++        id: resetReleaseTimer
++        interval: 200
++        repeat: false
++        onTriggered: {
++            if (!listHoverHandler.hovered && clipboardMenu.resetSelectionAfterRemove) {
++                menuListView.currentIndex = -1;
++                clipboardMenu.resetSelectionAfterRemove = false;
++            }
++        }
++    }
++
++    HoverHandler {
++        id: listHoverHandler
++        onHoveredChanged: {
++            if (hovered) {
++                resetReleaseTimer.stop();
++            } else if (clipboardMenu.resetSelectionAfterRemove) {
++                resetReleaseTimer.restart();
++            }
++        }
++    }
+ 
+     contentItem: ListView {
+         id: menuListView
+--- a/klipper/declarative/qml/ClipboardItemDelegate.qml
++++ b/klipper/declarative/qml/ClipboardItemDelegate.qml
+@@ -84,7 +84,7 @@
+         // see https://bugs.kde.org/show_bug.cgi?id=387797
+         // this is a workaround till https://bugreports.qt.io/browse/QTBUG-114574 gets fixed
+         // which would allow a proper solution
+-        when: menuItem.hovered && (menuItem.y - menuItem.ListView.view.contentY + menuItem.height + 1 /* border */ < menuItem.ListView.view.height) && (menuItem.y - menuItem.ListView.view.contentY >= 0)
++        when: !(menuItem.ListView.view.parent as ClipboardMenu).resetSelectionAfterRemove && menuItem.hovered && (menuItem.y - menuItem.ListView.view.contentY + menuItem.height + 1 /* border */ < menuItem.ListView.view.height) && (menuItem.y - menuItem.ListView.view.contentY >= 0)
+         property: "currentIndex"
+         value: menuItem.index
+         restoreMode: Binding.RestoreBinding
+--- a/applets/clipboard/contents/ui/main.qml
++++ b/applets/clipboard/contents/ui/main.qml
+@@ -139,8 +139,18 @@
+             target: main
+             function onExpandedChanged(expanded) {
+                 if (expanded) {
+-                    ((stack.initialItem as Private.ClipboardMenu).view as ListView).currentIndex = -1;
+-                    ((stack.initialItem as Private.ClipboardMenu).view as ListView).positionViewAtBeginning();
++                    const menu = stack.initialItem as Private.ClipboardMenu;
++                    (menu.view as ListView).currentIndex = -1;
++                    (menu.view as ListView).positionViewAtBeginning();
++                    // A row delegate or inline tool button can keep keyboard
++                    // focus after EditPage closes and the popup is reopened.
++                    // Reset it to the search field so typing filters instead
++                    // of activating stale row controls.
++                    Qt.callLater(function() {
++                        if (main.expanded && stack.currentItem === menu && !menu.editing) {
++                            menu.filter.forceActiveFocus();
++                        }
++                    });
+                 }
+             }
+         }

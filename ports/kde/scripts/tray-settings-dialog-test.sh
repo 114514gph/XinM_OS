@@ -280,6 +280,28 @@
 #      filter stayed empty, while Ctrl+V still pastes the clipboard into the
 #      filter (one matching row), Escape restores both rows, and the second
 #      Escape closes the popup.
+#  36. Clipboard invisible Alt+letter mnemonics and search-focus restore:
+#      PlasmaComponents3.ToolButton enables Kirigami automatic MnemonicData,
+#      which assigned Alt+F to the icon-only "Remove from history" row action.
+#      After EditPage returned (focus restored to a row delegate) and the popup
+#      was reopened, pressing Alt+F silently deleted the top history entry and
+#      switched the clipboard to the next row. The icon-only row tools and the
+#      header Clear History button now disable Kirigami.MnemonicData, and the
+#      popup's expanded handler forces keyboard focus back to the search field.
+#      ClipboardMenu.onRemove also clears currentIndex and pauses the delegate
+#      hover-selection Binding via resetSelectionAfterRemove, released by a
+#      debounced HoverHandler after the pointer leaves, so deleting a row does
+#      not select the row that slides under the idle pointer (keeps the older
+#      removal/filter pixel checks at one unselected row).
+#      The test edits row 2 (alpha) and saves unchanged, presses Alt+F while
+#      the popup is still open and after closing/reopening it with Down on the
+#      top row: history [alpha, beta] and clipboard/primary must stay intact,
+#      typing z must show the No matches placeholder with the clear X visible,
+#      Escape must clear the filter while keeping the popup open, and a second
+#      Escape closes it. Screenshots: plasma-tray-clipboard-mnemonic-edit{,-crop}.png,
+#      plasma-tray-clipboard-mnemonic-altf{,-crop}.png,
+#      plasma-tray-clipboard-mnemonic-filter{,-crop}.png,
+#      plasma-tray-clipboard-mnemonic-reopen{,-crop}.png.
 #
 # usage: tray-settings-dialog-test.sh SHOT_DIR [SCREENSHOT]
 set -uo pipefail
@@ -367,6 +389,17 @@ CLIPBOARD_KBD_PASTE_CROP="$SHOT_DIR/xinm-plasma-tray-clipboard-kbd-paste-crop.pn
 CLIPBOARD_KBD_BEFORE=/tmp/xinm-tray-clipboard-r35-before.png
 CLIPBOARD_KBD_CTRL_A=/tmp/xinm-tray-clipboard-r35-ctrl-a.png
 CLIPBOARD_KBD_RESTORED=/tmp/xinm-tray-clipboard-r35-restored.png
+CLIPBOARD_MNEMONIC_EDIT_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-mnemonic-edit.png"
+CLIPBOARD_MNEMONIC_EDIT_CROP="$SHOT_DIR/xinm-plasma-tray-clipboard-mnemonic-edit-crop.png"
+CLIPBOARD_MNEMONIC_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-mnemonic-altf.png"
+CLIPBOARD_MNEMONIC_CROP="$SHOT_DIR/xinm-plasma-tray-clipboard-mnemonic-altf-crop.png"
+CLIPBOARD_MNEMONIC_FILTER_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-mnemonic-filter.png"
+CLIPBOARD_MNEMONIC_FILTER_CROP="$SHOT_DIR/xinm-plasma-tray-clipboard-mnemonic-filter-crop.png"
+CLIPBOARD_MNEMONIC_REOPEN_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-mnemonic-reopen.png"
+CLIPBOARD_MNEMONIC_REOPEN_CROP="$SHOT_DIR/xinm-plasma-tray-clipboard-mnemonic-reopen-crop.png"
+CLIPBOARD_MNEMONIC_FILTER_CLEARED=/tmp/xinm-tray-clipboard-r36-filter-cleared.png
+CLIPBOARD_MNEMONIC_REOPEN_Z=/tmp/xinm-tray-clipboard-r36-reopen-z.png
+CLIPBOARD_MNEMONIC_REOPEN_CLEARED=/tmp/xinm-tray-clipboard-r36-reopen-cleared.png
 CLIPBOARD_BARCODE_ESCAPED=/tmp/xinm-tray-clipboard-barcode-escaped.png
 CLIPBOARD_BARCODE_REOPENED=/tmp/xinm-tray-clipboard-barcode-reopened.png
 CLIPBOARD_BARCODE_MENU_ESCAPED=/tmp/xinm-tray-clipboard-barcode-menu-escaped.png
@@ -4553,7 +4586,280 @@ c.commit(); c.close(); print("yes")' "$KLIPPER_DATABASE" 2>/dev/null || true)
         echo "entries_shortcut_clipboard_kbd_paste=${entries_kbd_paste_ok:-no} popup=${entries_kbd_paste_popup:-no} bands=${entries_kbd_paste_bands:-0}/${entries_kbd_paste_w:-0} history=${entries_kbd_paste_history:-none}"
         echo "entries_shortcut_clipboard_kbd_restore=${entries_kbd_restored_ok:-no} popup=${entries_kbd_restored_popup:-no} bands=${entries_kbd_restored_bands:-0}/${entries_kbd_restored_w:-0} history=${entries_kbd_restored_history:-none}"
         echo "entries_shortcut_clipboard_kbd_cleaned=${entries_kbd_cleaned:-no}"
+        # Invisible Alt+letter tool-button mnemonics and search focus restore
+        # (r36). Edit alpha unchanged (it moves to the top), then Alt+F must
+        # not delete it while the popup stays open and after reopen + Down.
+        entries_mnemonic_edit_ok=no
+        entries_mnemonic_altf_ok=no
+        entries_mnemonic_filter_ok=no
+        entries_mnemonic_reopen_ok=no
+        entries_mnemonic_cleaned=no
+        entries_mnemonic_alpha="XinM Clipboard r36 alpha"
+        entries_mnemonic_beta="XinM Clipboard r36 beta"
+        entries_mnemonic_secret="XinM Clipboard r36 secret"
+        entries_mnemonic_secret2="XinM Clipboard r36 secret2"
+        entries_mnemonic_expected_history="(['${entries_mnemonic_alpha}', '${entries_mnemonic_beta}'],)"
+        entries_mnemonic_helper="$entries_clip_sync_helper"
+        entries_mnemonic_win=""
+        entries_mnemonic_reopen_win=""
+        entries_mnemonic_edit_popup=no
+        entries_mnemonic_altf_popup=no
+        entries_mnemonic_filter_popup=no
+        entries_mnemonic_filter_bands=99
+        entries_mnemonic_filter_w=0
+        entries_mnemonic_filter_clearx=0
+        entries_mnemonic_filter_cleared_bands=0
+        entries_mnemonic_filter_cleared_popup=no
+        entries_mnemonic_closed_after_escape=no
+        entries_mnemonic_reopen_popup=no
+        entries_mnemonic_reopen_history=none
+        entries_mnemonic_reopen_clip=none
+        entries_mnemonic_reopen_z_bands=99
+        entries_mnemonic_reopen_z_clearx=0
+        entries_mnemonic_reopen_cleared_bands=0
+        entries_mnemonic_reopen_cleared_popup=no
+        entries_mnemonic_after_save_popup=no
+        entries_mnemonic_after_save_clip=none
+        entries_mnemonic_after_save_primary=none
+        entries_mnemonic_after_save_history=none
+        entries_mnemonic_altf_history=none
+        entries_mnemonic_altf_clip=none
+        entries_mnemonic_altf_error_pixels=99
+        entries_mnemonic_filter_history=none
+        entries_mnemonic_filter_cleared_history=none
+        entries_mnemonic_secret_pid=""
+        entries_mnemonic_secret2_pid=""
+        gdbus call --session --dest org.kde.klipper --object-path /klipper \
+            --method org.kde.klipper.klipper.clearClipboardHistory >/dev/null 2>&1 || true
+        gdbus call --session --dest org.kde.klipper --object-path /klipper \
+            --method org.kde.klipper.klipper.clearClipboardContents >/dev/null 2>&1 || true
+        for entries_mnemonic_i in $(seq 1 20); do
+            entries_mnemonic_hist=$(gdbus call --session --dest org.kde.klipper --object-path /klipper \
+                --method org.kde.klipper.klipper.getClipboardHistoryMenu 2>/dev/null || true)
+            case "$entries_mnemonic_hist" in "(@as [],)"*) break ;; esac
+            sleep 0.2
+        done
+        sleep 1.6
+        printf '%s' "$entries_mnemonic_alpha" | xclip -selection clipboard -display "$DISPLAY" 2>/dev/null || true
+        for entries_mnemonic_i in $(seq 1 40); do
+            entries_mnemonic_hist=$(gdbus call --session --dest org.kde.klipper --object-path /klipper \
+                --method org.kde.klipper.klipper.getClipboardHistoryMenu 2>/dev/null || true)
+            case "$entries_mnemonic_hist" in *"$entries_mnemonic_alpha"*) break ;; esac
+            sleep 0.25
+        done
+        printf '%s' "$entries_mnemonic_beta" | xclip -selection clipboard -display "$DISPLAY" 2>/dev/null || true
+        for entries_mnemonic_i in $(seq 1 40); do
+            entries_mnemonic_hist=$(gdbus call --session --dest org.kde.klipper --object-path /klipper \
+                --method org.kde.klipper.klipper.getClipboardHistoryMenu 2>/dev/null || true)
+            case "$entries_mnemonic_hist" in *"$entries_mnemonic_beta"*) break ;; esac
+            sleep 0.25
+        done
+        python3 "$entries_mnemonic_helper" --hold 90 "$entries_mnemonic_secret" \
+            >>/tmp/xinm-clipboard-seed-secret.log 2>&1 &
+        entries_mnemonic_secret_pid=$!
+        for entries_mnemonic_i in $(seq 1 40); do
+            [ "$(clipboard_x11_text)" = "$entries_mnemonic_secret" ] && break
+            sleep 0.2
+        done
+        entries_mnemonic_baseline=$(plasmashell_windows)
+        xdotool keydown ctrl 2>>"$XDOTOOL_LOG" || true; sleep 0.15
+        xdotool keydown alt 2>>"$XDOTOOL_LOG" || true; sleep 0.15
+        xdotool key k 2>>"$XDOTOOL_LOG" || true; sleep 0.2
+        xdotool keyup alt 2>>"$XDOTOOL_LOG" || true; sleep 0.1
+        xdotool keyup ctrl 2>>"$XDOTOOL_LOG" || true
+        if wait_new_window "$entries_mnemonic_baseline" 6 200; then
+            entries_mnemonic_win=$NEW_WIN
+            entries_mnemonic_x=$NEW_X; entries_mnemonic_y=$NEW_Y
+            entries_mnemonic_w=$NEW_W; entries_mnemonic_h=$NEW_H
+            xdotool windowfocus "$entries_mnemonic_win" 2>>"$XDOTOOL_LOG" || true
+            sleep 0.8
+            xdotool mousemove 100 100 2>>"$XDOTOOL_LOG" || true
+            sleep 0.3
+            # Row 2 (alpha, older): hover then click its Edit tool button.
+            xdotool mousemove "$(( entries_mnemonic_x + entries_mnemonic_w * 120 / 444 ))" \
+                "$(( entries_mnemonic_y + entries_mnemonic_h * 139 / 444 ))" 2>>"$XDOTOOL_LOG" || true
+            sleep 0.5
+            xdotool mousemove "$(( entries_mnemonic_x + entries_mnemonic_w * 379 / 444 ))" \
+                "$(( entries_mnemonic_y + entries_mnemonic_h * 139 / 444 ))" 2>>"$XDOTOOL_LOG" || true
+            sleep 0.5
+            xdotool click 1 2>>"$XDOTOOL_LOG" || true
+            sleep 1.2
+            import -window root "$CLIPBOARD_MNEMONIC_EDIT_SHOT" 2>>/tmp/xinm-import.log || true
+            crop_region "$CLIPBOARD_MNEMONIC_EDIT_SHOT" "$CLIPBOARD_MNEMONIC_EDIT_CROP" \
+                "$entries_mnemonic_x" "$entries_mnemonic_y" "$entries_mnemonic_w" "$entries_mnemonic_h"
+            # Save without changing alpha: it moves to the top and becomes the
+            # real clipboard contents.
+            xdotool mousemove "$(( entries_mnemonic_x + entries_mnemonic_w * 327 / 444 ))" \
+                "$(( entries_mnemonic_y + entries_mnemonic_h * 415 / 444 ))" 2>>"$XDOTOOL_LOG" || true
+            sleep 0.4
+            xdotool click 1 2>>"$XDOTOOL_LOG" || true
+            sleep 1.5
+            xdotool mousemove 100 100 2>>"$XDOTOOL_LOG" || true
+            sleep 0.4
+            for entries_mnemonic_i in $(seq 1 20); do
+                [ "$(clipboard_x11_text)" = "$entries_mnemonic_alpha" ] && break
+                sleep 0.2
+            done
+            entries_mnemonic_after_save_popup=no
+            case " $(plasmashell_windows) " in *" $entries_mnemonic_win "*) entries_mnemonic_after_save_popup=yes ;; esac
+            entries_mnemonic_after_save_clip=$(clipboard_x11_text)
+            entries_mnemonic_after_save_primary=$(clipboard_x11_primary_text)
+            entries_mnemonic_after_save_history=$(gdbus call --session --dest org.kde.klipper --object-path /klipper \
+                --method org.kde.klipper.klipper.getClipboardHistoryMenu 2>/dev/null || true)
+            if [ "$entries_mnemonic_after_save_popup" = yes ] \
+               && [ "$entries_mnemonic_after_save_clip" = "$entries_mnemonic_alpha" ] \
+               && [ "$entries_mnemonic_after_save_primary" = "$entries_mnemonic_alpha" ] \
+               && [ "$entries_mnemonic_after_save_history" = "$entries_mnemonic_expected_history" ]; then
+                entries_mnemonic_edit_ok=yes
+            fi
+            # A2: Alt+F while the popup is still open after EditPage save.
+            xdotool key --clearmodifiers alt+f 2>>"$XDOTOOL_LOG" || true
+            sleep 0.9
+            import -window root "$CLIPBOARD_MNEMONIC_SHOT" 2>>/tmp/xinm-import.log || true
+            crop_region "$CLIPBOARD_MNEMONIC_SHOT" "$CLIPBOARD_MNEMONIC_CROP" \
+                "$entries_mnemonic_x" "$entries_mnemonic_y" "$entries_mnemonic_w" "$entries_mnemonic_h"
+            entries_mnemonic_altf_popup=no
+            case " $(plasmashell_windows) " in *" $entries_mnemonic_win "*) entries_mnemonic_altf_popup=yes ;; esac
+            entries_mnemonic_altf_history=$(gdbus call --session --dest org.kde.klipper --object-path /klipper \
+                --method org.kde.klipper.klipper.getClipboardHistoryMenu 2>/dev/null || true)
+            entries_mnemonic_altf_clip=$(clipboard_x11_text)
+            entries_mnemonic_altf_error_pixels=$(clipboard_error_text_pixels "$CLIPBOARD_MNEMONIC_SHOT" \
+                "$entries_mnemonic_x" "$entries_mnemonic_y" "$entries_mnemonic_w" "$entries_mnemonic_h")
+            if [ "$entries_mnemonic_altf_popup" = yes ] \
+               && [ "$entries_mnemonic_altf_history" = "$entries_mnemonic_expected_history" ] \
+               && [ "$entries_mnemonic_altf_clip" = "$entries_mnemonic_alpha" ] \
+               && [ "${entries_mnemonic_altf_error_pixels:-1}" -eq 0 ]; then
+                entries_mnemonic_altf_ok=yes
+            fi
+            # Type z: focus was reset to the search field, so the list shows
+            # No matches with the clear X visible while history stays intact.
+            xdotool key --clearmodifiers z 2>>"$XDOTOOL_LOG" || true
+            sleep 0.8
+            import -window root "$CLIPBOARD_MNEMONIC_FILTER_SHOT" 2>>/tmp/xinm-import.log || true
+            crop_region "$CLIPBOARD_MNEMONIC_FILTER_SHOT" "$CLIPBOARD_MNEMONIC_FILTER_CROP" \
+                "$entries_mnemonic_x" "$entries_mnemonic_y" "$entries_mnemonic_w" "$entries_mnemonic_h"
+            read -r entries_mnemonic_filter_bands entries_mnemonic_filter_w <<<"$(clipboard_list_bands "$CLIPBOARD_MNEMONIC_FILTER_SHOT" \
+                "$entries_mnemonic_x" "$entries_mnemonic_y" "$entries_mnemonic_w" "$entries_mnemonic_h")"
+            entries_mnemonic_filter_clearx=$(clipboard_search_clear_x_ink "$CLIPBOARD_MNEMONIC_FILTER_SHOT" \
+                "$entries_mnemonic_x" "$entries_mnemonic_y" "$entries_mnemonic_w" "$entries_mnemonic_h")
+            entries_mnemonic_filter_popup=no
+            case " $(plasmashell_windows) " in *" $entries_mnemonic_win "*) entries_mnemonic_filter_popup=yes ;; esac
+            entries_mnemonic_filter_history=$(gdbus call --session --dest org.kde.klipper --object-path /klipper \
+                --method org.kde.klipper.klipper.getClipboardHistoryMenu 2>/dev/null || true)
+            xdotool key --clearmodifiers Escape 2>>"$XDOTOOL_LOG" || true
+            sleep 0.7
+            import -window root "$CLIPBOARD_MNEMONIC_FILTER_CLEARED" 2>>/tmp/xinm-import.log || true
+            read -r entries_mnemonic_filter_cleared_bands entries_mnemonic_filter_cleared_w <<<"$(clipboard_list_bands "$CLIPBOARD_MNEMONIC_FILTER_CLEARED" \
+                "$entries_mnemonic_x" "$entries_mnemonic_y" "$entries_mnemonic_w" "$entries_mnemonic_h")"
+            entries_mnemonic_filter_cleared_popup=no
+            case " $(plasmashell_windows) " in *" $entries_mnemonic_win "*) entries_mnemonic_filter_cleared_popup=yes ;; esac
+            entries_mnemonic_filter_cleared_history=$(gdbus call --session --dest org.kde.klipper --object-path /klipper \
+                --method org.kde.klipper.klipper.getClipboardHistoryMenu 2>/dev/null || true)
+            if [ "$entries_mnemonic_filter_popup" = yes ] \
+               && [ "${entries_mnemonic_filter_bands:-99}" -eq 0 ] \
+               && [ "${entries_mnemonic_filter_clearx:-0}" -ge 150 ] \
+               && [ "$entries_mnemonic_filter_history" = "$entries_mnemonic_expected_history" ] \
+               && [ "$entries_mnemonic_filter_cleared_popup" = yes ] \
+               && [ "${entries_mnemonic_filter_cleared_bands:-0}" -ge 2 ] \
+               && [ "$entries_mnemonic_filter_cleared_history" = "$entries_mnemonic_expected_history" ]; then
+                entries_mnemonic_filter_ok=yes
+            fi
+            xdotool key --clearmodifiers Escape 2>>"$XDOTOOL_LOG" || true
+            sleep 0.7
+            if wait_window_gone "$entries_mnemonic_win" 4; then
+                entries_mnemonic_closed_after_escape=yes
+            fi
+        fi
+        kill "$entries_mnemonic_secret_pid" 2>/dev/null || true
+        wait "$entries_mnemonic_secret_pid" 2>/dev/null || true
+        sleep 0.6
+        sleep 0.4
 
+        # B: reopen the popup with another secret owner, select the top row
+        # with Down, and press Alt+F again: history and clipboard stay intact.
+        python3 "$entries_mnemonic_helper" --hold 90 "$entries_mnemonic_secret2" \
+            >>/tmp/xinm-clipboard-seed-secret.log 2>&1 &
+        entries_mnemonic_secret2_pid=$!
+        for entries_mnemonic_i in $(seq 1 40); do
+            [ "$(clipboard_x11_text)" = "$entries_mnemonic_secret2" ] && break
+            sleep 0.2
+        done
+        entries_mnemonic_baseline2=$(plasmashell_windows)
+        xdotool keydown ctrl 2>>"$XDOTOOL_LOG" || true; sleep 0.15
+        xdotool keydown alt 2>>"$XDOTOOL_LOG" || true; sleep 0.15
+        xdotool key k 2>>"$XDOTOOL_LOG" || true; sleep 0.2
+        xdotool keyup alt 2>>"$XDOTOOL_LOG" || true; sleep 0.1
+        xdotool keyup ctrl 2>>"$XDOTOOL_LOG" || true
+        if wait_new_window "$entries_mnemonic_baseline2" 6 200; then
+            entries_mnemonic_reopen_win=$NEW_WIN
+            entries_mnemonic_rx=$NEW_X; entries_mnemonic_ry=$NEW_Y
+            entries_mnemonic_rw=$NEW_W; entries_mnemonic_rh=$NEW_H
+            xdotool windowfocus "$entries_mnemonic_reopen_win" 2>>"$XDOTOOL_LOG" || true
+            sleep 0.8
+            xdotool mousemove 100 100 2>>"$XDOTOOL_LOG" || true
+            sleep 0.3
+            xdotool key --clearmodifiers Down 2>>"$XDOTOOL_LOG" || true
+            sleep 0.6
+            xdotool key --clearmodifiers alt+f 2>>"$XDOTOOL_LOG" || true
+            sleep 0.9
+            import -window root "$CLIPBOARD_MNEMONIC_REOPEN_SHOT" 2>>/tmp/xinm-import.log || true
+            crop_region "$CLIPBOARD_MNEMONIC_REOPEN_SHOT" "$CLIPBOARD_MNEMONIC_REOPEN_CROP" \
+                "$entries_mnemonic_rx" "$entries_mnemonic_ry" "$entries_mnemonic_rw" "$entries_mnemonic_rh"
+            entries_mnemonic_reopen_popup=no
+            case " $(plasmashell_windows) " in *" $entries_mnemonic_reopen_win "*) entries_mnemonic_reopen_popup=yes ;; esac
+            entries_mnemonic_reopen_history=$(gdbus call --session --dest org.kde.klipper --object-path /klipper \
+                --method org.kde.klipper.klipper.getClipboardHistoryMenu 2>/dev/null || true)
+            entries_mnemonic_reopen_clip=$(clipboard_x11_text)
+            xdotool key --clearmodifiers z 2>>"$XDOTOOL_LOG" || true
+            sleep 0.8
+            import -window root "$CLIPBOARD_MNEMONIC_REOPEN_Z" 2>>/tmp/xinm-import.log || true
+            read -r entries_mnemonic_reopen_z_bands entries_mnemonic_reopen_z_w <<<"$(clipboard_list_bands "$CLIPBOARD_MNEMONIC_REOPEN_Z" \
+                "$entries_mnemonic_rx" "$entries_mnemonic_ry" "$entries_mnemonic_rw" "$entries_mnemonic_rh")"
+            entries_mnemonic_reopen_z_clearx=$(clipboard_search_clear_x_ink "$CLIPBOARD_MNEMONIC_REOPEN_Z" \
+                "$entries_mnemonic_rx" "$entries_mnemonic_ry" "$entries_mnemonic_rw" "$entries_mnemonic_rh")
+            entries_mnemonic_reopen_z_popup=no
+            case " $(plasmashell_windows) " in *" $entries_mnemonic_reopen_win "*) entries_mnemonic_reopen_z_popup=yes ;; esac
+            xdotool key --clearmodifiers Escape 2>>"$XDOTOOL_LOG" || true
+            sleep 0.7
+            import -window root "$CLIPBOARD_MNEMONIC_REOPEN_CLEARED" 2>>/tmp/xinm-import.log || true
+            read -r entries_mnemonic_reopen_cleared_bands entries_mnemonic_reopen_cleared_w <<<"$(clipboard_list_bands "$CLIPBOARD_MNEMONIC_REOPEN_CLEARED" \
+                "$entries_mnemonic_rx" "$entries_mnemonic_ry" "$entries_mnemonic_rw" "$entries_mnemonic_rh")"
+            entries_mnemonic_reopen_cleared_popup=no
+            case " $(plasmashell_windows) " in *" $entries_mnemonic_reopen_win "*) entries_mnemonic_reopen_cleared_popup=yes ;; esac
+            entries_mnemonic_reopen_cleared_history=$(gdbus call --session --dest org.kde.klipper --object-path /klipper \
+                --method org.kde.klipper.klipper.getClipboardHistoryMenu 2>/dev/null || true)
+            if [ "$entries_mnemonic_reopen_popup" = yes ] \
+               && [ "$entries_mnemonic_reopen_history" = "$entries_mnemonic_expected_history" ] \
+               && [ "$entries_mnemonic_reopen_clip" = "$entries_mnemonic_secret2" ] \
+               && [ "$entries_mnemonic_reopen_z_popup" = yes ] \
+               && [ "${entries_mnemonic_reopen_z_bands:-99}" -eq 0 ] \
+               && [ "${entries_mnemonic_reopen_z_clearx:-0}" -ge 150 ] \
+               && [ "$entries_mnemonic_reopen_cleared_popup" = yes ] \
+               && [ "${entries_mnemonic_reopen_cleared_bands:-0}" -ge 2 ] \
+               && [ "$entries_mnemonic_reopen_cleared_history" = "$entries_mnemonic_expected_history" ]; then
+                entries_mnemonic_reopen_ok=yes
+            fi
+            xdotool key --clearmodifiers Escape 2>>"$XDOTOOL_LOG" || true
+            wait_window_gone "$entries_mnemonic_reopen_win" 4 || true
+        fi
+        kill "$entries_mnemonic_secret2_pid" 2>/dev/null || true
+        wait "$entries_mnemonic_secret2_pid" 2>/dev/null || true
+        gdbus call --session --dest org.kde.klipper --object-path /klipper \
+            --method org.kde.klipper.klipper.clearClipboardHistory >/dev/null 2>&1 || true
+        gdbus call --session --dest org.kde.klipper --object-path /klipper \
+            --method org.kde.klipper.klipper.clearClipboardContents >/dev/null 2>&1 || true
+        for entries_mnemonic_i in $(seq 1 20); do
+            entries_mnemonic_hist=$(gdbus call --session --dest org.kde.klipper --object-path /klipper \
+                --method org.kde.klipper.klipper.getClipboardHistoryMenu 2>/dev/null || true)
+            case "$entries_mnemonic_hist" in "(@as [],)"*) entries_mnemonic_cleaned=yes; break ;; esac
+            sleep 0.2
+        done
+        echo "entries_shortcut_clipboard_mnemonic_edit=${entries_mnemonic_edit_ok:-no} clipboard=${entries_mnemonic_after_save_clip:-none} primary=${entries_mnemonic_after_save_primary:-none} history=${entries_mnemonic_after_save_history:-none}"
+        echo "entries_shortcut_clipboard_mnemonic_altf=${entries_mnemonic_altf_ok:-no} popup=${entries_mnemonic_altf_popup:-no} error_pixels=${entries_mnemonic_altf_error_pixels:-99} clipboard=${entries_mnemonic_altf_clip:-none} history=${entries_mnemonic_altf_history:-none}"
+        echo "entries_shortcut_clipboard_mnemonic_filter=${entries_mnemonic_filter_ok:-no} popup=${entries_mnemonic_filter_popup:-no} bands=${entries_mnemonic_filter_bands:-0}/${entries_mnemonic_filter_w:-0} clearx=${entries_mnemonic_filter_clearx:-0} after_escape_popup=${entries_mnemonic_filter_cleared_popup:-no} after_escape_bands=${entries_mnemonic_filter_cleared_bands:-0}/${entries_mnemonic_filter_cleared_w:-0} history=${entries_mnemonic_filter_history:-none}"
+        echo "entries_shortcut_clipboard_mnemonic_reopen=${entries_mnemonic_reopen_ok:-no} popup=${entries_mnemonic_reopen_popup:-no} clipboard=${entries_mnemonic_reopen_clip:-none} history=${entries_mnemonic_reopen_history:-none} z_bands=${entries_mnemonic_reopen_z_bands:-0}/${entries_mnemonic_reopen_z_w:-0} z_clearx=${entries_mnemonic_reopen_z_clearx:-0} cleared_popup=${entries_mnemonic_reopen_cleared_popup:-no} cleared_bands=${entries_mnemonic_reopen_cleared_bands:-0}/${entries_mnemonic_reopen_cleared_w:-0} cleared_history=${entries_mnemonic_reopen_cleared_history:-none}"
+        echo "entries_shortcut_clipboard_mnemonic_escape_closed=${entries_mnemonic_closed_after_escape:-no}"
+        echo "entries_shortcut_clipboard_mnemonic_cleaned=${entries_mnemonic_cleaned:-no}"
         # Escape with an empty filter closes the popup when it is still open
         # after search testing / cancel path.
         if case " $(plasmashell_windows) " in *" $entries_popup_win "*) true ;; *) false ;; esac; then
@@ -6756,6 +7062,12 @@ esac
 [ "${entries_kbd_paste_ok:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-kbd-paste-broken"
 [ "${entries_kbd_restored_ok:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-kbd-filter-not-restored"
 [ "${entries_kbd_cleaned:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-kbd-not-cleaned"
+[ "${entries_mnemonic_edit_ok:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-mnemonic-edit-failed"
+[ "${entries_mnemonic_altf_ok:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-mnemonic-altf-deleted"
+[ "${entries_mnemonic_filter_ok:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-mnemonic-filter-broken"
+[ "${entries_mnemonic_reopen_ok:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-mnemonic-reopen-broken"
+[ "${entries_mnemonic_closed_after_escape:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-mnemonic-escape-did-not-close"
+[ "${entries_mnemonic_cleaned:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-mnemonic-not-cleaned"
 [ "${entries_clear_x:-0}" -le 0 ] && fail="$fail entries-shortcut-clear-button-not-found"
 [ "${cancel_discard_row_diff:-0}" -lt 100 ] && fail="$fail entries-cancel-row-not-changed"
 [ "${cancel_discard_apply_diff:-0}" -lt 20 ] && fail="$fail entries-cancel-apply-not-enabled"

@@ -392,6 +392,37 @@ Host bring-up, all under `host-build/` and **not** committed:
   pixel-identical, a single Escape closes the popup, and Ctrl+V still pastes
   into the filter (one matching row), Escape restores both rows, and a second
   Escape closes the popup.
+  Icon-only Clipboard controls no longer register invisible automatic
+  Alt+letter shortcuts: `PlasmaComponents3.ToolButton` enables Kirigami's
+  `MnemonicData`, which assigned Alt+F to "Remove from history". After
+  `EditPage` closed and the popup was reopened with keyboard focus left on a
+  row delegate, pressing Alt+F silently deleted the selected history entry and
+  switched the clipboard to the next row. `DelegateToolButtons.qml` (row
+  tools) and `ClipboardMenu.qml`'s Clear History button now set
+  `Kirigami.MnemonicData.enabled: false`; `main.qml`'s `onExpandedChanged`
+  resets keyboard focus to `menu.filter` via `Qt.callLater` when the menu is
+  expanded and not editing. `ClipboardMenu.onRemove` also clears
+  `currentIndex` and sets `resetSelectionAfterRemove`; the ListView
+  `HoverHandler` clears that flag once the pointer leaves, debounced by a
+  200 ms `Timer` so the transient `hovered=false` event emitted while
+  `model.remove()` replaces delegates cannot re-enable hover selection and
+  select the row that slides under the idle pointer (the timer also releases
+  the guard for keyboard deletions when the pointer is outside the list), and
+  `ClipboardItemDelegate.qml`'s hover-selection binding stays paused while it
+  is set. Without that guard the row that moves under the idle mouse pointer
+  after a deletion becomes current/highlighted with its inline tools when the
+  pointer leaves (breaking the existing one-unselected-row removal and
+  filtered-search pixel checks). The test edits row 2 (`alpha`) and saves
+  unchanged, presses Alt+F both in the still-open popup and after
+  closing/reopening it with Down on the top row (history `[alpha, beta]` and
+  clipboard/primary stay intact), types `z` to reach the No matches
+  placeholder with the clear X visible, and checks Escape clears the filter
+  without closing the popup, then a second Escape closes it. Screenshots:
+  `plasma-tray-clipboard-mnemonic-edit{,-crop}.png`,
+  `plasma-tray-clipboard-mnemonic-altf{,-crop}.png`,
+  `plasma-tray-clipboard-mnemonic-filter{,-crop}.png`, and
+  `plasma-tray-clipboard-mnemonic-reopen{,-crop}.png`
+  (`patches/plasma-workspace-xinm-clipboard-mnemonic-focus.patch`).
   `PlasmoidPopupsContainer.qml`'s heading/footer merge bindings now null-guard
   `activeApplet.fullRepresentationItem.header/footer`; closing the new pushed
   pages exposed `TypeError: Cannot read property 'visible' of null` in the
