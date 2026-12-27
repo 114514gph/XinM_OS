@@ -382,6 +382,16 @@ Host bring-up, all under `host-build/` and **not** committed:
   so the test can check with `xclip -o` that row 2 click, top-row click,
   unchanged Save and edit Save all put the expected text into both
   CLIPBOARD and PRIMARY (`patches/plasma-workspace-xinm-clipboard-x11-data-path.patch`).
+  Clipboard list keyboard shortcuts no longer corrupt the search filter: with
+  the list focused, Ctrl+C / Ctrl+A used to forward Qt's control characters
+  into the literal search filter and hide every row, and Escape only cleared
+  that invisible filter instead of closing the popup. `forwardToFilter()` now
+  handles Ctrl+V paste first, ignores Ctrl/Alt/Meta combinations and rejects
+  non-printable key text (`patches/plasma-workspace-xinm-clipboard-shortcut-filter.patch`).
+  The test checks Ctrl+C and Ctrl+A leave the selected-row screenshot
+  pixel-identical, a single Escape closes the popup, and Ctrl+V still pastes
+  into the filter (one matching row), Escape restores both rows, and a second
+  Escape closes the popup.
   `PlasmoidPopupsContainer.qml`'s heading/footer merge bindings now null-guard
   `activeApplet.fullRepresentationItem.header/footer`; closing the new pushed
   pages exposed `TypeError: Cannot read property 'visible' of null` in the

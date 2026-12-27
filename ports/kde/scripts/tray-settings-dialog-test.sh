@@ -270,6 +270,16 @@
 #      Klipper ignores) is replaced by the top row on a top-row click and on an
 #      unchanged EditPage Save; saving an edited text also updates the real
 #      CLIPBOARD/PRIMARY.
+#  35. Clipboard list keyboard shortcuts: with the history list focused (after
+#      Down), Ctrl+C / Ctrl+A used to forward Qt's control characters into the
+#      literal search filter, hiding every row; one Escape only cleared that
+#      invisible filter instead of closing the popup. Ctrl/Alt/Meta combos
+#      other than Ctrl+V are now ignored and non-printable text is rejected.
+#      The test checks Ctrl+C and Ctrl+A leave the selected row pixel-identical
+#      and history unchanged, a single Escape closes the popup because the
+#      filter stayed empty, while Ctrl+V still pastes the clipboard into the
+#      filter (one matching row), Escape restores both rows, and the second
+#      Escape closes the popup.
 #
 # usage: tray-settings-dialog-test.sh SHOT_DIR [SCREENSHOT]
 set -uo pipefail
@@ -350,6 +360,13 @@ CLIPBOARD_UPPER_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-filter-uppercase.png"
 CLIPBOARD_UPPER_CROP="$SHOT_DIR/xinm-plasma-tray-clipboard-filter-uppercase-crop.png"
 CLIPBOARD_CLEARX_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-filter-clear-x.png"
 CLIPBOARD_CLEARX_CROP="$SHOT_DIR/xinm-plasma-tray-clipboard-filter-clear-x-crop.png"
+CLIPBOARD_KBD_CTRL_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-kbd-ctrl.png"
+CLIPBOARD_KBD_CTRL_CROP="$SHOT_DIR/xinm-plasma-tray-clipboard-kbd-ctrl-crop.png"
+CLIPBOARD_KBD_PASTE_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-kbd-paste.png"
+CLIPBOARD_KBD_PASTE_CROP="$SHOT_DIR/xinm-plasma-tray-clipboard-kbd-paste-crop.png"
+CLIPBOARD_KBD_BEFORE=/tmp/xinm-tray-clipboard-r35-before.png
+CLIPBOARD_KBD_CTRL_A=/tmp/xinm-tray-clipboard-r35-ctrl-a.png
+CLIPBOARD_KBD_RESTORED=/tmp/xinm-tray-clipboard-r35-restored.png
 CLIPBOARD_BARCODE_ESCAPED=/tmp/xinm-tray-clipboard-barcode-escaped.png
 CLIPBOARD_BARCODE_REOPENED=/tmp/xinm-tray-clipboard-barcode-reopened.png
 CLIPBOARD_BARCODE_MENU_ESCAPED=/tmp/xinm-tray-clipboard-barcode-menu-escaped.png
@@ -4371,6 +4388,172 @@ c.commit(); c.close(); print("yes")' "$KLIPPER_DATABASE" 2>/dev/null || true)
         echo "entries_shortcut_clipboard_x11_edit_save=${entries_clip_sync_edited_ok:-no} popup=${entries_clip_sync_edited_popup:-no} clipboard=${entries_clip_sync_edited_clipboard:-|none} primary=${entries_clip_sync_edited_primary:-|none} history=${entries_clip_sync_edited_history:-none}"
         echo "entries_shortcut_clipboard_x11_cleaned=${entries_clip_sync_cleaned:-no}"
 
+        # Keyboard shortcuts while the history list has focus (r35): ignore
+        # Ctrl/Alt/Meta combinations (except Ctrl+V paste) and non-printable
+        # text so shortcuts such as Ctrl+C/Ctrl+A cannot leak control
+        # characters into the literal search filter and hide every row.
+        entries_kbd_alpha="XinM Clipboard r35 alpha"
+        entries_kbd_beta="XinM Clipboard r35 beta"
+        entries_kbd_ctrl_ok=no
+        entries_kbd_ctrl_a_ok=no
+        entries_kbd_escape_closed=no
+        entries_kbd_paste_ok=no
+        entries_kbd_restored_ok=no
+        entries_kbd_cleaned=no
+        entries_kbd_before_history='none'
+        entries_kbd_ctrl_history='none'
+        entries_kbd_ctrl_a_history='none'
+        entries_kbd_paste_history='none'
+        entries_kbd_restored_history='none'
+        gdbus call --session --dest org.kde.klipper --object-path /klipper \
+            --method org.kde.klipper.klipper.clearClipboardHistory >/dev/null 2>&1 || true
+        gdbus call --session --dest org.kde.klipper --object-path /klipper \
+            --method org.kde.klipper.klipper.clearClipboardContents >/dev/null 2>&1 || true
+        for entries_kbd_i in $(seq 1 20); do
+            entries_kbd_hist=$(gdbus call --session --dest org.kde.klipper --object-path /klipper \
+                --method org.kde.klipper.klipper.getClipboardHistoryMenu 2>/dev/null || true)
+            case "$entries_kbd_hist" in "(@as [],)"*) break ;; esac
+            sleep 0.2
+        done
+        printf '%s' "$entries_kbd_alpha" | xclip -selection clipboard -display "$DISPLAY" 2>/dev/null || true
+        for entries_kbd_i in $(seq 1 40); do
+            entries_kbd_hist=$(gdbus call --session --dest org.kde.klipper --object-path /klipper \
+                --method org.kde.klipper.klipper.getClipboardHistoryMenu 2>/dev/null || true)
+            case "$entries_kbd_hist" in *"$entries_kbd_alpha"*) break ;; esac
+            sleep 0.25
+        done
+        printf '%s' "$entries_kbd_beta" | xclip -selection clipboard -display "$DISPLAY" 2>/dev/null || true
+        for entries_kbd_i in $(seq 1 40); do
+            entries_kbd_hist=$(gdbus call --session --dest org.kde.klipper --object-path /klipper \
+                --method org.kde.klipper.klipper.getClipboardHistoryMenu 2>/dev/null || true)
+            case "$entries_kbd_hist" in *"$entries_kbd_beta"*) break ;; esac
+            sleep 0.25
+        done
+        entries_kbd_expected_history="(['${entries_kbd_beta}', '${entries_kbd_alpha}'],)"
+        entries_kbd_before_history=$(gdbus call --session --dest org.kde.klipper --object-path /klipper \
+            --method org.kde.klipper.klipper.getClipboardHistoryMenu 2>/dev/null || true)
+
+        entries_kbd_baseline=$(plasmashell_windows)
+        xdotool keydown ctrl 2>>"$XDOTOOL_LOG" || true; sleep 0.15
+        xdotool keydown alt 2>>"$XDOTOOL_LOG" || true; sleep 0.15
+        xdotool key k 2>>"$XDOTOOL_LOG" || true; sleep 0.2
+        xdotool keyup alt 2>>"$XDOTOOL_LOG" || true; sleep 0.1
+        xdotool keyup ctrl 2>>"$XDOTOOL_LOG" || true
+        if wait_new_window "$entries_kbd_baseline" 6 200; then
+            entries_kbd_win=$NEW_WIN
+            entries_kbd_x=$NEW_X; entries_kbd_y=$NEW_Y
+            entries_kbd_w=$NEW_W; entries_kbd_h=$NEW_H
+            xdotool windowfocus "$entries_kbd_win" 2>>"$XDOTOOL_LOG" || true
+            xdotool mousemove 100 100 2>>"$XDOTOOL_LOG" || true
+            sleep 0.8
+            xdotool key --clearmodifiers Down 2>>"$XDOTOOL_LOG" || true
+            sleep 0.6
+            import -window root "$CLIPBOARD_KBD_BEFORE" 2>>/tmp/xinm-import.log || true
+            read -r entries_kbd_before_bands entries_kbd_before_w <<<"$(clipboard_list_bands "$CLIPBOARD_KBD_BEFORE" "$entries_kbd_x" "$entries_kbd_y" "$entries_kbd_w" "$entries_kbd_h")"
+            xdotool key --clearmodifiers ctrl+c 2>>"$XDOTOOL_LOG" || true
+            sleep 0.8
+            import -window root "$CLIPBOARD_KBD_CTRL_SHOT" 2>>/tmp/xinm-import.log || true
+            crop_region "$CLIPBOARD_KBD_CTRL_SHOT" "$CLIPBOARD_KBD_CTRL_CROP" \
+                "$entries_kbd_x" "$entries_kbd_y" "$entries_kbd_w" "$entries_kbd_h"
+            read -r entries_kbd_ctrl_bands entries_kbd_ctrl_w <<<"$(clipboard_list_bands "$CLIPBOARD_KBD_CTRL_SHOT" "$entries_kbd_x" "$entries_kbd_y" "$entries_kbd_w" "$entries_kbd_h")"
+            entries_kbd_ctrl_diff=$(diff_region "$CLIPBOARD_KBD_BEFORE" "$CLIPBOARD_KBD_CTRL_SHOT" \
+                "$entries_kbd_x" "$entries_kbd_y" "$entries_kbd_w" "$entries_kbd_h")
+            entries_kbd_ctrl_history=$(gdbus call --session --dest org.kde.klipper --object-path /klipper \
+                --method org.kde.klipper.klipper.getClipboardHistoryMenu 2>/dev/null || true)
+            if [ "${entries_kbd_before_bands:-0}" -ge 2 ] \
+               && [ "${entries_kbd_ctrl_bands:-0}" -eq "${entries_kbd_before_bands:-0}" ] \
+               && [ "${entries_kbd_ctrl_w:-0}" -eq "${entries_kbd_before_w:-0}" ] \
+               && [ "${entries_kbd_ctrl_diff:-999}" -le 200 ] \
+               && [ "$entries_kbd_ctrl_history" = "$entries_kbd_expected_history" ]; then
+                entries_kbd_ctrl_ok=yes
+            fi
+            xdotool key --clearmodifiers ctrl+a 2>>"$XDOTOOL_LOG" || true
+            sleep 0.8
+            import -window root "$CLIPBOARD_KBD_CTRL_A" 2>>/tmp/xinm-import.log || true
+            read -r entries_kbd_ctrl_a_bands entries_kbd_ctrl_a_w <<<"$(clipboard_list_bands "$CLIPBOARD_KBD_CTRL_A" "$entries_kbd_x" "$entries_kbd_y" "$entries_kbd_w" "$entries_kbd_h")"
+            entries_kbd_ctrl_a_diff=$(diff_region "$CLIPBOARD_KBD_BEFORE" "$CLIPBOARD_KBD_CTRL_A" \
+                "$entries_kbd_x" "$entries_kbd_y" "$entries_kbd_w" "$entries_kbd_h")
+            entries_kbd_ctrl_a_history=$(gdbus call --session --dest org.kde.klipper --object-path /klipper \
+                --method org.kde.klipper.klipper.getClipboardHistoryMenu 2>/dev/null || true)
+            if [ "${entries_kbd_ctrl_a_bands:-0}" -eq "${entries_kbd_before_bands:-0}" ] \
+               && [ "${entries_kbd_ctrl_a_w:-0}" -eq "${entries_kbd_before_w:-0}" ] \
+               && [ "${entries_kbd_ctrl_a_diff:-999}" -le 200 ] \
+               && [ "$entries_kbd_ctrl_a_history" = "$entries_kbd_expected_history" ]; then
+                entries_kbd_ctrl_a_ok=yes
+            fi
+            # Filter is still empty, so one Escape closes the popup directly.
+            xdotool key --clearmodifiers Escape 2>>"$XDOTOOL_LOG" || true
+            if wait_window_gone "$entries_kbd_win" 4; then
+                entries_kbd_escape_closed=yes
+            fi
+            wait_window_gone "$entries_kbd_win" 1 || true
+
+            # Reopen the popup and verify Ctrl+V still pastes into the filter.
+            entries_kbd_baseline2=$(plasmashell_windows)
+            xdotool keydown ctrl 2>>"$XDOTOOL_LOG" || true; sleep 0.15
+            xdotool keydown alt 2>>"$XDOTOOL_LOG" || true; sleep 0.15
+            xdotool key k 2>>"$XDOTOOL_LOG" || true; sleep 0.2
+            xdotool keyup alt 2>>"$XDOTOOL_LOG" || true; sleep 0.1
+            xdotool keyup ctrl 2>>"$XDOTOOL_LOG" || true
+            if wait_new_window "$entries_kbd_baseline2" 6 200; then
+                entries_kbd_paste_win=$NEW_WIN
+                entries_kbd_paste_x=$NEW_X; entries_kbd_paste_y=$NEW_Y
+                entries_kbd_paste_w=$NEW_W; entries_kbd_paste_h=$NEW_H
+                xdotool windowfocus "$entries_kbd_paste_win" 2>>"$XDOTOOL_LOG" || true
+                xdotool mousemove 100 100 2>>"$XDOTOOL_LOG" || true
+                sleep 0.8
+                xdotool key --clearmodifiers Down 2>>"$XDOTOOL_LOG" || true
+                sleep 0.6
+                xdotool key --clearmodifiers ctrl+v 2>>"$XDOTOOL_LOG" || true
+                sleep 1.0
+                import -window root "$CLIPBOARD_KBD_PASTE_SHOT" 2>>/tmp/xinm-import.log || true
+                crop_region "$CLIPBOARD_KBD_PASTE_SHOT" "$CLIPBOARD_KBD_PASTE_CROP" \
+                    "$entries_kbd_paste_x" "$entries_kbd_paste_y" "$entries_kbd_paste_w" "$entries_kbd_paste_h"
+                read -r entries_kbd_paste_bands entries_kbd_paste_w <<<"$(clipboard_list_bands "$CLIPBOARD_KBD_PASTE_SHOT" "$entries_kbd_paste_x" "$entries_kbd_paste_y" "$entries_kbd_paste_w" "$entries_kbd_paste_h")"
+                entries_kbd_paste_popup=no
+                case " $(plasmashell_windows) " in *" $entries_kbd_paste_win "*) entries_kbd_paste_popup=yes ;; esac
+                entries_kbd_paste_history=$(gdbus call --session --dest org.kde.klipper --object-path /klipper \
+                    --method org.kde.klipper.klipper.getClipboardHistoryMenu 2>/dev/null || true)
+                if [ "$entries_kbd_paste_popup" = yes ] \
+                   && [ "${entries_kbd_paste_bands:-0}" -eq 1 ] \
+                   && [ "${entries_kbd_paste_w:-0}" -gt 0 ] \
+                   && [ "$entries_kbd_paste_history" = "$entries_kbd_expected_history" ]; then
+                    entries_kbd_paste_ok=yes
+                fi
+                xdotool key --clearmodifiers Escape 2>>"$XDOTOOL_LOG" || true
+                sleep 0.8
+                import -window root "$CLIPBOARD_KBD_RESTORED" 2>>/tmp/xinm-import.log || true
+                read -r entries_kbd_restored_bands entries_kbd_restored_w <<<"$(clipboard_list_bands "$CLIPBOARD_KBD_RESTORED" "$entries_kbd_paste_x" "$entries_kbd_paste_y" "$entries_kbd_paste_w" "$entries_kbd_paste_h")"
+                entries_kbd_restored_popup=no
+                case " $(plasmashell_windows) " in *" $entries_kbd_paste_win "*) entries_kbd_restored_popup=yes ;; esac
+                entries_kbd_restored_history=$(gdbus call --session --dest org.kde.klipper --object-path /klipper \
+                    --method org.kde.klipper.klipper.getClipboardHistoryMenu 2>/dev/null || true)
+                if [ "$entries_kbd_restored_popup" = yes ] \
+                   && [ "${entries_kbd_restored_bands:-0}" -ge 2 ] \
+                   && [ "$entries_kbd_restored_history" = "$entries_kbd_expected_history" ]; then
+                    entries_kbd_restored_ok=yes
+                fi
+                xdotool key --clearmodifiers Escape 2>>"$XDOTOOL_LOG" || true
+                wait_window_gone "$entries_kbd_paste_win" 4 || true
+            fi
+        fi
+        gdbus call --session --dest org.kde.klipper --object-path /klipper \
+            --method org.kde.klipper.klipper.clearClipboardHistory >/dev/null 2>&1 || true
+        gdbus call --session --dest org.kde.klipper --object-path /klipper \
+            --method org.kde.klipper.klipper.clearClipboardContents >/dev/null 2>&1 || true
+        for entries_kbd_i in $(seq 1 20); do
+            entries_kbd_hist=$(gdbus call --session --dest org.kde.klipper --object-path /klipper \
+                --method org.kde.klipper.klipper.getClipboardHistoryMenu 2>/dev/null || true)
+            case "$entries_kbd_hist" in "(@as [],)"*) entries_kbd_cleaned=yes; break ;; esac
+            sleep 0.2
+        done
+        echo "entries_shortcut_clipboard_kbd_ctrl=${entries_kbd_ctrl_ok:-no} bands_before=${entries_kbd_before_bands:-0}/${entries_kbd_before_w:-0} bands_after=${entries_kbd_ctrl_bands:-0}/${entries_kbd_ctrl_w:-0} diff=${entries_kbd_ctrl_diff:-999} history=${entries_kbd_ctrl_history:-none}"
+        echo "entries_shortcut_clipboard_kbd_ctrl_a=${entries_kbd_ctrl_a_ok:-no} bands=${entries_kbd_ctrl_a_bands:-0}/${entries_kbd_ctrl_a_w:-0} diff=${entries_kbd_ctrl_a_diff:-999} history=${entries_kbd_ctrl_a_history:-none}"
+        echo "entries_shortcut_clipboard_kbd_escape_closed=${entries_kbd_escape_closed:-no}"
+        echo "entries_shortcut_clipboard_kbd_paste=${entries_kbd_paste_ok:-no} popup=${entries_kbd_paste_popup:-no} bands=${entries_kbd_paste_bands:-0}/${entries_kbd_paste_w:-0} history=${entries_kbd_paste_history:-none}"
+        echo "entries_shortcut_clipboard_kbd_restore=${entries_kbd_restored_ok:-no} popup=${entries_kbd_restored_popup:-no} bands=${entries_kbd_restored_bands:-0}/${entries_kbd_restored_w:-0} history=${entries_kbd_restored_history:-none}"
+        echo "entries_shortcut_clipboard_kbd_cleaned=${entries_kbd_cleaned:-no}"
+
         # Escape with an empty filter closes the popup when it is still open
         # after search testing / cancel path.
         if case " $(plasmashell_windows) " in *" $entries_popup_win "*) true ;; *) false ;; esac; then
@@ -6567,6 +6750,12 @@ esac
 [ "${entries_clip_sync_unchanged_ok:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-x11-unchanged-save"
 [ "${entries_clip_sync_edited_ok:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-x11-edit-save"
 [ "${entries_clip_sync_cleaned:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-x11-not-cleaned"
+[ "${entries_kbd_ctrl_ok:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-kbd-ctrl-corrupted-filter"
+[ "${entries_kbd_ctrl_a_ok:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-kbd-ctrl-a-corrupted-filter"
+[ "${entries_kbd_escape_closed:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-kbd-escape-did-not-close"
+[ "${entries_kbd_paste_ok:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-kbd-paste-broken"
+[ "${entries_kbd_restored_ok:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-kbd-filter-not-restored"
+[ "${entries_kbd_cleaned:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-kbd-not-cleaned"
 [ "${entries_clear_x:-0}" -le 0 ] && fail="$fail entries-shortcut-clear-button-not-found"
 [ "${cancel_discard_row_diff:-0}" -lt 100 ] && fail="$fail entries-cancel-row-not-changed"
 [ "${cancel_discard_apply_diff:-0}" -lt 20 ] && fail="$fail entries-cancel-apply-not-enabled"

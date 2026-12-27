@@ -1,0 +1,45 @@
+diff -ruN a/klipper/declarative/qml/ClipboardMenu.qml b/klipper/declarative/qml/ClipboardMenu.qml
+--- a/klipper/declarative/qml/ClipboardMenu.qml	2026-12-27 18:50:04.173429036 +0800
++++ b/klipper/declarative/qml/ClipboardMenu.qml	2026-12-27 18:50:04.171429032 +0800
+@@ -93,17 +93,33 @@
+         }
+ 
+         function forwardToFilter() {
+-            if (filter.enabled && event.text !== "" && !filter.activeFocus) {
+-                clipboardMenu.view.currentIndex = -1
+-                if (event.matches(StandardKey.Paste)) {
+-                    filter.paste();
+-                } else {
+-                    filter.text = "";
+-                    filter.text += event.text;
+-                }
++            if (!filter.enabled || event.text === "" || filter.activeFocus) {
++                return;
++            }
++            if (event.matches(StandardKey.Paste)) {
++                clipboardMenu.view.currentIndex = -1;
++                filter.paste();
+                 filter.forceActiveFocus();
+                 event.accepted = true;
++                return;
++            }
++            // Ctrl/Alt/Meta combinations are shortcuts, not search input.
++            // Qt reports Ctrl+C (and similar) as a control character in
++            // event.text; inserting it made the literal RegExp filter match
++            // nothing and hid the whole history list.
++            if (event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier)) {
++                return;
++            }
++            // Likewise, Return/Enter/Tab/function keys have no printable text
++            // and must not leak control characters into the search field.
++            if (!/[^\x00-\x1f\x7f]/.test(event.text)) {
++                return;
+             }
++            clipboardMenu.view.currentIndex = -1;
++            filter.text = "";
++            filter.text += event.text;
++            filter.forceActiveFocus();
++            event.accepted = true;
+         }
+ 
+         switch(event.key) {
