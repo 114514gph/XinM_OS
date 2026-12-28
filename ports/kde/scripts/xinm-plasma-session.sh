@@ -458,6 +458,61 @@ if [ -x "$KGA" ] && [ -x "$PREFIX/bin/krunner" ]; then
         xdotool key Escape 2>>/tmp/xinm-xdotool.log || true
         sleep 2
     fi
+    # r38: verify the newly enabled runners, not just the overlay. The
+    # calculator result row ("2+2" -> Calculator 4) is activated with Return
+    # (KRunner rewrites the query to "4"), then Ctrl+A/Ctrl+C copies it to the
+    # X11 clipboard. Locations opens "/home/user" and hands file:///home/user
+    # to xdg-open; webshortcuts resolves "wiki plasma" to the configured
+    # default web search (DuckDuckGo in the clean session config). Recent Files
+    # is checked through the runner list because the isolated activities
+    # database has no recent documents to match.
+    KR_CALC_CLIP=""
+    KR_LOCATIONS_URL=""
+    if [ -n "$KR_WIN" ]; then
+        gdbus call --session --dest org.kde.krunner --object-path /App \
+            --method org.kde.krunner.App.querySingleRunner calculator "2+2" >/dev/null 2>&1 || true
+        sleep 4
+        KR_WIN=$(xdotool search --onlyvisible --name "^KRunner$" 2>/dev/null | head -1 || true)
+        [ -n "$KR_WIN" ] && xdotool windowmove "$KR_WIN" 694 300 2>/dev/null || true
+        [ -n "$KR_WIN" ] && xdotool windowfocus "$KR_WIN" 2>/dev/null || true
+        sleep 1
+        import -window root "$SHOT_DIR/xinm-plasma-krunner-calc.png" 2>>/tmp/xinm-import.log || true
+        xdotool key Return 2>>/tmp/xinm-xdotool.log || true
+        sleep 2
+        xdotool key --clearmodifiers ctrl+a 2>>/tmp/xinm-xdotool.log || true
+        sleep 0.2
+        xdotool key --clearmodifiers ctrl+c 2>>/tmp/xinm-xdotool.log || true
+        sleep 0.5
+        KR_CALC_CLIP=$(xclip -o -selection clipboard 2>/dev/null || true)
+        xdotool key Escape 2>>/tmp/xinm-xdotool.log || true
+        sleep 1
+
+        gdbus call --session --dest org.kde.krunner --object-path /App \
+            --method org.kde.krunner.App.querySingleRunner locations "/home/user" >/dev/null 2>&1 || true
+        sleep 4
+        KR_WIN=$(xdotool search --onlyvisible --name "^KRunner$" 2>/dev/null | head -1 || true)
+        [ -n "$KR_WIN" ] && xdotool windowmove "$KR_WIN" 694 300 2>/dev/null || true
+        [ -n "$KR_WIN" ] && xdotool windowfocus "$KR_WIN" 2>/dev/null || true
+        sleep 1
+        import -window root "$SHOT_DIR/xinm-plasma-krunner-locations.png" 2>>/tmp/xinm-import.log || true
+        xdotool key Return 2>>/tmp/xinm-xdotool.log || true
+        sleep 3
+        KR_LOCATIONS_URL=$(tail -1 /tmp/xinm-xdg-open.log 2>/dev/null || true)
+        xdotool key Escape 2>>/tmp/xinm-xdotool.log || true
+        sleep 1
+
+        gdbus call --session --dest org.kde.krunner --object-path /App \
+            --method org.kde.krunner.App.querySingleRunner krunner_webshortcuts "wiki plasma" >/dev/null 2>&1 || true
+        sleep 4
+        KR_WIN=$(xdotool search --onlyvisible --name "^KRunner$" 2>/dev/null | head -1 || true)
+        [ -n "$KR_WIN" ] && xdotool windowmove "$KR_WIN" 694 300 2>/dev/null || true
+        [ -n "$KR_WIN" ] && xdotool windowfocus "$KR_WIN" 2>/dev/null || true
+        sleep 1
+        import -window root "$SHOT_DIR/xinm-plasma-krunner-webshortcuts.png" 2>>/tmp/xinm-import.log || true
+        xdotool key Escape 2>>/tmp/xinm-xdotool.log || true
+        sleep 2
+    fi
+    KR_LIST=$(QT_QPA_PLATFORM=xcb "$PREFIX/bin/krunner" --list 2>&1 || true)
     {
         echo "== krunner window =="
         echo "visible=${KR_WIN:-none}"
@@ -465,9 +520,26 @@ if [ -x "$KGA" ] && [ -x "$PREFIX/bin/krunner" ]; then
             echo "name=$(xdotool getwindowname "$KR_WIN" 2>/dev/null)"
             echo "geometry=${KR_GEOM:-unknown}"
         fi
+        echo "== krunner runner checks =="
+        echo "calculator_clip=${KR_CALC_CLIP:-missing}"
+        echo "locations_url=${KR_LOCATIONS_URL:-missing}"
         echo "== krunner plugins =="
-        "$PREFIX/bin/krunner" --list 2>&1 | head -10
+        printf '%s\n' "$KR_LIST"
     } >> /tmp/xinm-krunner.txt 2>&1 || true
+    kr_fail=""
+    [ -n "$KR_WIN" ] || kr_fail="$kr_fail window-missing"
+    [ "$KR_CALC_CLIP" = "4" ] || kr_fail="$kr_fail calculator-clipboard=${KR_CALC_CLIP:-empty}"
+    [ "$KR_LOCATIONS_URL" = "file:///home/user" ] || kr_fail="$kr_fail locations-url=${KR_LOCATIONS_URL:-empty}"
+    for kr_id in calculator locations krunner_recentdocuments krunner_webshortcuts; do
+        if ! printf '%s\n' "$KR_LIST" | grep -q ": ${kr_id}\$"; then
+            kr_fail="$kr_fail missing-runner=${kr_id}"
+        fi
+    done
+    if [ -n "$kr_fail" ]; then
+        echo "krunner-validation=failed:$kr_fail" | tee -a /tmp/xinm-krunner.txt >&2
+        exit 1
+    fi
+    echo "krunner-validation=ok" >> /tmp/xinm-krunner.txt
 
     # XinM: the daemon must also launch applications from their own
     # X-KDE-Shortcuts. Konsole declares Ctrl+Alt+T in share/applications and

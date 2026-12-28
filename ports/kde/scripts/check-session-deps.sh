@@ -80,6 +80,7 @@ pkg_for_lib() {
         libXtst.so.6) echo libxtst6 ;;
         libqrencode.so.4) echo libqrencode4 ;;
         libdmtx.so.0) echo libdmtx0b ;;
+        libqalculate.so.22) echo libqalculate22 ;;
         *) echo "" ;;
     esac
 }
@@ -88,6 +89,7 @@ for bin in "$PREFIX/bin/xembedsniproxy" "$PREFIX/bin/xinm-xembed-probe" \
            "$PREFIX/bin/xinm-sni-test" "$PREFIX/bin/xmterm" \
            "$PREFIX/bin/krunner" \
            "$PREFIX/lib/x86_64-linux-gnu/plugins/org.kde.kglobalacceld.platforms/KGlobalAccelDXcb.so" \
+           "$PREFIX/lib/x86_64-linux-gnu/plugins/kf6/krunner/calculator.so" \
            "$PREFIX/lib/x86_64-linux-gnu/libKF6Prison.so.6" \
            "$PREFIX/lib/x86_64-linux-gnu/qml/org/kde/prison/libprisonquickplugin.so" \
            "$PREFIX/lib/x86_64-linux-gnu/qml/org/kde/plasma/private/clipboard/libklipperplugin.so"; do

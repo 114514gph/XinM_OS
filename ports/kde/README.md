@@ -676,6 +676,24 @@ verifies that the installed `KGlobalAccelDXcb.so` still carries its
 `{"platforms":["xcb"]}` metadata: a plug-in without it makes the daemon log
 `Could not find any platform plugin` and turns every shortcut, Alt+Space
 included, into a silent no-op;
+`scripts/build-krunner.sh` builds milou and KRunner plus nine Plasma runner
+plug-ins: Applications (`services`), Command Line (`shell`), Places, Bookmarks,
+Desktop Sessions, Calculator, Locations, Recent Files and Web Search Keywords.
+Calculator needs host `libqalculate-dev` at build time and `libqalculate22`
+at runtime (`check-session-deps.sh` scans `calculator.so` with `ldd` and maps
+`libqalculate.so.22` to the package); `krunner_webshortcuts` links
+`libkworkspace`, whose reset-host build also needs `libwayland-dev`,
+`libwayland-bin`, `libxcb-util-dev` and `libxcb-randr0-dev`. `krunner_kill`
+is deliberately not built: its process-list scan blocks single-runner queries
+on this unprivileged test host and running a match sends a real signal. The
+Xvfb session's Alt+Space pass checks the installed plug-in list and then
+drives the new runners over `org.kde.krunner.App`: `2+2` shows a Calculator
+result and Return followed by Ctrl+A/Ctrl+C yields `4` on the X11 clipboard;
+the Locations query `/home/user` hands `file:///home/user` to the logging
+`xdg-open`; `wiki plasma` shows the Web Search Keywords result (screenshots
+`plasma-krunner-calc.png`, `plasma-krunner-locations.png`,
+`plasma-krunner-webshortcuts.png`); missing results are fatal
+(`krunner-validation=ok` is appended to `/tmp/xinm-krunner.txt`);
 `scripts/build-xembedsniproxy.sh` builds the legacy XEmbed bridge and
 `scripts/build-xembed-probe.sh` builds its Xlib test client;
 `scripts/xembed-tray-actions-test.sh` verifies tray-to-client activation,
