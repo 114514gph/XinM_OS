@@ -1326,3 +1326,35 @@ Plasma 桌面本体（面板 + 桌面容器 + 启动器）本轮**尚未出图**
   - Recent Files 只做插件安装/加载校验；整场新建 activities 数据库没有最近文件样本，未断言具体最近文件结果；Web Search Keywords 只截图结果行，不按 Return（避免真实打开浏览器/外网请求）；kill runner 不构建。
   - `krunner --list` 的 10 项含 Activities（`org.kde.activities2`）；其余未接入 runner 与长期缺口（Wayland 路径、KWin 窗口管理接入、原生 systemtray 其余 plasmoid 兼容、kglobalaccel pure-modifier、Konsole 整场构建验证）继续保留；未修改任何定时任务，未触碰 `ports/kde/apps/` 下其他 AI 的协作 WIP；XinM_AI 群聊保持暂停未发送消息。
 - 交付物：本轮提交并推送 GitHub `main`（114514gph/XinM_OS）；ZIP `docs/XinM-KRunner-Runners-v1.zip` 包含 `docs/verification.txt`、`docs/logs/`（112 个日志/审计快照）、`docs/screenshots/`（178 张）、`ports/kde/` 已提交源码/脚本/文档。
+
+## 2026-12-29 进展（第三十九轮）：接入 KRunner Help Runner，修复 `help`/`?` 触发词后空白导致定向帮助为空
+
+- 起点：5 仓 open issues 开始时为 0（提交前复查再次确认）；HEAD=`f1646f0`（r38）。工程根 `/home/user/Doubao/chats/38457169743916546`，KDE 根 `XinM_OS/ports/kde`。
+- 缺口与根因：
+  - **Help Runner 未构建安装**：`third_party/plasma-workspace/runners/helprunner` 已在上游源码树且 CMake 无条件加入，但 `build-krunner.sh` 的 ninja 目标和显式安装列表都未包含它，`krunner --list` 只有 9 个内置 runner 加 Activities。用户输入 `help` 或 `?` 无法查看 runner 用法。
+  - **上游 `help <runner>` 定向帮助为空**：`HelpRunner::match()` 用 `context.query().remove(matchRegex())` 去掉触发词，而 `setTriggerWords({"help", "?"})` 生成的 `matchRegex` 只匹配 `^help|\?`、不含分隔空格；`help calculator` 被处理后变成 `" calculator"`，`runner->id().contains(sanatizedQuery)` / `runner->name().contains(...)` 都匹配不到任何 runner。`help` 单独输入因清洗后为空串可列出总览，但 `help calculator`、`help places`、`? calculator` 都返回零结果，只显示 Web Search Keywords 的通用搜索行（修复前隔离诊断高度始终 80 px）。
+- 本轮改动：
+  1) `scripts/build-krunner.sh`：新增 `bin/kf6/krunner/helprunner.so` ninja 目标；显式安装列表加入 `helprunner.so`，现共 10 个内置 runner 插件；`--list` 输出上限从 25 行放宽到 30 行（现输出 11 项含 Activities）；头注释更新为 10 个插件并说明 Help Runner 无新增宿主包依赖。
+  2) `third_party/plasma-workspace/runners/helprunner/helprunner.cpp`：`const QString sanatizedQuery = context.query().remove(matchRegex()).simplified();`，在去掉触发词后裁剪首尾空白并折叠内部空白；新增补丁 `patches/plasma-workspace-xinm-helprunner-query-trim.patch`（1 个文件、1 个 hunk）。
+  3) `scripts/check-session-deps.sh`：`ldd` 扫描列表加入 `$PREFIX/lib/x86_64-linux-gnu/plugins/kf6/krunner/helprunner.so`。
+  4) `scripts/xinm-plasma-session.sh`（+49 行）：在既有 webshortcuts 验证后增加 Help Runner 整场断言并写 `/tmp/xinm-krunner.txt`：
+     - 全局查询 `help calculator`（走真实触发词路径而非 single runner）→ 截图 `xinm-plasma-krunner-help.png` → 读取窗口几何中的 HEIGHT 为 `KR_HELP_HEIGHT`；
+     - Escape 后全局查询 `help places` → Return（激活首条 Help Runner 匹配，把查询替换为示例 `places`）→ Ctrl+A/Ctrl+C → 读取 X11 剪贴板为 `KR_HELP_CLIP`；
+     - 断言 `KR_HELP_CLIP == places`、`KR_HELP_HEIGHT >= 100`，插件列表新增断言 `helprunner`；失败写 `krunner-validation=failed:<reason>` 并 exit 1，成功写 `krunner-validation=ok`。
+  5) `README.md`：更新 KRunner 段落为 10 个 runner，记录 Help Runner 空白裁剪修复与补丁、`check-session-deps.sh` 新增扫描、`help calculator` 截图与 `help places` Return 剪贴板断言、新截图 `plasma-krunner-help.png`。
+- 依赖恢复：宿主 `/usr` 重置后 apt 源切至阿里云镜像（备份 `/tmp/sources.list.bak-r39`），安装 `libnotify-bin libxcb-damage0 libxcb-composite0 libxcb-record0 libqrencode4 libdmtx0b libqalculate-dev libqalculate22 libxcb-res0 libwayland-bin libxcb-randr0-dev libwayland-dev libxcb-util-dev xclip`；apt 日志归档 `docs/logs/xinm-r39-apt.log`；`scripts/check-session-deps.sh` 输出 `session-deps=ok`。
+- 构建与隔离诊断：
+  - 首次运行 `JOBS=$(nproc) bash scripts/build-krunner.sh` 编译 `helprunner.so` 并安装，`rc=0`，`--list` 输出 `Help Runner: helprunner` 共 11 项；日志归档 `docs/logs/xinm-r39-build.log`（含修复后第二次构建）。
+  - 修复前隔离 Xvfb :139 诊断：`help` 总览窗口 602×352；全局 `help places` / `help calculator` / `? calculator` 均 80 px 且只显示 Web Search；single runner `help calculator` 为空的 42 px。修复后同一诊断：single/global `help places` 均为 134 px（Places 两行帮助），`help calculator` 与 `? calculator` 均为 270 px（Calculator 四行语法帮助）；全局 `help places` Return → Ctrl+A/C 剪贴板为 `places`，`help calculator` Return 得到示例占位 `<search term>`。
+  - 重新执行 `scripts/build-krunner.sh` 完成修复后编译安装（`rc=0`，第二次日志追加到 `docs/logs/xinm-r39-build.log`）。
+- 整场实拍验证（`XDG_RUNTIME_DIR=/tmp/xinm-r39-runtime SHOT_DIR=.../docs/screenshots XINM_KONSOLE_TEST=0 bash scripts/run-xinm-plasma-xvfb.sh`，Xvfb :107 1920×1080x24 软件渲染，归档 `docs/logs/run-r39a.log`）：`RUN_EXIT=0`、`session-deps=ok`、`grep -c 'fail=' /tmp/xinm-xembed.txt` = 0（450 行，101 条 entries 断言）、`status=settings-dialog-ok`；`Could not find any platform plugin` 在 run 日志与 plasmashell 日志均为 0 次；QML 审计 `/tmp/xinm-qml-audit.txt` 为 `typeerror=0 referenceerror=0 syntaxerror=0 bindingloop=0 propertyredefined=0 desktoploaderror=0`。
+- KRunner 新增整场指标（`docs/logs/xinm-krunner.txt` 24 行）：`calculator_clip=4`、`locations_url=file:///home/user`、`help_clip=places`、`help_height=270`、`krunner-validation=ok`；窗口在 `help calculator` 阶段为 567×270，插件列表 11 项含 `Help Runner: helprunner` 与 `Activities: org.kde.activities2`。新截图 `plasma-krunner-help.png` 已目检：紫色壁纸与深紫面板下居中 KRunner，搜索框 `help calculator`，四条 Calculator 帮助结果（`<search term>`、`=<search term>`、`<search term>=`、`sqrt(4)`）紫色高亮与浅色文字清晰。
+- 既有 r34-r38 回归全部通过：r34 X11 剪贴板 `x11_row_copy=yes`/`x11_top_row=yes`/`x11_unchanged_save=yes error_pixels=0`/`x11_edit_save=yes`/`x11_cleaned=yes`；r35 `kbd_ctrl=yes`/`kbd_ctrl_a=yes`/`kbd_paste=yes`/`kbd_restore=yes`/`kbd_escape_closed=yes`/`kbd_cleaned=yes`；r36 `mnemonic_edit=yes`/`mnemonic_altf=yes`/`mnemonic_filter=yes`/`mnemonic_reopen=yes`/`mnemonic_escape_closed=yes`/`mnemonic_cleaned=yes`；r37 图标亮像素 `entries_kbd=132 input_method=140 about_avatar=270 about_mail=66`；r38 Calculator `4`、Locations `file:///home/user`、Web Search Keywords 截图均正常；r37 快捷键触发计数与 Entries/Shortcuts/About/License 弹层回归通过。
+- 截图与日志归档：整场生成 150 张 `xinm-plasma-*`，全部映射覆盖为 `plasma-*`（原有 149 张刷新 + 新增 `plasma-krunner-help.png`），`docs/screenshots/` 共 179 文件（174 张 `plasma-*` + 5 张既有非 plasma 截图）；受跟踪截图变更 105 张 = 104 张二进制更新 + 1 张新增。`docs/logs/` 共 115 文件 = 102 个 `xinm-*`（本轮刷新当前会话快照 + 新增 `xinm-r39-apt.log`、`xinm-r39-build.log`）+ 13 个整场日志 `run-r27a/.../run-r38a.log` 加上 `run-r39a.log`。
+- 边界与仍未完成：
+  - 本轮按 X11/Xvfb 软件渲染验证，Wayland 路径未测试；Help Runner 只验证 `help calculator` 截图与 `help places` Return 的剪贴板替换，未逐一枚举所有 runner 的帮助文本；`help <unknown>` 仍按上游行为返回空列表，没有“未找到该 runner”提示。
+  - `help calculator` 的 270 px 窗口高度断言只证明结果区非空；具体行内容由截图目检确认（由 4 行 Calculator 语法组成），未做 OCR；`help places` Return 断言依赖示例字符串 `places` 为英文/非本地化字面量；`help calculator` Return 的示例占位 `<search term>` 受 locale 影响，未作为整场断言。
+  - 上游 `matchRegex` 仍会在查询任意位置含 `?` 时触发 Help Runner（例如带问号的自然语言），本轮只修复空白裁剪，不改变上游触发词正则设计；后续如需可单独评估。
+  - 其余未接入 runner：`kill` 继续明确不构建（进程扫描阻塞且会向真实进程发信号）；`appstream` 缺 AppStreamQt、`baloo` 缺 KF6Baloo 前缀依赖，均未接入。
+  - 长期缺口继续保留：KWin 窗口管理接入、原生 systemtray 其余 plasmoid 兼容、kglobalaccel pure-modifier、Konsole 整场构建验证、Wayland 路径、Clipboard 既有边界（保存失败英文硬编码、SQLite aux INSERT/磁盘满/KIO 失败回滚、Do not ask again Cancel/重启持久化、No matches Clear History 整场自动化、高级搜索边界、BarcodePage PDF417/EAN13/边距/颜色/拖拽、图片 delegate 等）；未修改任何定时任务，未触碰 `ports/kde/apps/` 下其他 AI 的协作 WIP，未触碰 `ports/kde/docs/icons-*`、`tools/rebuild-runtime-data.sh` 与顶层 `desktop` 未提交内容；XinM_AI 群聊保持暂停未发送消息。
+- 交付物：本轮提交并推送 GitHub `main`（114514gph/XinM_OS）；ZIP `docs/XinM-KRunner-Help-v1.zip` 包含 `docs/verification.txt`、`docs/logs/`（115 个日志/审计快照）、`docs/screenshots/`（179 张）、`ports/kde/` 已提交源码/补丁/脚本/文档。

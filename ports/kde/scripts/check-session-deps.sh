@@ -90,6 +90,7 @@ for bin in "$PREFIX/bin/xembedsniproxy" "$PREFIX/bin/xinm-xembed-probe" \
            "$PREFIX/bin/krunner" \
            "$PREFIX/lib/x86_64-linux-gnu/plugins/org.kde.kglobalacceld.platforms/KGlobalAccelDXcb.so" \
            "$PREFIX/lib/x86_64-linux-gnu/plugins/kf6/krunner/calculator.so" \
+           "$PREFIX/lib/x86_64-linux-gnu/plugins/kf6/krunner/helprunner.so" \
            "$PREFIX/lib/x86_64-linux-gnu/libKF6Prison.so.6" \
            "$PREFIX/lib/x86_64-linux-gnu/qml/org/kde/prison/libprisonquickplugin.so" \
            "$PREFIX/lib/x86_64-linux-gnu/qml/org/kde/plasma/private/clipboard/libklipperplugin.so"; do

@@ -1,0 +1,14 @@
+--- a/runners/helprunner/helprunner.cpp
++++ b/runners/helprunner/helprunner.cpp
+@@ -21,7 +21,10 @@
+ 
+ void HelpRunner::match(RunnerContext &context)
+ {
+-    const QString sanatizedQuery = context.query().remove(matchRegex());
++    // XinM: removing "help"/"?" leaves the separating space behind, so
++    // "help calculator" became " calculator" and matched no runner. Trim and
++    // collapse whitespace before comparing against runner ids and names.
++    const QString sanatizedQuery = context.query().remove(matchRegex()).simplified();
+     auto runners = m_manager->runners();
+     for (auto it = runners.begin(); it != runners.end();) {
+         if (*it == this || (*it)->syntaxes().isEmpty()) {

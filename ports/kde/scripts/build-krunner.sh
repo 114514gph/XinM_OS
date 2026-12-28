@@ -8,8 +8,9 @@
 #     plasma-workspace, so it has to be cloned and built here.
 #
 # Besides the original five runners (services, shell, places, bookmarks,
-# sessions) this builds the calculator, locations, recentdocuments and
-# webshortcuts runners. Build dependencies on a reset host:
+# sessions) this builds the calculator, locations, recentdocuments,
+# webshortcuts and helprunner runners (10 plugins total). Build dependencies
+# on a reset host:
 #   libqalculate-dev (pkg-config libqalculate > 2.0; runtime libqalculate22),
 #   libwayland-dev + libwayland-bin + libxcb-util-dev + libxcb-randr0-dev
 #   (needed to rebuild libkworkspace, which krunner_webshortcuts links).
@@ -58,16 +59,18 @@ ninja -C "$ROOT/build-persist/plasma-workspace" -j "$JOBS" \
     bin/kf6/krunner/calculator.so \
     bin/kf6/krunner/locations.so \
     bin/kf6/krunner/krunner_recentdocuments.so \
-    bin/kf6/krunner/krunner_webshortcuts.so
+    bin/kf6/krunner/krunner_webshortcuts.so \
+    bin/kf6/krunner/helprunner.so
 
 install -Dm755 "$ROOT/build-persist/plasma-workspace/bin/krunner" "$PREFIX/bin/krunner"
 mkdir -p "$PREFIX/lib/x86_64-linux-gnu/plugins/kf6/krunner"
-# Install only the nine supported runners explicitly; this avoids picking up
+# Install only the ten supported runners explicitly; this avoids picking up
 # stale or experimental plugins (such as a previously built krunner_kill.so)
 # that may still sit in the shared build tree.
 for runner in krunner_services.so krunner_shell.so krunner_placesrunner.so \
               krunner_bookmarksrunner.so krunner_sessions.so calculator.so \
-              locations.so krunner_recentdocuments.so krunner_webshortcuts.so; do
+              locations.so krunner_recentdocuments.so krunner_webshortcuts.so \
+              helprunner.so; do
     install -Dm755 "$ROOT/build-persist/plasma-workspace/bin/kf6/krunner/$runner" \
         "$PREFIX/lib/x86_64-linux-gnu/plugins/kf6/krunner/$runner"
 done
@@ -87,4 +90,4 @@ env LD_LIBRARY_PATH="$QT/lib:$PREFIX/lib/x86_64-linux-gnu:$PREFIX/lib${LD_LIBRAR
     QML2_IMPORT_PATH="$PREFIX/lib/x86_64-linux-gnu/qml:$QT/qml" \
     XDG_DATA_DIRS="$PREFIX/share:/usr/share${XDG_DATA_DIRS:+:$XDG_DATA_DIRS}" \
     QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-offscreen}" \
-    "$PREFIX/bin/krunner" --list 2>&1 | sed -n '1,25p'
+    "$PREFIX/bin/krunner" --list 2>&1 | sed -n '1,30p'

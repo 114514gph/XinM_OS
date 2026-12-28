@@ -465,9 +465,13 @@ if [ -x "$KGA" ] && [ -x "$PREFIX/bin/krunner" ]; then
     # to xdg-open; webshortcuts resolves "wiki plasma" to the configured
     # default web search (DuckDuckGo in the clean session config). Recent Files
     # is checked through the runner list because the isolated activities
-    # database has no recent documents to match.
+    # database has no recent documents to match. r39 adds Help Runner:
+    # "help calculator" must show the Calculator syntax rows (trimmed query),
+    # and Return on "help places" must replace the query with "places".
     KR_CALC_CLIP=""
     KR_LOCATIONS_URL=""
+    KR_HELP_CLIP=""
+    KR_HELP_HEIGHT=""
     if [ -n "$KR_WIN" ]; then
         gdbus call --session --dest org.kde.krunner --object-path /App \
             --method org.kde.krunner.App.querySingleRunner calculator "2+2" >/dev/null 2>&1 || true
@@ -511,6 +515,43 @@ if [ -x "$KGA" ] && [ -x "$PREFIX/bin/krunner" ]; then
         import -window root "$SHOT_DIR/xinm-plasma-krunner-webshortcuts.png" 2>>/tmp/xinm-import.log || true
         xdotool key Escape 2>>/tmp/xinm-xdotool.log || true
         sleep 2
+
+        # r39: Help Runner. Global query (not single-runner) exercises the
+        # real "help <runner>" trigger path. The upstream runner left the
+        # separating space after removing "help", so " calculator" matched no
+        # runner; the trim fix is checked visually and by Return replacing
+        # the query with the Places example "places".
+        gdbus call --session --dest org.kde.krunner --object-path /App \
+            --method org.kde.krunner.App.query "help calculator" >/dev/null 2>&1 || true
+        sleep 4
+        KR_WIN=$(xdotool search --onlyvisible --name "^KRunner$" 2>/dev/null | head -1 || true)
+        [ -n "$KR_WIN" ] && xdotool windowmove "$KR_WIN" 694 300 2>/dev/null || true
+        [ -n "$KR_WIN" ] && xdotool windowfocus "$KR_WIN" 2>/dev/null || true
+        sleep 1
+        import -window root "$SHOT_DIR/xinm-plasma-krunner-help.png" 2>>/tmp/xinm-import.log || true
+        if [ -n "$KR_WIN" ]; then
+            KR_HELP_GEOM=$(xdotool getwindowgeometry --shell "$KR_WIN" 2>/dev/null | tr '\n' ' ' || true)
+            KR_HELP_HEIGHT=$(printf '%s\n' "$KR_HELP_GEOM" | sed -n 's/.*HEIGHT=\([0-9]*\).*/\1/p')
+        fi
+        xdotool key Escape 2>>/tmp/xinm-xdotool.log || true
+        sleep 1
+
+        gdbus call --session --dest org.kde.krunner --object-path /App \
+            --method org.kde.krunner.App.query "help places" >/dev/null 2>&1 || true
+        sleep 4
+        KR_WIN=$(xdotool search --onlyvisible --name "^KRunner$" 2>/dev/null | head -1 || true)
+        [ -n "$KR_WIN" ] && xdotool windowmove "$KR_WIN" 694 300 2>/dev/null || true
+        [ -n "$KR_WIN" ] && xdotool windowfocus "$KR_WIN" 2>/dev/null || true
+        sleep 1
+        xdotool key Return 2>>/tmp/xinm-xdotool.log || true
+        sleep 2
+        xdotool key --clearmodifiers ctrl+a 2>>/tmp/xinm-xdotool.log || true
+        sleep 0.2
+        xdotool key --clearmodifiers ctrl+c 2>>/tmp/xinm-xdotool.log || true
+        sleep 0.5
+        KR_HELP_CLIP=$(xclip -o -selection clipboard 2>/dev/null || true)
+        xdotool key Escape 2>>/tmp/xinm-xdotool.log || true
+        sleep 2
     fi
     KR_LIST=$(QT_QPA_PLATFORM=xcb "$PREFIX/bin/krunner" --list 2>&1 || true)
     {
@@ -523,6 +564,8 @@ if [ -x "$KGA" ] && [ -x "$PREFIX/bin/krunner" ]; then
         echo "== krunner runner checks =="
         echo "calculator_clip=${KR_CALC_CLIP:-missing}"
         echo "locations_url=${KR_LOCATIONS_URL:-missing}"
+        echo "help_clip=${KR_HELP_CLIP:-missing}"
+        echo "help_height=${KR_HELP_HEIGHT:-missing}"
         echo "== krunner plugins =="
         printf '%s\n' "$KR_LIST"
     } >> /tmp/xinm-krunner.txt 2>&1 || true
@@ -530,7 +573,9 @@ if [ -x "$KGA" ] && [ -x "$PREFIX/bin/krunner" ]; then
     [ -n "$KR_WIN" ] || kr_fail="$kr_fail window-missing"
     [ "$KR_CALC_CLIP" = "4" ] || kr_fail="$kr_fail calculator-clipboard=${KR_CALC_CLIP:-empty}"
     [ "$KR_LOCATIONS_URL" = "file:///home/user" ] || kr_fail="$kr_fail locations-url=${KR_LOCATIONS_URL:-empty}"
-    for kr_id in calculator locations krunner_recentdocuments krunner_webshortcuts; do
+    [ "$KR_HELP_CLIP" = "places" ] || kr_fail="$kr_fail help-clipboard=${KR_HELP_CLIP:-empty}"
+    [ "${KR_HELP_HEIGHT:-0}" -ge 100 ] 2>/dev/null || kr_fail="$kr_fail help-height=${KR_HELP_HEIGHT:-empty}"
+    for kr_id in calculator helprunner locations krunner_recentdocuments krunner_webshortcuts; do
         if ! printf '%s\n' "$KR_LIST" | grep -q ": ${kr_id}\$"; then
             kr_fail="$kr_fail missing-runner=${kr_id}"
         fi
