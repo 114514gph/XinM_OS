@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <defs>
+    <linearGradient id="mailInk" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#DDD6FE"/>
+    </linearGradient>
+  </defs>
+  <rect x="7" y="5" width="14" height="14" rx="3.2" fill="#7C3AED" fill-opacity="0.30" stroke="url(#mailInk)" stroke-width="1.8"/>
+  <path d="M7.7 7.2 14 12.35 20.3 7.2" fill="none" stroke="url(#mailInk)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M2.5 9.4h3.3M3.8 13h2.2" fill="none" stroke="#A855F7" stroke-width="1.8" stroke-linecap="round"/>
+</svg>

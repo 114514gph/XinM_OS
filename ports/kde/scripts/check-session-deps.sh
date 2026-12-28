@@ -70,6 +70,7 @@ pkg_for_lib() {
         libxcb-damage.so.0) echo libxcb-damage0 ;;
         libxcb-composite.so.0) echo libxcb-composite0 ;;
         libxcb-res.so.0) echo libxcb-res0 ;;
+        libxcb-record.so.0) echo libxcb-record0 ;;
         libxcb-xfixes.so.0) echo libxcb-xfixes0 ;;
         libxcb-randr.so.0) echo libxcb-randr0 ;;
         libxcb-shm.so.0) echo libxcb-shm0 ;;
@@ -86,6 +87,7 @@ pkg_for_lib() {
 for bin in "$PREFIX/bin/xembedsniproxy" "$PREFIX/bin/xinm-xembed-probe" \
            "$PREFIX/bin/xinm-sni-test" "$PREFIX/bin/xmterm" \
            "$PREFIX/bin/krunner" \
+           "$PREFIX/lib/x86_64-linux-gnu/plugins/org.kde.kglobalacceld.platforms/KGlobalAccelDXcb.so" \
            "$PREFIX/lib/x86_64-linux-gnu/libKF6Prison.so.6" \
            "$PREFIX/lib/x86_64-linux-gnu/qml/org/kde/prison/libprisonquickplugin.so" \
            "$PREFIX/lib/x86_64-linux-gnu/qml/org/kde/plasma/private/clipboard/libklipperplugin.so"; do

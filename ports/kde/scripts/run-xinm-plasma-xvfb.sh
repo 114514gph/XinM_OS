@@ -51,7 +51,10 @@ bash "$ROOT/scripts/xinm-write-kdeglobals.sh" "$COLORSCHEME" "$CONFIG/kdeglobals
 # every SNI item whose icon is not a theme icon and froze the GUI thread in
 # access() on the FUSE prefix. Re-run every session because a touched icon
 # directory invalidates the cache again (and /usr is reset between rounds).
-sh "$ROOT/scripts/refresh-icon-cache.sh"
+# This also installs the tracked XinM theme overrides (light mail/user/globe
+# and keyboard icons) so the dark-purple dialogs never fall back to Breeze's
+# dark #232629 ColorScheme-Text variants on a fresh prefix.
+sh "$ROOT/scripts/install-xinm-icons.sh"
 
 cat > "$CONFIG/plasmarc" <<'EOF'
 [Theme]

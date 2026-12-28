@@ -302,6 +302,18 @@
 #      plasma-tray-clipboard-mnemonic-altf{,-crop}.png,
 #      plasma-tray-clipboard-mnemonic-filter{,-crop}.png,
 #      plasma-tray-clipboard-mnemonic-reopen{,-crop}.png.
+#  37. XinM light icon overrides for About / Entries dark silhouettes: Breeze's
+#      `user`, `mail-sent`, `globe`, `input-keyboard` and
+#      `input-keyboard-virtual` SVGs use a hard-coded #232629 fill, which on
+#      the dark purple settings dialog is a near-invisible silhouette. The XinM
+#      theme now ships light purple/white Fluent overrides in scalable/actions
+#      (user, mail-sent, globe) and scalable/devices (input-keyboard,
+#      input-keyboard-virtual), synced into the prefix by
+#      scripts/install-xinm-icons.sh on every session. The test measures bright
+#      icon ink inside the Entries Keyboard Layout / Input Method rows and the
+#      About author avatar / mail button (pre-fix each region had 0 bright
+#      pixels; post-fix each has >= 25), while about_targets detects the mail
+#      button whether it is drawn as the old dark icon or the new light one.
 #
 # usage: tray-settings-dialog-test.sh SHOT_DIR [SCREENSHOT]
 set -uo pipefail
@@ -827,6 +839,28 @@ print(ink)
 PY
 }
 
+# Count light glyph pixels inside an absolute screen rectangle, used to verify
+# that the XinM icon-theme overrides (mail/user/keyboard/input-keyboard) are
+# actually painted with light ink instead of Breeze's near-black #232629
+# silhouette on the dark purple dialogs. Expects: image x0 y0 x1 y1.
+icon_light_pixels() {
+    python3 - "$1" "$2" "$3" "$4" "$5" <<'PY'
+import sys
+from PIL import Image
+
+img = Image.open(sys.argv[1]).convert("RGB")
+x0, y0, x1, y1 = (int(v) for v in sys.argv[2:6])
+img_w, img_h = img.size
+count = 0
+for py in range(max(0, y0), min(img_h, y1)):
+    for px in range(max(0, x0), min(img_w, x1)):
+        r, g, b = img.getpixel((px, py))
+        if r + g + b >= 360:
+            count += 1
+print(count)
+PY
+}
+
 # Count red/pink error-label glyph pixels in the strip between the EditPage
 # text area and the Save/Cancel row. The empty strip has 0 such pixels; the
 # "Could not save changes" label renders ~800 red-dominant pixels, and purple
@@ -1323,6 +1357,27 @@ if lic and bug:
         ys = [py for py in range(b0, b1)
               if any(is_darkgray(*img.getpixel((px, py))) for px in range(r[0], r[-1] + 1))]
         mail = (min(ys), max(ys), r[0], r[-1])
+    if not mail:
+        # XinM light mail icon: the author row (avatar, name text, mail button)
+        # now has light ink only. The rightmost isolated 8..34 px wide column
+        # run in the author band is the mail ToolButton; the avatar sits at the
+        # far left and the author name never reaches that far right.
+        def is_icon_light(r, g, b):
+            return r + g + b >= 360
+        cols = [px for px in range(x0, x + w - 24)
+                if any(is_icon_light(*img.getpixel((px, py))) for py in range(b0, b1))]
+        runs = []
+        for c in cols:
+            if runs and c - runs[-1][-1] <= 3:
+                runs[-1].append(c)
+            else:
+                runs.append([c])
+        runs = [r for r in runs if 8 <= len(r) <= 34]
+        if runs:
+            r = runs[-1]
+            ys = [py for py in range(b0, b1)
+                  if any(is_icon_light(*img.getpixel((px, py))) for px in range(r[0], r[-1] + 1))]
+            mail = (min(ys), max(ys), r[0], r[-1])
 
 # Every box is (ymin, ymax, xmin, xmax); center() turns it into screen x, y.
 res = []
@@ -2066,6 +2121,14 @@ PY
 read -r entries_light_pixels entries_text_bands <<<"$entries_metrics"
 echo "entries_light_pixels=${entries_light_pixels:-0}"
 echo "entries_text_bands=${entries_text_bands:-0}"
+# r37: the Keyboard Layout and Input Method row icons are XinM light Fluent
+# overrides now. Before the fix these two boxes contained only #232629 ink
+# (0 bright pixels on the dark #1B1E20 list background).
+entries_kbd_icon_light=$(icon_light_pixels "$ENTRIES_SHOT" \
+    $((X + 130)) $((Y + 318)) $((X + 160)) $((Y + 344)))
+entries_input_icon_light=$(icon_light_pixels "$ENTRIES_SHOT" \
+    $((X + 130)) $((Y + 426)) $((X + 160)) $((Y + 450)))
+echo "entries_kbd_icon_light_pixels=${entries_kbd_icon_light:-0} entries_input_method_icon_light_pixels=${entries_input_icon_light:-0}"
 
 # QML must be clean: the binding-loop warning was raised while the page was
 # created, and the audit at the end of the session counts every occurrence.
@@ -6407,6 +6470,13 @@ about_metrics=$(text_metrics "$ABOUT_SHOT")
 read -r about_light_pixels about_text_bands <<<"$about_metrics"
 echo "about_light_pixels=${about_light_pixels:-0}"
 echo "about_text_bands=${about_text_bands:-0}"
+# r37: the author avatar ("user") and mail ToolButton ("mail-sent") are XinM
+# light icons now; both boxes had 0 bright pixels with Breeze's #232629 fill.
+about_avatar_icon_light=$(icon_light_pixels "$ABOUT_SHOT" \
+    $((X + 320)) $((Y + 235)) $((X + 355)) $((Y + 270)))
+about_mail_icon_light=$(icon_light_pixels "$ABOUT_SHOT" \
+    $((X + 440)) $((Y + 240)) $((X + 468)) $((Y + 265)))
+echo "about_avatar_icon_light_pixels=${about_avatar_icon_light:-0} about_mail_icon_light_pixels=${about_mail_icon_light:-0}"
 
 # ------------------------------------------------------- About page links --
 # The About page has four interactive items that were only rendered until
@@ -6847,6 +6917,8 @@ fail=""
 [ -z "$alive" ] && fail="$fail shell-not-responsive"
 [ "${entries_changed:-0}" -lt 12000 ] && fail="$fail entries-page-not-painted"
 [ "${entries_text_bands:-0}" -lt 6 ] && fail="$fail entries-list-missing"
+[ "${entries_kbd_icon_light:-0}" -lt 25 ] && fail="$fail entries-keyboard-icon-low-contrast"
+[ "${entries_input_icon_light:-0}" -lt 25 ] && fail="$fail entries-input-method-icon-low-contrast"
 [ "$binding_loop" -ne 0 ] && fail="$fail binding-loop"
 [ "${toggled_diff:-0}" -lt 300 ] && fail="$fail showall-checkbox-no-reaction"
 [ "${cfg_after_apply_val:-}" != "true" ] && fail="$fail showall-not-saved"
@@ -7092,6 +7164,8 @@ case "${entries_after_clear_kga:-}" in *"ctrl_alt_k=yes"*) fail="$fail entries-s
 [ -z "$about_ms" ] && fail="$fail about-page-timeout"
 [ "${about_text_bands:-0}" -lt 3 ] && fail="$fail about-page-blank"
 [ "${about_light_pixels:-0}" -lt 400 ] && fail="$fail about-page-blank"
+[ "${about_avatar_icon_light:-0}" -lt 25 ] && fail="$fail about-avatar-icon-low-contrast"
+[ "${about_mail_icon_light:-0}" -lt 25 ] && fail="$fail about-mail-icon-low-contrast"
 if [ "${web_x:-0}" -le 0 ] || [ "${lic_x:-0}" -le 0 ] || [ "${bug_x:-0}" -le 0 ] || [ "${mail_x:-0}" -le 0 ]; then
     fail="$fail about-targets-not-found"
 fi

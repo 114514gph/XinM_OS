@@ -3,7 +3,7 @@ Name=XinM
 Comment=XinM Fluent icon theme
 Inherits=breeze
 FollowsColorScheme=true
-Directories=scalable/apps,scalable/actions,scalable/status,scalable/places
+Directories=scalable/apps,scalable/actions,scalable/devices,scalable/status,scalable/places
 
 [scalable/apps]
 Size=256
@@ -12,6 +12,12 @@ MinSize=16
 MaxSize=512
 
 [scalable/actions]
+Size=256
+Type=Scalable
+MinSize=16
+MaxSize=512
+
+[scalable/devices]
 Size=256
 Type=Scalable
 MinSize=16

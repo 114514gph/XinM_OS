@@ -423,6 +423,19 @@ Host bring-up, all under `host-build/` and **not** committed:
   `plasma-tray-clipboard-mnemonic-filter{,-crop}.png`, and
   `plasma-tray-clipboard-mnemonic-reopen{,-crop}.png`
   (`patches/plasma-workspace-xinm-clipboard-mnemonic-focus.patch`).
+  The dark purple System Tray Settings pages no longer show Breeze's
+  hard-coded `#232629` silhouettes for About (`user`, `mail-sent`, `globe`)
+  and Entries (`input-keyboard` for Keyboard Layout, `input-keyboard-virtual`
+  for Input Method). The tracked XinM theme now ships light lavender/white
+  Fluent overrides under `assets/icons/XinM/scalable/actions` and
+  `scalable/devices` (with `-symbolic` copies and a `scalable/devices`
+  section in `index.theme`), and `scripts/install-xinm-icons.sh` syncs them
+  into the prefix and refreshes the icon caches; `run-xinm-plasma-xvfb.sh`
+  invokes it before every session so a fresh host prefix cannot lose the
+  overrides. `scripts/tray-settings-dialog-test.sh` asserts >=25 bright
+  pixels in each of the four icon regions (the old dark icons measured 0)
+  while `about_targets` finds the About mail button for either a dark or a
+  light icon.
   `PlasmoidPopupsContainer.qml`'s heading/footer merge bindings now null-guard
   `activeApplet.fullRepresentationItem.header/footer`; closing the new pushed
   pages exposed `TypeError: Cannot read property 'visible' of null` in the
@@ -930,7 +943,14 @@ legacy tray silently, `libqrencode.so.4` breaks loading the Clipboard plug-in,
 and `libdmtx.so.0` is needed by the rebuilt Prison library for Data Matrix;
 the script also scans `libKF6Prison.so.6` and `libprisonquickplugin.so` with
 `ldd` plus every installed runtime file using `-e` so dangling symlinks are
-caught);
+caught); the same `ldd` scan covers the
+`org.kde.kglobalacceld.platforms/KGlobalAccelDXcb.so` plug-in and maps
+`libxcb-record.so.0` to `libxcb-record0`: without `libxcb-record0` /
+`libxcb-res0` kglobalacceld logs `Could not find any platform plugin` and
+every global shortcut trigger stays at 0 even though config writes and
+kglobalaccel registration succeed, so a preflight that only checks session
+libraries would report `session-deps=ok` on a run where all shortcut tests
+silently fail;
 `scripts/xinm-root-message-watch.py` selects `SubstructureNotifyMask` on the
 X root window and prints every matching ClientMessage (`watch-ready` /
 `watch-match` / `watch-summary`) - used to observe window-manager requests
