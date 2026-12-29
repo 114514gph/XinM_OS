@@ -12,12 +12,12 @@
 #     QML module imported by applets/clipboard/contents/ui/main.qml.
 #
 # Host prerequisites (the host /usr resets between rounds):
-#   sudo apt-get install libwayland-dev libxcb-util-dev libqrencode4 libdmtx0b
-# libqrencode.so.4 and libdmtx.so.0 are runtime dependencies of Prison's
-# barcode generators (built via scripts/build-prison.sh with HAVE_DMTX=1);
-# the tray test additionally uses xclip to seed the X11 clipboard (see
-# check-session-deps.sh). Everything is installed into the kf6-install
-# prefix, never /usr.
+#   sudo apt-get install libwayland-dev libxcb-util-dev libqrencode4 libdmtx0b libzxingcore1
+# libqrencode.so.4, libdmtx.so.0 and libZXing.so.1 are runtime dependencies of
+# Prison's barcode generators (built via scripts/build-prison.sh with
+# HAVE_DMTX=1 and HAVE_ZXING=1); the tray test additionally uses xclip to seed
+# the X11 clipboard (see check-session-deps.sh). Everything is installed into
+# the kf6-install prefix, never /usr.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

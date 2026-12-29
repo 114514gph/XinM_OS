@@ -1389,3 +1389,37 @@ Plasma 桌面本体（面板 + 桌面容器 + 启动器）本轮**尚未出图**
   - 其余未接入 runner：`kill` 继续明确不构建（进程扫描阻塞且会向真实进程发信号）；`appstream` 因宿主仅提供 Qt5 版 AppStreamQt 未接入；`baloo` 缺 KF6Baloo 依赖未接入。
   - 长期缺口继续保留：KWin 窗口管理接入、原生 systemtray 其余 plasmoid 兼容、kglobalaccel pure-modifier、Konsole 整场构建验证、Wayland 路径、Clipboard 既有边界（保存失败英文硬编码、SQLite aux INSERT/磁盘满/KIO 失败回滚、Do not ask again Cancel/重启持久化、No matches Clear History 整场自动化、高级搜索边界、BarcodePage PDF417/EAN13/边距/颜色/拖拽、图片 delegate 等）；未修改任何定时任务，未触碰 `ports/kde/apps/`、`ports/kde/docs/icons-*`、`ports/kde/tools/rebuild-runtime-data.sh` 与顶层 `desktop` 既有未提交内容；XinM_AI 群聊保持暂停未发送消息。
 - 交付物：本轮提交并推送 GitHub `main`（114514gph/XinM_OS）；ZIP `docs/XinM-KRunner-Help-v2.zip` 包含 `docs/verification.txt`、`docs/logs/`（119 个日志/审计快照）、`docs/screenshots/`（181 张）、`ports/kde/` 已提交源码/补丁/脚本/文档。
+
+## 2026-12-29 进展（第四十一轮）：启用 Prison ZXing 后端，补齐 Clipboard 条码 PDF417 / EAN-13
+
+- 起点：5 仓 open issues 开始时为 0（提交前复查再次确认）；HEAD=`479d313`（r40）。工程根 `/home/user/Doubao/chats/38457169743916546`，KDE 根 `XinM_OS/ports/kde`。
+- 缺口与根因：
+  - **PDF417 / EAN-13 在 Prison 与界面两层都不可用**：r28/r30 重建 Prison 时只启用 libdmtx，`HAVE_ZXING=0`，`Prison::Barcode::create(PDF417/EAN13)` 不支持；同时上游 `BarcodePage.qml` 的 `barcodeMap` 只列出 QR / Data Matrix / Aztec / Code 39 / Code 93 / Code 128 六项，即使库支持也没有菜单入口。r40 状态文档仍把 `PDF417`/`EAN13（Prison HAVE_ZXING=0）` 记为未完成边界。
+  - `scripts/build-prison.sh` 原先只检查 `HAVE_DMTX=1` 和 `libdmtx/libqrencode` 链接，没有 ZXing 头文件/配置/`ldd` 断言；`scripts/check-session-deps.sh` 也没有 `libZXing.so.1` 的宿主包映射，宿主 `/usr` 重置后缺库会被报成 `(no known package)`。
+- 本轮改动：
+  1) `scripts/build-prison.sh`：更新头注释与 apt 依赖（`libdmtx-dev libqrencode-dev libzxingcore-dev` + 运行库 `libdmtx0b libqrencode4 libzxingcore1`）；预检增加 `/usr/include/ZXing/MultiFormatWriter.h`；配置后断言 `HAVE_ZXING=1`；`ldd libKF6Prison.so.6` 断言链接 `libZXing.so`；成功输出 `HAVE_DMTX=1 HAVE_ZXING=1`。
+  2) `third_party/plasma-workspace/klipper/declarative/qml/BarcodePage.qml`：`barcodeMap` 追加 `PDF417`（`Prison.Barcode.PDF417`，code `PDF417`）与 `EAN-13`（`Prison.Barcode.EAN13`，code `EAN13`）两项，菜单现为 8 种条码。新增补丁 `patches/plasma-workspace-xinm-barcode-zxing-types.patch`（1 文件、1 hunk；对当前源码 `patch -p1 -R --dry-run` 验证通过）。
+  3) `scripts/check-session-deps.sh`：`pkg_for_lib` 增加 `libZXing.so.1 -> libzxingcore1`；`scripts/build-clipboard-applet.sh` 头注释补充 `libzxingcore1` 与 Prison 双后端说明。
+  4) `scripts/tray-settings-dialog-test.sh`（7,401 → 7,541 行）：头注释第 29 条更新；新增 `CLIPBOARD_BARCODE_PDF417_{SHOT,CROP}`、`CLIPBOARD_BARCODE_EAN13_{SHOT,CROP}` 与临时 QR 基线路径；初始化并断言 `entries_barcode_pdf417_*` / `entries_barcode_ean13_*`：
+     - **PDF417**：在既有 Code 128 之后、共享的恢复 QR 之前，打开类型菜单第 7 项（`237/444`）→ 截图/裁剪 → 度量亮暗像素/包围盒/与 QR 基线像素差 → 轮询配置 `barcodeType=PDF417`；
+     - **EAN-13**：在 Code 93 短文本之后、清理历史之前，用 `xclip` 注入 12 位数字 `590123412345`（ZXing 自动计算校验位）→ `Ctrl+Alt+K` 重新打开 popup → 点首行 QR 按钮进入 BarcodePage → 保存 QR 基线 → 选菜单第 8 项（`262/444`）→ 截图/裁剪 → 度量/像素差 → 轮询 `barcodeType=EAN13` → 恢复 QR 并确认配置只剩 `QRCode`/空 → Escape 两次并确认 popup 关闭 → 落回既有历史清理循环并断言清空；
+     - 新增失败条件：`pdf417` 亮/暗像素 ≥10000、宽 ≥300、高 ≥70、像素差 ≥10000、配置写入；`ean13` 捕获、亮 ≥40000、暗 ≥30000、宽 ≥300、高 ≥280、像素差 ≥10000、配置写入、配置还原、popup 关闭、历史清空。
+  5) `README.md`：Clipboard 条码段落与 `build-prison.sh` / `check-session-deps.sh` 段落更新为 ZXing 双后端、8 种码型、PDF417/EAN-13 整场断言与新补丁；工具提示/占位文案覆盖“all eight supported types”。
+- 依赖恢复：宿主 `/usr` 重置后 apt 源切至阿里云镜像，安装既有整场依赖 `libnotify-bin libxcb-damage0 libxcb-composite0 libxcb-record0 libqrencode4 libdmtx0b libqalculate-dev libqalculate22 libxcb-res0 libwayland-bin libxcb-randr0-dev libwayland-dev libxcb-util-dev xclip`，并安装 `libdmtx-dev libqrencode-dev libzxingcore-dev`（带入 `libzxingcore1`）；apt 日志归档 `docs/logs/xinm-r41-apt.log`；`scripts/check-session-deps.sh` 输出 `session-deps=ok`。
+- 构建与隔离探针：
+  - `JOBS=$(nproc) bash scripts/build-prison.sh`（日志 `docs/logs/xinm-r41-prison-build.log`）：CMake 找到 ZXing 1.2.0，生成 `HAVE_DMTX=1`/`HAVE_ZXING=1`，编译 `pdf417barcode.cpp`、`zxingutil.cpp`、`barcode.cpp` 并重新链接安装 `libKF6Prison.so.6.9.0`；`ldd` 显示 `libqrencode.so.4`、`libdmtx.so.0`、`libZXing.so.1`；脚本 `rc=0` 并输出 `HAVE_DMTX=1 HAVE_ZXING=1`。
+  - 独立 C++ 探针（Qt6 Gui + KF6::Prison，`QT_QPA_PLATFORM=offscreen`）：`PDF417` 对 32 字符 `XinM Clipboard r24 search marker` 生成 141×32 非空位图；`EAN13` 对 12 位 `590123412345` 与 13 位 `5901234123457` 生成 104×1 非空位图；对字母数字混合文本正确返回 0×0 空位图（界面落入既有 “Creating barcode failed” 占位）。
+  - `JOBS=$(nproc) bash scripts/build-clipboard-applet.sh`（日志 `docs/logs/xinm-r41-clipboard-build.log`）：增量重建 `BarcodePage.qml` 的 qmlcache 与 `libklipperplugin.so`，安装的 `BarcodePage.qml` 已含 `PDF417`/`EAN-13` 两项。
+- 整场实拍验证（`XDG_RUNTIME_DIR=/tmp/xinm-r41-runtime SHOT_DIR=.../docs/screenshots XINM_KONSOLE_TEST=0 timeout 1800 bash scripts/run-xinm-plasma-xvfb.sh`，Xvfb :107 1920×1080x24 软件渲染，归档 `docs/logs/run-r41a.log`）：`RUN_EXIT=0`、`session-deps=ok`、`grep -c 'fail=' /tmp/xinm-xembed.txt` = 0（452 行）、`status=settings-dialog-ok`；run 日志与 `xinm-plasmashell.log` 中 `Could not find any platform plugin` 均为 0 次；QML 审计 `typeerror=0 referenceerror=0 syntaxerror=0 bindingloop=0 propertyredefined=0 desktoploaderror=0`。
+- 本轮新增整场指标（`docs/logs/xinm-xembed.txt`）：
+  - `entries_shortcut_clipboard_barcode_pdf417_bright=20100 dark=18684 size=404x96 pixels=104118 config=yes`
+  - `entries_shortcut_clipboard_barcode_ean13_captured=yes bright=71968 dark=67816 size=404x346 pixels=87280 config=yes config_clean=yes popup_closed=yes cleared=yes`
+  - 目检 `plasma-tray-clipboard-barcode-menu-crop.png`：类型菜单 8 项（QR Code / Data Matrix / Aztec / Code 39 / Code 93 / Code 128 / PDF417 / EAN-13），紫色高亮与圆角卡片；`plasma-tray-clipboard-barcode-pdf417-crop.png`：白色条带上黑色 PDF417 堆叠条码居中清晰；`plasma-tray-clipboard-barcode-ean13-crop.png`：EAN-13 竖条码铺满白色页面，无 “Creating barcode failed” 占位。
+- 既有 r34–r40 回归全部通过：r34–r36 剪贴板 X11 行复制/编辑/快捷键/助记过滤，r37 托盘设置浅色图标与快捷键往返，r38 Calculator/Locations/Web Search Keywords，r39 `help calculator` 与 `help places`，r40 `?places`/`help zzz`/`calculator?` 边界保持 `krunner-validation=ok`；其他 barcode（QR/Data Matrix/Aztec/Code 39/Code 93/Code 128）与 EditPage 回归均通过。
+- 截图与日志归档：整场生成 156 张 `xinm-plasma-*`，全部映射覆盖为 `plasma-*`（原有 152 张刷新 + 新增 `plasma-tray-clipboard-barcode-pdf417{,-crop}.png`、`plasma-tray-clipboard-barcode-ean13{,-crop}.png`），`xinm-plasma-*` 清零；`docs/screenshots/` 共 185 文件（180 张 `plasma-*` + 5 张既有非 plasma 截图），受跟踪截图变更 112 张 = 108 张二进制更新 + 4 张新增。`docs/logs/` 共 123 文件 = 108 个 `xinm-*`（刷新当前会话快照 + 新增 `xinm-r41-apt.log`、`xinm-r41-prison-build.log`、`xinm-r41-clipboard-build.log`）+ 15 个 `run-*.log`（新增 `run-r41a.log`）。
+- 边界与仍未完成：
+  - EAN-13 只编码 12/13 位数字，非数字输入沿用 `valid=false` 的 “Creating barcode failed” 占位；整场只验证 12 位数字（自动补校验位），13 位合法数字与非数字占位仅在独立 C++/Prison 探针验证，未加 QML 截图断言。PDF417 使用 32 字符 ASCII 验证，Zxing 1.2.0 对超长/二进制输入的 `invalid_argument` 走既有占位路径，未逐一自动化。
+  - 条码校验基于像素度量 + 配置持久化 + 截图目检，未用条码解码器反解验证编码内容；菜单项坐标按当前 444×444 popup 与 25 px 行高定位（新增两项为第 7/8 项，y=237/262），布局大改需同步调整测试坐标。
+  - Prison 的 ZXing 后端依赖宿主 `libzxingcore-dev`/`libzxingcore1`（当前 Ubuntu jammy 为 1.2.0），宿主重置后需随依赖重装；`build-prison.sh` 已拒绝 `HAVE_ZXING != 1` 与未链接 `libZXing.so` 的构建；`check-session-deps.sh` 已为 `libZXing.so.1` 给出包名提示。
+  - BarcodePage 仍保留既有未测边界：边距/前景背景色/宽高配置、非常长文本的明示占位自动化、`DragHandler.grabToImage` 拖拽出图、i18n 文案目录；其他长期缺口不变：Wayland 路径、KWin 窗口管理接入、原生 systemtray 其余 plasmoid 兼容、kglobalaccel pure-modifier、Konsole 整场构建验证、KRunner 其余未接入 runner（`appstream` 仅 Qt5 版、`baloo` 缺 KF6Baloo、`kill` 明确不构建）、Clipboard 既有边界；未修改任何定时任务，未触碰 `ports/kde/apps/`、`ports/kde/docs/icons-*`、`tools/rebuild-runtime-data.sh` 与顶层 `desktop` 既有未提交内容；XinM_AI 群聊保持暂停未发送消息。
+- 交付物：本轮提交并推送 GitHub `main`（114514gph/XinM_OS）；ZIP `docs/XinM-Clipboard-Barcode-ZXing-v1.zip` 包含 `docs/verification.txt`、`docs/logs/`（123 个日志/审计快照）、`docs/screenshots/`（185 张）、`ports/kde/` 已提交源码/补丁/脚本/文档。

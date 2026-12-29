@@ -210,8 +210,10 @@
 #      differs visibly from its QR baseline, and switching back to QR is
 #      pixel-identical. Because Code 93 expands ASCII through shift
 #      sequences, the 25-char marker exceeds its minimum width; a fresh short
-#      "XINM28" entry then proves Code 93 renders and persists too before
-#      history is cleared.
+#      "XINM28" entry then proves Code 93 renders and persists too. With
+#      ZXing-cpp enabled in Prison, the 32-character r24 row also proves
+#      PDF417 renders/persists, and a 12-digit "590123412345" entry proves
+#      EAN-13 renders/persists before history is cleared.
 #  30. Clear History cancel keeps the live search filter: with "r23" typed in
 #      the search field, clicking Clear History and then Cancel must leave
 #      the search text and its clear-X icon untouched (the old onClicked
@@ -368,6 +370,10 @@ CLIPBOARD_BARCODE_CODE128_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-barcode-cod
 CLIPBOARD_BARCODE_CODE128_CROP="$SHOT_DIR/xinm-plasma-tray-clipboard-barcode-code128-crop.png"
 CLIPBOARD_BARCODE_CODE93_SHORT_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-barcode-code93-short.png"
 CLIPBOARD_BARCODE_CODE93_SHORT_CROP="$SHOT_DIR/xinm-plasma-tray-clipboard-barcode-code93-short-crop.png"
+CLIPBOARD_BARCODE_PDF417_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-barcode-pdf417.png"
+CLIPBOARD_BARCODE_PDF417_CROP="$SHOT_DIR/xinm-plasma-tray-clipboard-barcode-pdf417-crop.png"
+CLIPBOARD_BARCODE_EAN13_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-barcode-ean13.png"
+CLIPBOARD_BARCODE_EAN13_CROP="$SHOT_DIR/xinm-plasma-tray-clipboard-barcode-ean13-crop.png"
 CLIPBOARD_EDIT_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-edit.png"
 CLIPBOARD_EDIT_CROP="$SHOT_DIR/xinm-plasma-tray-clipboard-edit-crop.png"
 CLIPBOARD_EDIT_SAVED_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-edit-saved.png"
@@ -417,6 +423,7 @@ CLIPBOARD_BARCODE_REOPENED=/tmp/xinm-tray-clipboard-barcode-reopened.png
 CLIPBOARD_BARCODE_MENU_ESCAPED=/tmp/xinm-tray-clipboard-barcode-menu-escaped.png
 CLIPBOARD_BARCODE_RESTORED=/tmp/xinm-tray-clipboard-barcode-restored.png
 CLIPBOARD_BARCODE_RESTORED_LIST=/tmp/xinm-tray-clipboard-barcode-restored-list.png
+CLIPBOARD_BARCODE_EAN13_QR=/tmp/xinm-tray-clipboard-barcode-ean13-qr.png
 CLIPBOARD_EDIT_ESCAPED=/tmp/xinm-tray-clipboard-edit-escaped.png
 CLIPBOARD_EDIT_CANCELLED=/tmp/xinm-tray-clipboard-edit-cancelled.png
 CLIPBOARD_EDIT_CANCEL_DRAFT=/tmp/xinm-tray-clipboard-edit-cancel-draft.png
@@ -2570,6 +2577,15 @@ if wait_new_window "$entries_popup_baseline" 6 200; then
         entries_barcode_code93_short_config_clean=no
         entries_barcode_code93_short_popup_closed=no
         entries_barcode_code93_short_cleared=no
+        entries_barcode_pdf417_bright=0; entries_barcode_pdf417_dark=0
+        entries_barcode_pdf417_bw=0; entries_barcode_pdf417_bh=0
+        entries_barcode_pdf417_pixels=0; entries_barcode_pdf417_cfg=no
+        entries_barcode_ean13_captured=no
+        entries_barcode_ean13_bright=0; entries_barcode_ean13_dark=0
+        entries_barcode_ean13_bw=0; entries_barcode_ean13_bh=0
+        entries_barcode_ean13_pixels=0; entries_barcode_ean13_cfg=no
+        entries_barcode_ean13_config_clean=no
+        entries_barcode_ean13_popup_closed=no; entries_barcode_ean13_cleared=no
         entries_edit_open_pixels=0
         entries_edit_buttons_pixels=0
         entries_edit_popup_visible=no
@@ -2842,6 +2858,29 @@ if wait_new_window "$entries_popup_baseline" 6 200; then
             sleep 0.25
         done
         echo "entries_shortcut_clipboard_barcode_code128_bright=${entries_barcode_code128_bright:-0} dark=${entries_barcode_code128_dark:-0} size=${entries_barcode_code128_bw:-0}x${entries_barcode_code128_bh:-0} pixels=${entries_barcode_code128_pixels:-0} config=${entries_barcode_code128_cfg}"
+
+        # PDF417 via ZXing-cpp in Prison (r41): the r24 row carries 32 ASCII
+        # characters, which PDF417 can encode. It must render an actual
+        # symbol, differ from the QR baseline, and persist barcodeType=PDF417;
+        # the shared restore-to-QR step below then clears it again.
+        xdotool mousemove "$entries_barcode_cfg_x" "$entries_barcode_cfg_y" click 1 2>>"$XDOTOOL_LOG" || true
+        sleep 0.8
+        xdotool mousemove "$entries_barcode_menu_x" "$(( entries_popup_y + entries_popup_h * 237 / 444 ))" click 1 2>>"$XDOTOOL_LOG" || true
+        sleep 1.4
+        import -window root "$CLIPBOARD_BARCODE_PDF417_SHOT" 2>>/tmp/xinm-import.log || true
+        crop_region "$CLIPBOARD_BARCODE_PDF417_SHOT" "$CLIPBOARD_BARCODE_PDF417_CROP" \
+            "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h"
+        read -r entries_barcode_pdf417_bright entries_barcode_pdf417_dark entries_barcode_pdf417_bw entries_barcode_pdf417_bh <<<"$(clipboard_barcode_metrics "$CLIPBOARD_BARCODE_PDF417_SHOT" "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h")"
+        entries_barcode_pdf417_pixels=$(diff_region "$CLIPBOARD_BARCODE_SHOT" "$CLIPBOARD_BARCODE_PDF417_SHOT" \
+            "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h")
+        for _ in $(seq 1 12); do
+            if grep -q 'barcodeType=PDF417' "$CONFIG_FILE" 2>/dev/null; then
+                entries_barcode_pdf417_cfg=yes
+                break
+            fi
+            sleep 0.25
+        done
+        echo "entries_shortcut_clipboard_barcode_pdf417_bright=${entries_barcode_pdf417_bright:-0} dark=${entries_barcode_pdf417_dark:-0} size=${entries_barcode_pdf417_bw:-0}x${entries_barcode_pdf417_bh:-0} pixels=${entries_barcode_pdf417_pixels:-0} config=${entries_barcode_pdf417_cfg}"
 
         # Return to the default QR Code and verify the popup is pixel-identical
         # to the pre-switch baseline and no non-QR barcodeType remains.
@@ -3456,6 +3495,90 @@ if wait_new_window "$entries_popup_baseline" 6 200; then
                 fi
             fi
         fi
+
+        # EAN-13 via ZXing-cpp in Prison (r41): seed a 12-digit numeric entry
+        # (ZXing computes the check digit) because EAN-13 cannot encode the
+        # earlier alphanumeric markers. It becomes the newest row; open its
+        # BarcodePage, switch to EAN-13, verify render/persistence, restore QR,
+        # close the popup and fall through to the history cleanup below.
+        printf '%s' '590123412345' | xclip -selection clipboard -display "$DISPLAY" 2>>/tmp/xinm-xclip.log || true
+        for entries_barcode_ean_i in $(seq 1 32); do
+            entries_barcode_hist=$(gdbus call --session --dest org.kde.klipper --object-path /klipper \
+                --method org.kde.klipper.klipper.getClipboardHistoryMenu 2>/dev/null || true)
+            case "$entries_barcode_hist" in
+                *"590123412345"*) entries_barcode_ean13_captured=yes; break ;;
+            esac
+            sleep 0.25
+        done
+        entries_barcode_ean13_baseline=$(plasmashell_windows)
+        xdotool keydown ctrl 2>>"$XDOTOOL_LOG" || true; sleep 0.15
+        xdotool keydown alt 2>>"$XDOTOOL_LOG" || true; sleep 0.15
+        xdotool key k 2>>"$XDOTOOL_LOG" || true; sleep 0.2
+        xdotool keyup alt 2>>"$XDOTOOL_LOG" || true; sleep 0.1
+        xdotool keyup ctrl 2>>"$XDOTOOL_LOG" || true
+        if wait_new_window "$entries_barcode_ean13_baseline" 6 200; then
+            entries_barcode_ean13_win=$NEW_WIN
+            entries_barcode_ean_px=$NEW_X; entries_barcode_ean_py=$NEW_Y
+            entries_barcode_ean_pw=$NEW_W; entries_barcode_ean_ph=$NEW_H
+            xdotool windowfocus "$entries_barcode_ean13_win" 2>>"$XDOTOOL_LOG" || true
+            sleep 0.8
+            xdotool mousemove $((entries_barcode_ean_px + entries_barcode_ean_pw * 120 / 444)) \
+                $((entries_barcode_ean_py + entries_barcode_ean_ph * 104 / 444)) 2>>"$XDOTOOL_LOG" || true
+            sleep 0.7
+            xdotool mousemove $((entries_barcode_ean_px + entries_barcode_ean_pw * 347 / 444)) \
+                $((entries_barcode_ean_py + entries_barcode_ean_ph * 104 / 444)) click 1 2>>"$XDOTOOL_LOG" || true
+            sleep 1.3
+            import -window root "$CLIPBOARD_BARCODE_EAN13_QR" 2>>/tmp/xinm-import.log || true
+            xdotool mousemove $((entries_barcode_ean_px + entries_barcode_ean_pw * 427 / 444)) \
+                $((entries_barcode_ean_py + entries_barcode_ean_ph * 52 / 444)) click 1 2>>"$XDOTOOL_LOG" || true
+            sleep 0.8
+            xdotool mousemove $((entries_barcode_ean_px + entries_barcode_ean_pw * 350 / 444)) \
+                $((entries_barcode_ean_py + entries_barcode_ean_ph * 262 / 444)) click 1 2>>"$XDOTOOL_LOG" || true
+            sleep 1.4
+            import -window root "$CLIPBOARD_BARCODE_EAN13_SHOT" 2>>/tmp/xinm-import.log || true
+            crop_region "$CLIPBOARD_BARCODE_EAN13_SHOT" "$CLIPBOARD_BARCODE_EAN13_CROP" \
+                "$entries_barcode_ean_px" "$entries_barcode_ean_py" "$entries_barcode_ean_pw" "$entries_barcode_ean_ph"
+            read -r entries_barcode_ean13_bright entries_barcode_ean13_dark entries_barcode_ean13_bw entries_barcode_ean13_bh <<<"$(clipboard_barcode_metrics "$CLIPBOARD_BARCODE_EAN13_SHOT" "$entries_barcode_ean_px" "$entries_barcode_ean_py" "$entries_barcode_ean_pw" "$entries_barcode_ean_ph")"
+            entries_barcode_ean13_pixels=$(diff_region "$CLIPBOARD_BARCODE_EAN13_QR" "$CLIPBOARD_BARCODE_EAN13_SHOT" \
+                "$entries_barcode_ean_px" "$entries_barcode_ean_py" "$entries_barcode_ean_pw" "$entries_barcode_ean_ph")
+            for _ in $(seq 1 12); do
+                if grep -q 'barcodeType=EAN13' "$CONFIG_FILE" 2>/dev/null; then
+                    entries_barcode_ean13_cfg=yes
+                    break
+                fi
+                sleep 0.25
+            done
+            # Restore QR Code and verify the config is clean again.
+            xdotool mousemove $((entries_barcode_ean_px + entries_barcode_ean_pw * 427 / 444)) \
+                $((entries_barcode_ean_py + entries_barcode_ean_ph * 52 / 444)) click 1 2>>"$XDOTOOL_LOG" || true
+            sleep 0.8
+            xdotool mousemove $((entries_barcode_ean_px + entries_barcode_ean_pw * 350 / 444)) \
+                $((entries_barcode_ean_py + entries_barcode_ean_ph * 87 / 444)) click 1 2>>"$XDOTOOL_LOG" || true
+            sleep 1.3
+            for _ in $(seq 1 12); do
+                entries_barcode_type_val=$(grep -o 'barcodeType=[A-Za-z0-9]*' "$CONFIG_FILE" 2>/dev/null | tail -1 || true)
+                if [ -z "$entries_barcode_type_val" ] || [ "$entries_barcode_type_val" = "barcodeType=QRCode" ]; then
+                    entries_barcode_ean13_config_clean=yes
+                    break
+                fi
+                sleep 0.25
+            done
+            xdotool mousemove 100 100 2>>"$XDOTOOL_LOG" || true
+            sleep 0.4
+            xdotool key Escape 2>>"$XDOTOOL_LOG" || true
+            sleep 0.8
+            xdotool key Escape 2>>"$XDOTOOL_LOG" || true
+            sleep 0.8
+            if wait_window_gone "$entries_barcode_ean13_win" 3; then
+                entries_barcode_ean13_popup_closed=yes
+            else
+                xdotool mousemove 100 100 click 1 2>>"$XDOTOOL_LOG" || true
+                sleep 0.8
+                if wait_window_gone "$entries_barcode_ean13_win" 3; then
+                    entries_barcode_ean13_popup_closed=yes
+                fi
+            fi
+        fi
         gdbus call --session --dest org.kde.klipper --object-path /klipper \
             --method org.kde.klipper.klipper.clearClipboardHistory >/dev/null 2>&1 || true
         gdbus call --session --dest org.kde.klipper --object-path /klipper \
@@ -3464,11 +3587,12 @@ if wait_new_window "$entries_popup_baseline" 6 200; then
             entries_barcode_hist=$(gdbus call --session --dest org.kde.klipper --object-path /klipper \
                 --method org.kde.klipper.klipper.getClipboardHistoryMenu 2>/dev/null || true)
             case "$entries_barcode_hist" in
-                "(@as [],)"*) entries_barcode_code93_short_cleared=yes; break ;;
+                "(@as [],)"*) entries_barcode_code93_short_cleared=yes; entries_barcode_ean13_cleared=yes; break ;;
             esac
             sleep 0.2
         done
         echo "entries_shortcut_clipboard_barcode_code93_short_captured=${entries_barcode_code93_short_captured} bright=${entries_barcode_code93_short_bright:-0} dark=${entries_barcode_code93_short_dark:-0} size=${entries_barcode_code93_short_bw:-0}x${entries_barcode_code93_short_bh:-0} config=${entries_barcode_code93_short_cfg} config_clean=${entries_barcode_code93_short_config_clean} popup_closed=${entries_barcode_code93_short_popup_closed} cleared=${entries_barcode_code93_short_cleared}"
+        echo "entries_shortcut_clipboard_barcode_ean13_captured=${entries_barcode_ean13_captured} bright=${entries_barcode_ean13_bright:-0} dark=${entries_barcode_ean13_dark:-0} size=${entries_barcode_ean13_bw:-0}x${entries_barcode_ean13_bh:-0} pixels=${entries_barcode_ean13_pixels:-0} config=${entries_barcode_ean13_cfg} config_clean=${entries_barcode_ean13_config_clean} popup_closed=${entries_barcode_ean13_popup_closed} cleared=${entries_barcode_ean13_cleared}"
 
         # URL clipboard entries: seed a real text/uri-list owner through
         # PySide6. Klipper only selects UrlItemDelegate when the MIME list
@@ -7014,6 +7138,22 @@ fi
 [ "${entries_barcode_code93_short_config_clean:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-barcode-code93-config-not-clean"
 [ "${entries_barcode_code93_short_popup_closed:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-barcode-code93-popup-stayed-open"
 [ "${entries_barcode_code93_short_cleared:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-barcode-code93-not-cleared"
+if [ "${entries_barcode_pdf417_bright:-0}" -lt 10000 ] || [ "${entries_barcode_pdf417_dark:-0}" -lt 10000 ] || \
+   [ "${entries_barcode_pdf417_bw:-0}" -lt 300 ] || [ "${entries_barcode_pdf417_bh:-0}" -lt 70 ]; then
+    fail="$fail entries-shortcut-clipboard-barcode-pdf417-not-rendered"
+fi
+[ "${entries_barcode_pdf417_pixels:-0}" -lt 10000 ] && fail="$fail entries-shortcut-clipboard-barcode-pdf417-unchanged"
+[ "${entries_barcode_pdf417_cfg:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-barcode-pdf417-not-saved"
+[ "${entries_barcode_ean13_captured:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-barcode-ean13-not-captured"
+if [ "${entries_barcode_ean13_bright:-0}" -lt 40000 ] || [ "${entries_barcode_ean13_dark:-0}" -lt 30000 ] || \
+   [ "${entries_barcode_ean13_bw:-0}" -lt 300 ] || [ "${entries_barcode_ean13_bh:-0}" -lt 280 ]; then
+    fail="$fail entries-shortcut-clipboard-barcode-ean13-not-rendered"
+fi
+[ "${entries_barcode_ean13_pixels:-0}" -lt 10000 ] && fail="$fail entries-shortcut-clipboard-barcode-ean13-unchanged"
+[ "${entries_barcode_ean13_cfg:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-barcode-ean13-not-saved"
+[ "${entries_barcode_ean13_config_clean:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-barcode-ean13-config-not-clean"
+[ "${entries_barcode_ean13_popup_closed:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-barcode-ean13-popup-stayed-open"
+[ "${entries_barcode_ean13_cleared:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-barcode-ean13-not-cleared"
 [ "${entries_edit_buttons_pixels:-0}" -lt 500 ] && fail="$fail entries-shortcut-clipboard-edit-not-opened"
 [ "${entries_edit_popup_visible:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-edit-page-lost-popup"
 [ "${entries_edit_escape_popup_visible:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-edit-escape-closed-popup"

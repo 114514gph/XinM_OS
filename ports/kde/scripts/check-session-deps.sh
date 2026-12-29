@@ -80,6 +80,7 @@ pkg_for_lib() {
         libXtst.so.6) echo libxtst6 ;;
         libqrencode.so.4) echo libqrencode4 ;;
         libdmtx.so.0) echo libdmtx0b ;;
+        libZXing.so.1) echo libzxingcore1 ;;
         libqalculate.so.22) echo libqalculate22 ;;
         *) echo "" ;;
     esac

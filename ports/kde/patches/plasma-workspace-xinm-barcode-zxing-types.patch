@@ -1,0 +1,13 @@
+--- a/klipper/declarative/qml/BarcodePage.qml
++++ b/klipper/declarative/qml/BarcodePage.qml
+@@ -40,7 +40,9 @@
+         {text: i18ndc("klipper", "Aztec barcode", "Aztec"), type: Prison.Barcode.Aztec, code: "Aztec"},
+         {text: i18nd("klipper", "Code 39"), type: Prison.Barcode.Code39, code: "Code39"},
+         {text: i18nd("klipper", "Code 93"), type: Prison.Barcode.Code93, code: "Code93"},
+-        {text: i18nd("klipper", "Code 128"), type: Prison.Barcode.Code128, code: "Code128"}
++        {text: i18nd("klipper", "Code 128"), type: Prison.Barcode.Code128, code: "Code128"},
++        {text: i18nd("klipper", "PDF417"), type: Prison.Barcode.PDF417, code: "PDF417"},
++        {text: i18nd("klipper", "EAN-13"), type: Prison.Barcode.EAN13, code: "EAN13"}
+     ]
+ 
+     Keys.onPressed: event => {

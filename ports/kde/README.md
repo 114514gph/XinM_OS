@@ -243,9 +243,10 @@ Host bring-up, all under `host-build/` and **not** committed:
   any barcode backend (`HAVE_DMTX=0`, `HAVE_ZXING=0`), so
   `Prison::Barcode::create(DataMatrix)` returned nullopt and the bitmap update
   was skipped; `scripts/build-prison.sh` now configures the already-built
-  Prison tree with `-DWITH_QUICK=ON` against the host `libdmtx-dev` and
-  `libqrencode-dev`, asserts `HAVE_DMTX=1` and validates `ldd` links to
-  `libdmtx.so`/`libqrencode.so`. `BarcodePage.qml` also restores focus to
+  Prison tree with `-DWITH_QUICK=ON` against the host `libdmtx-dev`,
+  `libqrencode-dev` and `libzxingcore-dev`, asserts both `HAVE_DMTX=1` and
+  `HAVE_ZXING=1`, and validates `ldd` links to
+  `libdmtx.so`/`libqrencode.so`/`libZXing.so`. `BarcodePage.qml` also restores focus to
   `barcodeView` when its type menu closes (`focus: true` plus
   `Menu.onClosed: barcodeView.forceActiveFocus()`): without it, closing the
   menu with Escape left the page without an active item, so the next Escape
@@ -261,11 +262,19 @@ Host bring-up, all under `host-build/` and **not** committed:
   Code 128 and Code 39 on ordinary 20+ character clipboard text show
   "There is not enough space to display the QR code" even though the
   barcode fits at 1x; the test now switches the 32-character r24 row to
-  Aztec and Code 128, the 25-character r23 row to Code 39, restores QR
+  Aztec, Code 128 and PDF417, the 25-character r23 row to Code 39, restores QR
   pixel-identically, and proves Code 93 on a fresh short `XINM28` entry
   (Code 93's shift-expanded ASCII makes the long marker legitimately too
   wide at 1x, so that boundary stays a placeholder)
   (`patches/plasma-workspace-xinm-barcode-scaled-fit.patch`).
+  Enabling ZXing-cpp in Prison also makes the remaining Prison formats,
+  PDF417 and EAN-13, available in the type menu
+  (`patches/plasma-workspace-xinm-barcode-zxing-types.patch`); the test
+  renders PDF417 on the 32-character r24 row and seeds a 12-digit numeric
+  `590123412345` entry for EAN-13 (ZXing computes its check digit; non-numeric
+  text legitimately shows the "Creating barcode failed" placeholder), checks
+  both bitmaps against their QR baselines, persists/reads back
+  `barcodeType=PDF417`/`EAN13`, restores QR and confirms config cleanup.
   Cancelling Clear History now preserves a live search filter:
   `ClipboardMenu.qml`'s header button ran `filter.clear()` unconditionally
   after the blocking `KMessageBox`, so Cancel wiped the typed search even
@@ -281,7 +290,7 @@ Host bring-up, all under `host-build/` and **not** committed:
   and asserts the SearchField clear-X ink count is still 218 (screenshot
   `plasma-tray-clipboard-clear-filter-cancel{,-crop}.png`); Delete then still
   clears history and the filter. `BarcodePage`'s tooltip and placeholder
-  strings now say "barcode" instead of "QR code" for the six supported types
+  strings now say "barcode" instead of "QR code" for all eight supported types
   (`patches/plasma-workspace-xinm-barcode-wording.patch`,
   `patches/plasma-workspace-xinm-clipboard-clear-cancel-filter.patch`).
   Clearing a Clipboard entry in the Edit page and saving used to write an
@@ -663,9 +672,10 @@ plasma/containmentactions plug-ins behind the panel context menu;
 `scripts/build-clipboard-applet.sh` builds and installs the private Clipboard
 QML module (`org.kde.plasma.private.clipboard`) and `libklipper`;
 `scripts/build-prison.sh` rebuilds/installs `third_party/prison` v6.9.0 with
-`HAVE_DMTX=1` (needs host `libdmtx-dev` and `libqrencode-dev`, runtime
-`libdmtx0b`/`libqrencode4`) so the Clipboard Barcode page can render real Data
-Matrix codes instead of silently keeping the old QR image;
+`HAVE_DMTX=1` and `HAVE_ZXING=1` (needs host `libdmtx-dev`, `libqrencode-dev`
+and `libzxingcore-dev`, runtime `libdmtx0b`/`libqrencode4`/`libzxingcore1`)
+so the Clipboard Barcode page can render real Data Matrix, PDF417 and EAN-13
+codes instead of silently keeping the old QR image;
 `scripts/build-sni-passive-probe.sh` builds `xinm-sni-passive-probe`, the
 same idea but with a selectable `--status passive` (KStatusNotifierItem's
 D-Bus `Status` is read-only, so a Passive item has to set the state in its
@@ -978,7 +988,8 @@ PySide6 plus `scripts/clipboard-seed-url.py` for the URL-delegate owner, and
 XCB/QR/Prison runtime libraries before a session starts (this host resets
 `/usr` between rounds; a missing `libxcb-damage.so.0` otherwise removes the
 legacy tray silently, `libqrencode.so.4` breaks loading the Clipboard plug-in,
-and `libdmtx.so.0` is needed by the rebuilt Prison library for Data Matrix;
+`libdmtx.so.0` is needed by the rebuilt Prison library for Data Matrix,
+and `libZXing.so.1` is needed for PDF417/EAN-13;
 the script also scans `libKF6Prison.so.6` and `libprisonquickplugin.so` with
 `ldd` plus every installed runtime file using `-e` so dangling symlinks are
 caught); the same `ldd` scan covers the
