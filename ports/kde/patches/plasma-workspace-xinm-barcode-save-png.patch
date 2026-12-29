@@ -1,0 +1,129 @@
+--- a/klipper/declarative/qml/BarcodePage.qml
++++ b/klipper/declarative/qml/BarcodePage.qml
+@@ -9,6 +9,7 @@
+ import QtQuick
+ import QtQuick.Templates as T
+ import QtQuick.Layouts 1.1
++import Qt.labs.platform 1.0 as LabsPlatform
+ import org.kde.plasma.components 3.0 as PlasmaComponents3
+ import org.kde.plasma.plasmoid 2.0
+ import org.kde.plasma.extras 2.0 as PlasmaExtras
+@@ -34,6 +35,11 @@
+     readonly property bool fit: barcodeItem.minimumWidth <= barcodeItem.width && barcodeItem.minimumHeight <= barcodeItem.height
+     property alias text: barcodeItem.content
+ 
++    // Transient save feedback and in-flight guard for the header save button.
++    property string saveToastText: ""
++    property bool saveToastFailed: false
++    property bool saveInProgress: false
++
+     readonly property var barcodeMap: [
+         {text: i18nd("klipper", "QR Code"), type: Prison.Barcode.QRCode, code: "QRCode"},
+         {text: i18nd("klipper", "Data Matrix"), type: Prison.Barcode.DataMatrix, code: "DataMatrix"},
+@@ -45,6 +51,40 @@
+         {text: i18nd("klipper", "EAN-13"), type: Prison.Barcode.EAN13, code: "EAN13"}
+     ]
+ 
++    function saveBarcode() {
++        if (!valid || !fit || saveInProgress) {
++            return;
++        }
++        let folder = LabsPlatform.StandardPaths.writableLocation(LabsPlatform.StandardPaths.PicturesLocation);
++        if (!folder || folder.toString().length === 0) {
++            folder = LabsPlatform.StandardPaths.writableLocation(LabsPlatform.StandardPaths.HomeLocation);
++        }
++        const folderText = folder ? folder.toString().replace(/\/$/, "") : "";
++        if (folderText.length === 0) {
++            saveToastFailed = true;
++            saveToastText = i18nd("klipper", "Could not save the barcode image");
++            saveToastTimer.restart();
++            return;
++        }
++        const typeEntry = barcodeMap.find(data => data.type === barcodeItem.barcodeType) ?? barcodeMap[0];
++        const timestamp = Qt.formatDateTime(new Date(), "yyyyMMdd-HHmmss-zzz");
++        const fileName = "XinM-barcode-" + typeEntry.code + "-" + timestamp + ".png";
++        const targetUrl = Qt.resolvedUrl(folderText + "/" + fileName);
++        saveInProgress = true;
++        barcodeItem.grabToImage((result) => {
++            const saved = result.saveToFile(targetUrl);
++            saveInProgress = false;
++            saveToastFailed = !saved;
++            if (saved) {
++                const displayPath = targetUrl.toString().replace(/^file:\/\//, "");
++                saveToastText = i18nd("klipper", "Saved barcode to %1").arg(displayPath);
++            } else {
++                saveToastText = i18nd("klipper", "Could not save the barcode image");
++            }
++            saveToastTimer.restart();
++        });
++    }
++
+     Keys.onPressed: event => {
+         if (event.key == Qt.Key_Escape) {
+             barcodeView.stack.popCurrentItem();
+@@ -93,6 +133,20 @@
+             }
+ 
+             PlasmaComponents3.ToolButton {
++                id: saveButton
++                enabled: barcodeView.valid && barcodeView.fit && !barcodeView.saveInProgress
++                icon.name: "document-save"
++                display: PlasmaComponents3.AbstractButton.IconOnly
++                text: i18nd("klipper", "Save barcode image")
++
++                onClicked: barcodeView.saveBarcode()
++
++                PlasmaComponents3.ToolTip {
++                    text: saveButton.text
++                }
++            }
++
++            PlasmaComponents3.ToolButton {
+                 id: configureButton
+                 checkable: true
+                 checked: menu.opened
+@@ -147,6 +201,44 @@
+         }
+     }
+ 
++    Rectangle {
++        id: saveToast
++        z: 10
++        visible: opacity > 0
++        opacity: barcodeView.saveToastText.length > 0 ? 1 : 0
++        Behavior on opacity {
++            NumberAnimation { duration: 120 }
++        }
++        anchors.horizontalCenter: parent.horizontalCenter
++        anchors.bottom: parent.bottom
++        anchors.bottomMargin: Kirigami.Units.smallSpacing * 2
++        width: Math.min(parent.width - Kirigami.Units.gridUnit * 2, saveToastLabel.implicitWidth + Kirigami.Units.largeSpacing * 2)
++        height: saveToastLabel.implicitHeight + Kirigami.Units.smallSpacing * 2
++        radius: Kirigami.Units.cornerRadius
++        color: barcodeView.saveToastFailed ? "#F2B3261E" : "#F22B1450"
++        border.width: 1
++        border.color: barcodeView.saveToastFailed ? "#F2FF8A80" : "#CCA855F7"
++
++        PlasmaComponents3.Label {
++            id: saveToastLabel
++            anchors.fill: parent
++            anchors.leftMargin: Kirigami.Units.largeSpacing
++            anchors.rightMargin: Kirigami.Units.largeSpacing
++            verticalAlignment: Text.AlignVCenter
++            horizontalAlignment: Text.AlignHCenter
++            text: barcodeView.saveToastText
++            color: "#FFFFFF"
++            elide: Text.ElideMiddle
++            maximumLineCount: 1
++        }
++    }
++
++    Timer {
++        id: saveToastTimer
++        interval: 3200
++        onTriggered: barcodeView.saveToastText = ""
++    }
++
+     PlasmaExtras.PlaceholderMessage {
+         anchors.centerIn: parent
+         width: parent.width - (Kirigami.Units.gridUnit * 4)

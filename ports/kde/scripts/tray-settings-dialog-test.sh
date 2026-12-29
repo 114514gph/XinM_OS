@@ -213,7 +213,10 @@
 #      "XINM28" entry then proves Code 93 renders and persists too. With
 #      ZXing-cpp enabled in Prison, the 32-character r24 row also proves
 #      PDF417 renders/persists, and a 12-digit "590123412345" entry proves
-#      EAN-13 renders/persists before history is cleared.
+#      EAN-13 renders/persists before history is cleared. The BarcodePage
+#      header save button writes the current barcode as
+#      ~/Pictures/XinM-barcode-<Type>-<timestamp>.png, shows a transient
+#      toast, and the toast clears back to the pixel-identical baseline.
 #  30. Clear History cancel keeps the live search filter: with "r23" typed in
 #      the search field, clicking Clear History and then Cancel must leave
 #      the search text and its clear-X icon untouched (the old onClicked
@@ -374,6 +377,8 @@ CLIPBOARD_BARCODE_PDF417_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-barcode-pdf4
 CLIPBOARD_BARCODE_PDF417_CROP="$SHOT_DIR/xinm-plasma-tray-clipboard-barcode-pdf417-crop.png"
 CLIPBOARD_BARCODE_EAN13_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-barcode-ean13.png"
 CLIPBOARD_BARCODE_EAN13_CROP="$SHOT_DIR/xinm-plasma-tray-clipboard-barcode-ean13-crop.png"
+CLIPBOARD_BARCODE_SAVE_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-barcode-save.png"
+CLIPBOARD_BARCODE_SAVE_CROP="$SHOT_DIR/xinm-plasma-tray-clipboard-barcode-save-crop.png"
 CLIPBOARD_EDIT_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-edit.png"
 CLIPBOARD_EDIT_CROP="$SHOT_DIR/xinm-plasma-tray-clipboard-edit-crop.png"
 CLIPBOARD_EDIT_SAVED_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-edit-saved.png"
@@ -424,6 +429,7 @@ CLIPBOARD_BARCODE_MENU_ESCAPED=/tmp/xinm-tray-clipboard-barcode-menu-escaped.png
 CLIPBOARD_BARCODE_RESTORED=/tmp/xinm-tray-clipboard-barcode-restored.png
 CLIPBOARD_BARCODE_RESTORED_LIST=/tmp/xinm-tray-clipboard-barcode-restored-list.png
 CLIPBOARD_BARCODE_EAN13_QR=/tmp/xinm-tray-clipboard-barcode-ean13-qr.png
+CLIPBOARD_BARCODE_SAVE_RESTORED=/tmp/xinm-tray-clipboard-barcode-save-restored.png
 CLIPBOARD_EDIT_ESCAPED=/tmp/xinm-tray-clipboard-edit-escaped.png
 CLIPBOARD_EDIT_CANCELLED=/tmp/xinm-tray-clipboard-edit-cancelled.png
 CLIPBOARD_EDIT_CANCEL_DRAFT=/tmp/xinm-tray-clipboard-edit-cancel-draft.png
@@ -2586,6 +2592,11 @@ if wait_new_window "$entries_popup_baseline" 6 200; then
         entries_barcode_ean13_pixels=0; entries_barcode_ean13_cfg=no
         entries_barcode_ean13_config_clean=no
         entries_barcode_ean13_popup_closed=no; entries_barcode_ean13_cleared=no
+        entries_barcode_save_captured=no; entries_barcode_save_named=no
+        entries_barcode_save_png=no; entries_barcode_save_bw=0; entries_barcode_save_bh=0
+        entries_barcode_save_colors=0; entries_barcode_save_ink=0
+        entries_barcode_save_toast_pixels=0; entries_barcode_save_restored_pixels=999999
+        entries_barcode_save_cleaned=no
         entries_edit_open_pixels=0
         entries_edit_buttons_pixels=0
         entries_edit_popup_visible=no
@@ -2719,6 +2730,51 @@ if wait_new_window "$entries_popup_baseline" 6 200; then
             "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h"
         read -r entries_barcode_bright entries_barcode_dark entries_barcode_bw entries_barcode_bh <<<"$(clipboard_barcode_metrics "$CLIPBOARD_BARCODE_SHOT" "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h")"
         echo "entries_shortcut_clipboard_barcode_popup_visible=${entries_barcode_visible} bright=${entries_barcode_bright:-0} dark=${entries_barcode_dark:-0} size=${entries_barcode_bw:-0}x${entries_barcode_bh:-0}"
+
+        # r42: the BarcodePage header save button exports the rendered barcode
+        # into the Pictures folder as XinM-barcode-<Type>-<timestamp>.png, shows
+        # a transient toast, and the toast disappears again without disturbing
+        # the page. Snapshot only files created during this step and remove
+        # exactly the new file afterwards.
+        mkdir -p "$HOME/Pictures"
+        entries_barcode_save_before=$(find "$HOME/Pictures" -maxdepth 1 -type f -name 'XinM-barcode-*.png' -printf '%f\n' 2>/dev/null | sort || true)
+        entries_barcode_save_x=$(( entries_popup_x + entries_popup_w * 386 / 444 ))
+        entries_barcode_save_y=$(( entries_popup_y + entries_popup_h * 52 / 444 ))
+        xdotool mousemove "$entries_barcode_save_x" "$entries_barcode_save_y" click 1 2>>"$XDOTOOL_LOG" || true
+        entries_barcode_save_name=""
+        for _ in $(seq 1 24); do
+            entries_barcode_save_after=$(find "$HOME/Pictures" -maxdepth 1 -type f -name 'XinM-barcode-*.png' -printf '%f\n' 2>/dev/null | sort || true)
+            entries_barcode_save_name=$(comm -13 <(printf '%s\n' "$entries_barcode_save_before") <(printf '%s\n' "$entries_barcode_save_after") | head -1 || true)
+            [ -n "$entries_barcode_save_name" ] && break
+            sleep 0.25
+        done
+        xdotool mousemove 100 100 2>>"$XDOTOOL_LOG" || true
+        sleep 0.5
+        import -window root "$CLIPBOARD_BARCODE_SAVE_SHOT" 2>>/tmp/xinm-import.log || true
+        crop_region "$CLIPBOARD_BARCODE_SAVE_SHOT" "$CLIPBOARD_BARCODE_SAVE_CROP" \
+            "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h"
+        entries_barcode_save_toast_pixels=$(diff_region "$CLIPBOARD_BARCODE_SHOT" "$CLIPBOARD_BARCODE_SAVE_SHOT" \
+            "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h")
+        if [ -n "$entries_barcode_save_name" ] && [ -f "$HOME/Pictures/$entries_barcode_save_name" ]; then
+            entries_barcode_save_file="$HOME/Pictures/$entries_barcode_save_name"
+            entries_barcode_save_captured=yes
+            if [[ "$entries_barcode_save_name" =~ ^XinM-barcode-QRCode-[0-9]{8}-[0-9]{6}-[0-9]{3}[.]png$ ]]; then
+                entries_barcode_save_named=yes
+            fi
+            entries_barcode_save_meta=$(identify -format '%m %w %h %k' "$entries_barcode_save_file" 2>/dev/null || true)
+            read -r entries_barcode_save_fmt entries_barcode_save_bw entries_barcode_save_bh entries_barcode_save_colors <<<"$entries_barcode_save_meta"
+            [ "$entries_barcode_save_fmt" = PNG ] && entries_barcode_save_png=yes
+            entries_barcode_save_ink=$(convert "$entries_barcode_save_file" -background white -alpha remove -colorspace Gray -threshold 50% -negate -format '%[fx:mean*w*h]' info: 2>/dev/null | awk '{printf "%d", $1+0}')
+            rm -f "$entries_barcode_save_file"
+        fi
+        if [ -z "$entries_barcode_save_name" ] || [ ! -e "$HOME/Pictures/$entries_barcode_save_name" ]; then
+            entries_barcode_save_cleaned=yes
+        fi
+        sleep 3.6
+        import -window root "$CLIPBOARD_BARCODE_SAVE_RESTORED" 2>>/tmp/xinm-import.log || true
+        entries_barcode_save_restored_pixels=$(diff_region "$CLIPBOARD_BARCODE_SHOT" "$CLIPBOARD_BARCODE_SAVE_RESTORED" \
+            "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h")
+        echo "entries_shortcut_clipboard_barcode_save_captured=${entries_barcode_save_captured} named=${entries_barcode_save_named} png=${entries_barcode_save_png} size=${entries_barcode_save_bw:-0}x${entries_barcode_save_bh:-0} colors=${entries_barcode_save_colors:-0} ink=${entries_barcode_save_ink:-0} toast_pixels=${entries_barcode_save_toast_pixels:-0} restored_pixels=${entries_barcode_save_restored_pixels:-999999} cleaned=${entries_barcode_save_cleaned}"
 
         # Type menu -> Data Matrix must actually render (libdmtx in Prison) and persist in applet config.
         xdotool mousemove "$entries_barcode_cfg_x" "$entries_barcode_cfg_y" click 1 2>>"$XDOTOOL_LOG" || true
@@ -7088,6 +7144,16 @@ fi
 [ "${entries_regex_errors:-99}" -ne 0 ] && fail="$fail entries-shortcut-clipboard-regex-syntax-error"
 [ "${entries_tools_diff:-0}" -lt 500 ] && fail="$fail entries-shortcut-clipboard-tools-not-shown"
 [ "${entries_barcode_visible:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-barcode-not-opened"
+[ "${entries_barcode_save_captured:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-barcode-save-not-captured"
+[ "${entries_barcode_save_named:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-barcode-save-bad-name"
+[ "${entries_barcode_save_png:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-barcode-save-not-png"
+if [ "${entries_barcode_save_bw:-0}" -lt 300 ] || [ "${entries_barcode_save_bh:-0}" -lt 250 ] || \
+   [ "${entries_barcode_save_colors:-0}" -lt 2 ] || [ "${entries_barcode_save_ink:-0}" -lt 5000 ]; then
+    fail="$fail entries-shortcut-clipboard-barcode-save-empty"
+fi
+[ "${entries_barcode_save_toast_pixels:-0}" -lt 500 ] && fail="$fail entries-shortcut-clipboard-barcode-save-toast-missing"
+[ "${entries_barcode_save_restored_pixels:-999999}" -gt 200 ] && fail="$fail entries-shortcut-clipboard-barcode-save-toast-not-cleared"
+[ "${entries_barcode_save_cleaned:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-barcode-save-not-cleaned"
 if [ "${entries_barcode_bright:-0}" -lt 50000 ] || [ "${entries_barcode_dark:-0}" -lt 20000 ] || \
    [ "${entries_barcode_bw:-0}" -lt 250 ] || [ "${entries_barcode_bh:-0}" -lt 250 ]; then
     fail="$fail entries-shortcut-clipboard-barcode-not-rendered"

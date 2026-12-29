@@ -275,6 +275,17 @@ Host bring-up, all under `host-build/` and **not** committed:
   text legitimately shows the "Creating barcode failed" placeholder), checks
   both bitmaps against their QR baselines, persists/reads back
   `barcodeType=PDF417`/`EAN13`, restores QR and confirms config cleanup.
+  `BarcodePage` also has a header save button (`document-save`) that exports
+  the currently rendered barcode with `grabToImage(...).saveToFile(...)` to
+  the standard Pictures location as
+  `XinM-barcode-<TypeCode>-<YYYYMMDD-HHmmss-zzz>.png` (falling back to the
+  Home location if Pictures is unavailable). The button is disabled while
+  the barcode is invalid or does not fit, and while a save is in flight; a
+  transient purple-bordered toast reports the saved path or failure and
+  hides again after 3.2 s (`patches/plasma-workspace-xinm-barcode-save-png.patch`).
+  The test clicks it on the QR baseline, verifies the new file is a real PNG
+  with the expected dimensions and barcode ink, checks the toast pixels and
+  pixel-identical restoration after it expires, and removes only the new file.
   Cancelling Clear History now preserves a live search filter:
   `ClipboardMenu.qml`'s header button ran `filter.clear()` unconditionally
   after the blocking `KMessageBox`, so Cancel wiped the typed search even
