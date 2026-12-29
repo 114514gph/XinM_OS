@@ -468,10 +468,19 @@ if [ -x "$KGA" ] && [ -x "$PREFIX/bin/krunner" ]; then
     # database has no recent documents to match. r39 adds Help Runner:
     # "help calculator" must show the Calculator syntax rows (trimmed query),
     # and Return on "help places" must replace the query with "places".
+    # r40 anchors the Help Runner trigger regex ("help" as a whole word, "?"
+    # only at the start): "?places" still completes, "help zzz" offers an
+    # actionable row that rewrites to "help", and "calculator?" no longer
+    # opens the Calculator help panel just because it contains "?".
     KR_CALC_CLIP=""
     KR_LOCATIONS_URL=""
     KR_HELP_CLIP=""
     KR_HELP_HEIGHT=""
+    KR_HELP_PREFIX_CLIP=""
+    KR_HELP_UNKNOWN_CLIP=""
+    KR_HELP_UNKNOWN_HEIGHT=""
+    KR_HELP_UNKNOWN_AFTER_HEIGHT=""
+    KR_HELP_QUESTION_HEIGHT=""
     if [ -n "$KR_WIN" ]; then
         gdbus call --session --dest org.kde.krunner --object-path /App \
             --method org.kde.krunner.App.querySingleRunner calculator "2+2" >/dev/null 2>&1 || true
@@ -552,6 +561,67 @@ if [ -x "$KGA" ] && [ -x "$PREFIX/bin/krunner" ]; then
         KR_HELP_CLIP=$(xclip -o -selection clipboard 2>/dev/null || true)
         xdotool key Escape 2>>/tmp/xinm-xdotool.log || true
         sleep 2
+
+        # r40: "?places" is the no-space completion form produced by the
+        # overview row; it must still resolve to the Places syntax.
+        gdbus call --session --dest org.kde.krunner --object-path /App \
+            --method org.kde.krunner.App.query "?places" >/dev/null 2>&1 || true
+        sleep 4
+        KR_WIN=$(xdotool search --onlyvisible --name "^KRunner$" 2>/dev/null | head -1 || true)
+        [ -n "$KR_WIN" ] && xdotool windowmove "$KR_WIN" 694 300 2>/dev/null || true
+        [ -n "$KR_WIN" ] && xdotool windowfocus "$KR_WIN" 2>/dev/null || true
+        sleep 1
+        xdotool key Return 2>>/tmp/xinm-xdotool.log || true
+        sleep 2
+        xdotool key --clearmodifiers ctrl+a 2>>/tmp/xinm-xdotool.log || true
+        sleep 0.2
+        xdotool key --clearmodifiers ctrl+c 2>>/tmp/xinm-xdotool.log || true
+        sleep 0.5
+        KR_HELP_PREFIX_CLIP=$(xclip -o -selection clipboard 2>/dev/null || true)
+        xdotool key Escape 2>>/tmp/xinm-xdotool.log || true
+        sleep 2
+
+        # r40: "help zzz" has no matching runner. Upstream silently showed
+        # nothing; the XinM hint row must be first and activate the overview
+        # ("help"), whose height is larger than the single hint row.
+        gdbus call --session --dest org.kde.krunner --object-path /App \
+            --method org.kde.krunner.App.query "help zzz" >/dev/null 2>&1 || true
+        sleep 4
+        KR_WIN=$(xdotool search --onlyvisible --name "^KRunner$" 2>/dev/null | head -1 || true)
+        [ -n "$KR_WIN" ] && xdotool windowmove "$KR_WIN" 694 300 2>/dev/null || true
+        [ -n "$KR_WIN" ] && xdotool windowfocus "$KR_WIN" 2>/dev/null || true
+        sleep 1
+        import -window root "$SHOT_DIR/xinm-plasma-krunner-help-unknown.png" 2>>/tmp/xinm-import.log || true
+        KR_HELP_UNKNOWN_GEOM=$(xdotool getwindowgeometry --shell "$KR_WIN" 2>/dev/null | tr '\n' ' ' || true)
+        KR_HELP_UNKNOWN_HEIGHT=$(printf '%s\n' "$KR_HELP_UNKNOWN_GEOM" | sed -n 's/.*HEIGHT=\([0-9]*\).*/\1/p')
+        xdotool key Return 2>>/tmp/xinm-xdotool.log || true
+        sleep 3
+        KR_HELP_UNKNOWN_AFTER_GEOM=$(xdotool getwindowgeometry --shell "$KR_WIN" 2>/dev/null | tr '\n' ' ' || true)
+        KR_HELP_UNKNOWN_AFTER_HEIGHT=$(printf '%s\n' "$KR_HELP_UNKNOWN_AFTER_GEOM" | sed -n 's/.*HEIGHT=\([0-9]*\).*/\1/p')
+        [ -n "$KR_WIN" ] && xdotool windowfocus "$KR_WIN" 2>/dev/null || true
+        xdotool key --clearmodifiers ctrl+a 2>>/tmp/xinm-xdotool.log || true
+        sleep 0.2
+        xdotool key --clearmodifiers ctrl+c 2>>/tmp/xinm-xdotool.log || true
+        sleep 0.5
+        KR_HELP_UNKNOWN_CLIP=$(xclip -o -selection clipboard 2>/dev/null || true)
+        xdotool key Escape 2>>/tmp/xinm-xdotool.log || true
+        sleep 2
+
+        # r40: a "?" anywhere else in the query must not trigger Help Runner.
+        # With the old "^help|?" regex "calculator?" stripped "?" and showed
+        # the 270 px Calculator help panel; now it is just the web fallback.
+        gdbus call --session --dest org.kde.krunner --object-path /App \
+            --method org.kde.krunner.App.query "calculator?" >/dev/null 2>&1 || true
+        sleep 4
+        KR_WIN=$(xdotool search --onlyvisible --name "^KRunner$" 2>/dev/null | head -1 || true)
+        [ -n "$KR_WIN" ] && xdotool windowmove "$KR_WIN" 694 300 2>/dev/null || true
+        [ -n "$KR_WIN" ] && xdotool windowfocus "$KR_WIN" 2>/dev/null || true
+        sleep 1
+        import -window root "$SHOT_DIR/xinm-plasma-krunner-help-question.png" 2>>/tmp/xinm-import.log || true
+        KR_HELP_QUESTION_GEOM=$(xdotool getwindowgeometry --shell "$KR_WIN" 2>/dev/null | tr '\n' ' ' || true)
+        KR_HELP_QUESTION_HEIGHT=$(printf '%s\n' "$KR_HELP_QUESTION_GEOM" | sed -n 's/.*HEIGHT=\([0-9]*\).*/\1/p')
+        xdotool key Escape 2>>/tmp/xinm-xdotool.log || true
+        sleep 2
     fi
     KR_LIST=$(QT_QPA_PLATFORM=xcb "$PREFIX/bin/krunner" --list 2>&1 || true)
     {
@@ -566,6 +636,11 @@ if [ -x "$KGA" ] && [ -x "$PREFIX/bin/krunner" ]; then
         echo "locations_url=${KR_LOCATIONS_URL:-missing}"
         echo "help_clip=${KR_HELP_CLIP:-missing}"
         echo "help_height=${KR_HELP_HEIGHT:-missing}"
+        echo "help_prefix_clip=${KR_HELP_PREFIX_CLIP:-missing}"
+        echo "help_unknown_clip=${KR_HELP_UNKNOWN_CLIP:-missing}"
+        echo "help_unknown_height=${KR_HELP_UNKNOWN_HEIGHT:-missing}"
+        echo "help_unknown_after_height=${KR_HELP_UNKNOWN_AFTER_HEIGHT:-missing}"
+        echo "help_question_height=${KR_HELP_QUESTION_HEIGHT:-missing}"
         echo "== krunner plugins =="
         printf '%s\n' "$KR_LIST"
     } >> /tmp/xinm-krunner.txt 2>&1 || true
@@ -575,6 +650,10 @@ if [ -x "$KGA" ] && [ -x "$PREFIX/bin/krunner" ]; then
     [ "$KR_LOCATIONS_URL" = "file:///home/user" ] || kr_fail="$kr_fail locations-url=${KR_LOCATIONS_URL:-empty}"
     [ "$KR_HELP_CLIP" = "places" ] || kr_fail="$kr_fail help-clipboard=${KR_HELP_CLIP:-empty}"
     [ "${KR_HELP_HEIGHT:-0}" -ge 100 ] 2>/dev/null || kr_fail="$kr_fail help-height=${KR_HELP_HEIGHT:-empty}"
+    [ "$KR_HELP_PREFIX_CLIP" = "places" ] || kr_fail="$kr_fail help-prefix-clipboard=${KR_HELP_PREFIX_CLIP:-empty}"
+    [ "$KR_HELP_UNKNOWN_CLIP" = "help" ] || kr_fail="$kr_fail help-unknown-clipboard=${KR_HELP_UNKNOWN_CLIP:-empty}"
+    [ "${KR_HELP_UNKNOWN_AFTER_HEIGHT:-0}" -ge 200 ] 2>/dev/null || kr_fail="$kr_fail help-unknown-after-height=${KR_HELP_UNKNOWN_AFTER_HEIGHT:-empty}"
+    [ "${KR_HELP_QUESTION_HEIGHT:-999}" -lt 150 ] 2>/dev/null || kr_fail="$kr_fail help-question-height=${KR_HELP_QUESTION_HEIGHT:-empty}"
     for kr_id in calculator helprunner locations krunner_recentdocuments krunner_webshortcuts; do
         if ! printf '%s\n' "$KR_LIST" | grep -q ": ${kr_id}\$"; then
             kr_fail="$kr_fail missing-runner=${kr_id}"

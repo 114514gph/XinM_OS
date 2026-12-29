@@ -1,0 +1,33 @@
+--- a/runners/helprunner/helprunner.cpp
++++ b/runners/helprunner/helprunner.cpp
+@@ -14,7 +14,12 @@
+     : AbstractRunner(parent, pluginMetaData)
+     , m_actionList({Action(QStringLiteral("configure"), i18n("Configure plugin"), QStringLiteral("configure"))})
+ {
+-    setTriggerWords({i18nc("this is a runner keyword", "help"), QStringLiteral("?")});
++    const QString helpKeyword = i18nc("this is a runner keyword", "help");
++    setTriggerWords({helpKeyword, QStringLiteral("?")});
++    // XinM: setTriggerWords() builds "^help|?", which matched "helpful" and any
++    // query containing "?" anywhere. Anchor "help" to a whole word and "?" to
++    // the start, while keeping the "?RunnerName" completion run() produces.
++    setMatchRegex(QRegularExpression(QStringLiteral("^(?:%1(?:\\s+|$)|\\?)").arg(QRegularExpression::escape(helpKeyword))));
+     m_manager = qobject_cast<RunnerManager *>(parent);
+     Q_ASSERT(m_manager);
+ }
+@@ -45,6 +50,16 @@
+         }
+     }
+     QList<QueryMatch> matches;
++    if (matchingRunners.isEmpty() && !sanatizedQuery.isEmpty()) {
++        // XinM: upstream silently returned an empty list for "help <unknown>".
++        // Offer one actionable row that rewrites the query to the overview.
++        QueryMatch match(this);
++        match.setText(i18n("No runner matches \"%1\" — activate for the runner overview", sanatizedQuery.toHtmlEscaped()));
++        match.setIconName(QStringLiteral("dialog-information"));
++        match.setCategoryRelevance(QueryMatch::CategoryRelevance::High);
++        match.setData(QStringLiteral("help"));
++        matches << match;
++    }
+     bool showExtendedHelp = matchingRunners.count() == 1 && sanatizedQuery.count() >= 3;
+     for (AbstractRunner *runner : std::as_const(matchingRunners)) {
+         const QList<RunnerSyntax> syntaxes = runner->syntaxes();

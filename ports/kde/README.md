@@ -686,21 +686,34 @@ the package); `krunner_webshortcuts` links `libkworkspace`, whose reset-host
 build also needs `libwayland-dev`, `libwayland-bin`, `libxcb-util-dev` and
 `libxcb-randr0-dev`. `krunner_kill` is deliberately not built: its process-list
 scan blocks single-runner queries on this unprivileged test host and running a
-match sends a real signal. Help Runner's upstream `match()` removed the
-`help`/`?` trigger word but left the separating space behind, so
-`help calculator` became ` calculator` and matched no runner; the port patch
-`patches/plasma-workspace-xinm-helprunner-query-trim.patch` trims/collapses
-the remaining query before runner id/name matching. The Xvfb session's
+match sends a real signal. Help Runner has two XinM patches. Upstream `match()`
+removed the `help`/`?` trigger word but left the separating space behind, so
+`help calculator` became ` calculator` and matched no runner;
+`patches/plasma-workspace-xinm-helprunner-query-trim.patch` trims/collapses the
+remaining query before runner id/name matching. Upstream `setTriggerWords({
+"help", "?" })` also builds `^help|?`, which matched `helpful` and any query
+containing `?` anywhere; `patches/plasma-workspace-xinm-helprunner-trigger-boundary.patch`
+replaces it with `^(?:help(?:\s+|$)|\?)` (localized trigger escaped), keeping
+`help <runner>` and the `?<runner>` completion form while leaving `calculator?`
+to the normal runners. When `help <unknown>` matches no runner, Help Runner now
+returns one high-relevance hint row whose Return activation rewrites the query
+to `help` instead of silently showing an empty list. The Xvfb session's
 Alt+Space pass checks the installed plug-in list and then drives the new
 runners over `org.kde.krunner.App`: `2+2` shows a Calculator result and Return
 followed by Ctrl+A/Ctrl+C yields `4` on the X11 clipboard; the Locations query
 `/home/user` hands `file:///home/user` to the logging `xdg-open`; `wiki plasma`
 shows the Web Search Keywords result; global `help calculator` shows the
-Calculator syntax rows with a window height of at least 100 px, and Return on
-`help places` replaces the query with `places` (verified via the X11 clipboard)
-(screenshots `plasma-krunner-calc.png`, `plasma-krunner-locations.png`,
-`plasma-krunner-webshortcuts.png`, `plasma-krunner-help.png`); missing results
-are fatal (`krunner-validation=ok` is appended to `/tmp/xinm-krunner.txt`);
+Calculator syntax rows with a window height of at least 100 px; Return on
+`help places` replaces the query with `places`, and `?places` does the same via
+the no-space completion form; `help zzz` shows the unknown hint and Return
+rewrites the query to `help` (the window grows to the overview height);
+`calculator?` stays at the web-fallback height below 150 px instead of opening
+the Calculator help panel (verified via the X11 clipboard and window geometry;
+screenshots `plasma-krunner-calc.png`, `plasma-krunner-locations.png`,
+`plasma-krunner-webshortcuts.png`, `plasma-krunner-help.png`,
+`plasma-krunner-help-unknown.png`, `plasma-krunner-help-question.png`); missing
+results are fatal (`krunner-validation=ok` is appended to
+`/tmp/xinm-krunner.txt`);
 `scripts/build-xembedsniproxy.sh` builds the legacy XEmbed bridge and
 `scripts/build-xembed-probe.sh` builds its Xlib test client;
 `scripts/xembed-tray-actions-test.sh` verifies tray-to-client activation,
