@@ -216,7 +216,10 @@
 #      EAN-13 renders/persists before history is cleared. The BarcodePage
 #      header save button writes the current barcode as
 #      ~/Pictures/XinM-barcode-<Type>-<timestamp>.png, shows a transient
-#      toast, and the toast clears back to the pixel-identical baseline.
+#      toast, and the toast clears back to the pixel-identical baseline. With
+#      ~/Pictures chmod a-w (mode restored immediately afterwards) a second
+#      click must fail over to ~/XinM-barcode-<Type>-<timestamp>.png with its
+#      own toast and no new file in ~/Pictures, proving the fallback path.
 #  30. Clear History cancel keeps the live search filter: with "r23" typed in
 #      the search field, clicking Clear History and then Cancel must leave
 #      the search text and its clear-X icon untouched (the old onClicked
@@ -379,6 +382,8 @@ CLIPBOARD_BARCODE_EAN13_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-barcode-ean13
 CLIPBOARD_BARCODE_EAN13_CROP="$SHOT_DIR/xinm-plasma-tray-clipboard-barcode-ean13-crop.png"
 CLIPBOARD_BARCODE_SAVE_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-barcode-save.png"
 CLIPBOARD_BARCODE_SAVE_CROP="$SHOT_DIR/xinm-plasma-tray-clipboard-barcode-save-crop.png"
+CLIPBOARD_BARCODE_SAVE_FALLBACK_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-barcode-save-fallback.png"
+CLIPBOARD_BARCODE_SAVE_FALLBACK_CROP="$SHOT_DIR/xinm-plasma-tray-clipboard-barcode-save-fallback-crop.png"
 CLIPBOARD_EDIT_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-edit.png"
 CLIPBOARD_EDIT_CROP="$SHOT_DIR/xinm-plasma-tray-clipboard-edit-crop.png"
 CLIPBOARD_EDIT_SAVED_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-edit-saved.png"
@@ -430,6 +435,7 @@ CLIPBOARD_BARCODE_RESTORED=/tmp/xinm-tray-clipboard-barcode-restored.png
 CLIPBOARD_BARCODE_RESTORED_LIST=/tmp/xinm-tray-clipboard-barcode-restored-list.png
 CLIPBOARD_BARCODE_EAN13_QR=/tmp/xinm-tray-clipboard-barcode-ean13-qr.png
 CLIPBOARD_BARCODE_SAVE_RESTORED=/tmp/xinm-tray-clipboard-barcode-save-restored.png
+CLIPBOARD_BARCODE_SAVE_FALLBACK_RESTORED=/tmp/xinm-tray-clipboard-barcode-save-fallback-restored.png
 CLIPBOARD_EDIT_ESCAPED=/tmp/xinm-tray-clipboard-edit-escaped.png
 CLIPBOARD_EDIT_CANCELLED=/tmp/xinm-tray-clipboard-edit-cancelled.png
 CLIPBOARD_EDIT_CANCEL_DRAFT=/tmp/xinm-tray-clipboard-edit-cancel-draft.png
@@ -2597,6 +2603,12 @@ if wait_new_window "$entries_popup_baseline" 6 200; then
         entries_barcode_save_colors=0; entries_barcode_save_ink=0
         entries_barcode_save_toast_pixels=0; entries_barcode_save_restored_pixels=999999
         entries_barcode_save_cleaned=no
+        entries_barcode_save_fallback_captured=no; entries_barcode_save_fallback_named=no
+        entries_barcode_save_fallback_png=no; entries_barcode_save_fallback_bw=0; entries_barcode_save_fallback_bh=0
+        entries_barcode_save_fallback_colors=0; entries_barcode_save_fallback_ink=0
+        entries_barcode_save_fallback_pics_untouched=no
+        entries_barcode_save_fallback_toast_pixels=0; entries_barcode_save_fallback_restored_pixels=999999
+        entries_barcode_save_fallback_cleaned=no; entries_barcode_save_fallback_mode_restored=no
         entries_edit_open_pixels=0
         entries_edit_buttons_pixels=0
         entries_edit_popup_visible=no
@@ -2775,6 +2787,65 @@ if wait_new_window "$entries_popup_baseline" 6 200; then
         entries_barcode_save_restored_pixels=$(diff_region "$CLIPBOARD_BARCODE_SHOT" "$CLIPBOARD_BARCODE_SAVE_RESTORED" \
             "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h")
         echo "entries_shortcut_clipboard_barcode_save_captured=${entries_barcode_save_captured} named=${entries_barcode_save_named} png=${entries_barcode_save_png} size=${entries_barcode_save_bw:-0}x${entries_barcode_save_bh:-0} colors=${entries_barcode_save_colors:-0} ink=${entries_barcode_save_ink:-0} toast_pixels=${entries_barcode_save_toast_pixels:-0} restored_pixels=${entries_barcode_save_restored_pixels:-999999} cleaned=${entries_barcode_save_cleaned}"
+
+        # r43: with ~/Pictures temporarily read-only, the save button must retry
+        # once in the home folder, show a transient toast for that saved path,
+        # leave ~/Pictures untouched, and restore the folder mode immediately.
+        entries_barcode_save_fallback_before=$(find "$HOME" -maxdepth 1 -type f -name 'XinM-barcode-*.png' -printf '%f\n' 2>/dev/null | sort || true)
+        entries_barcode_save_pics_before=$(find "$HOME/Pictures" -maxdepth 1 -type f -name 'XinM-barcode-*.png' -printf '%f\n' 2>/dev/null | sort || true)
+        entries_barcode_save_pics_mode=$(stat -c '%a' "$HOME/Pictures" 2>/dev/null || true)
+        if [ -n "$entries_barcode_save_pics_mode" ]; then
+            chmod a-w "$HOME/Pictures" 2>/dev/null || true
+        fi
+        entries_barcode_save_fallback_click_x=$(( entries_popup_x + entries_popup_w * 386 / 444 ))
+        entries_barcode_save_fallback_click_y=$(( entries_popup_y + entries_popup_h * 52 / 444 ))
+        xdotool mousemove "$entries_barcode_save_fallback_click_x" "$entries_barcode_save_fallback_click_y" click 1 2>>"$XDOTOOL_LOG" || true
+        entries_barcode_save_fallback_name=""
+        for _ in $(seq 1 24); do
+            entries_barcode_save_home_after=$(find "$HOME" -maxdepth 1 -type f -name 'XinM-barcode-*.png' -printf '%f\n' 2>/dev/null | sort || true)
+            entries_barcode_save_fallback_name=$(comm -13 <(printf '%s\n' "$entries_barcode_save_fallback_before") <(printf '%s\n' "$entries_barcode_save_home_after") | head -1 || true)
+            [ -n "$entries_barcode_save_fallback_name" ] && break
+            sleep 0.25
+        done
+        if [ -n "$entries_barcode_save_pics_mode" ]; then
+            chmod "$entries_barcode_save_pics_mode" "$HOME/Pictures" 2>/dev/null || true
+            if [ "$(stat -c '%a' "$HOME/Pictures" 2>/dev/null || true)" = "$entries_barcode_save_pics_mode" ]; then
+                entries_barcode_save_fallback_mode_restored=yes
+            fi
+        fi
+        xdotool mousemove 100 100 2>>"$XDOTOOL_LOG" || true
+        sleep 0.5
+        import -window root "$CLIPBOARD_BARCODE_SAVE_FALLBACK_SHOT" 2>>/tmp/xinm-import.log || true
+        crop_region "$CLIPBOARD_BARCODE_SAVE_FALLBACK_SHOT" "$CLIPBOARD_BARCODE_SAVE_FALLBACK_CROP" \
+            "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h"
+        entries_barcode_save_fallback_toast_pixels=$(diff_region "$CLIPBOARD_BARCODE_SHOT" "$CLIPBOARD_BARCODE_SAVE_FALLBACK_SHOT" \
+            "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h")
+        if [ -n "$entries_barcode_save_fallback_name" ] && [ -f "$HOME/$entries_barcode_save_fallback_name" ]; then
+            entries_barcode_save_fallback_file="$HOME/$entries_barcode_save_fallback_name"
+            entries_barcode_save_fallback_captured=yes
+            if [[ "$entries_barcode_save_fallback_name" =~ ^XinM-barcode-QRCode-[0-9]{8}-[0-9]{6}-[0-9]{3}[.]png$ ]]; then
+                entries_barcode_save_fallback_named=yes
+            fi
+            entries_barcode_save_fallback_meta=$(identify -format '%m %w %h %k' "$entries_barcode_save_fallback_file" 2>/dev/null || true)
+            read -r entries_barcode_save_fallback_fmt entries_barcode_save_fallback_bw entries_barcode_save_fallback_bh entries_barcode_save_fallback_colors <<<"$entries_barcode_save_fallback_meta"
+            [ "$entries_barcode_save_fallback_fmt" = PNG ] && entries_barcode_save_fallback_png=yes
+            entries_barcode_save_fallback_ink=$(convert "$entries_barcode_save_fallback_file" -background white -alpha remove -colorspace Gray -threshold 50% -negate -format '%[fx:mean*w*h]' info: 2>/dev/null | awk '{printf "%d", $1+0}')
+        fi
+        entries_barcode_save_pics_after=$(find "$HOME/Pictures" -maxdepth 1 -type f -name 'XinM-barcode-*.png' -printf '%f\n' 2>/dev/null | sort || true)
+        if [ "$entries_barcode_save_pics_after" = "$entries_barcode_save_pics_before" ]; then
+            entries_barcode_save_fallback_pics_untouched=yes
+        fi
+        if [ -n "$entries_barcode_save_fallback_name" ] && [ -f "$HOME/$entries_barcode_save_fallback_name" ]; then
+            rm -f "$HOME/$entries_barcode_save_fallback_name"
+        fi
+        if [ -z "$entries_barcode_save_fallback_name" ] || [ ! -e "$HOME/$entries_barcode_save_fallback_name" ]; then
+            entries_barcode_save_fallback_cleaned=yes
+        fi
+        sleep 3.6
+        import -window root "$CLIPBOARD_BARCODE_SAVE_FALLBACK_RESTORED" 2>>/tmp/xinm-import.log || true
+        entries_barcode_save_fallback_restored_pixels=$(diff_region "$CLIPBOARD_BARCODE_SHOT" "$CLIPBOARD_BARCODE_SAVE_FALLBACK_RESTORED" \
+            "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h")
+        echo "entries_shortcut_clipboard_barcode_save_fallback_captured=${entries_barcode_save_fallback_captured} named=${entries_barcode_save_fallback_named} png=${entries_barcode_save_fallback_png} size=${entries_barcode_save_fallback_bw:-0}x${entries_barcode_save_fallback_bh:-0} colors=${entries_barcode_save_fallback_colors:-0} ink=${entries_barcode_save_fallback_ink:-0} pics_untouched=${entries_barcode_save_fallback_pics_untouched} toast_pixels=${entries_barcode_save_fallback_toast_pixels:-0} restored_pixels=${entries_barcode_save_fallback_restored_pixels:-999999} cleaned=${entries_barcode_save_fallback_cleaned} mode_restored=${entries_barcode_save_fallback_mode_restored}"
 
         # Type menu -> Data Matrix must actually render (libdmtx in Prison) and persist in applet config.
         xdotool mousemove "$entries_barcode_cfg_x" "$entries_barcode_cfg_y" click 1 2>>"$XDOTOOL_LOG" || true
@@ -7154,6 +7225,18 @@ fi
 [ "${entries_barcode_save_toast_pixels:-0}" -lt 500 ] && fail="$fail entries-shortcut-clipboard-barcode-save-toast-missing"
 [ "${entries_barcode_save_restored_pixels:-999999}" -gt 200 ] && fail="$fail entries-shortcut-clipboard-barcode-save-toast-not-cleared"
 [ "${entries_barcode_save_cleaned:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-barcode-save-not-cleaned"
+[ "${entries_barcode_save_fallback_captured:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-barcode-save-fallback-not-captured"
+[ "${entries_barcode_save_fallback_named:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-barcode-save-fallback-bad-name"
+[ "${entries_barcode_save_fallback_png:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-barcode-save-fallback-not-png"
+if [ "${entries_barcode_save_fallback_bw:-0}" -lt 300 ] || [ "${entries_barcode_save_fallback_bh:-0}" -lt 250 ] || \
+   [ "${entries_barcode_save_fallback_colors:-0}" -lt 2 ] || [ "${entries_barcode_save_fallback_ink:-0}" -lt 5000 ]; then
+    fail="$fail entries-shortcut-clipboard-barcode-save-fallback-empty"
+fi
+[ "${entries_barcode_save_fallback_pics_untouched:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-barcode-save-fallback-pictures-written"
+[ "${entries_barcode_save_fallback_toast_pixels:-0}" -lt 500 ] && fail="$fail entries-shortcut-clipboard-barcode-save-fallback-toast-missing"
+[ "${entries_barcode_save_fallback_restored_pixels:-999999}" -gt 200 ] && fail="$fail entries-shortcut-clipboard-barcode-save-fallback-toast-not-cleared"
+[ "${entries_barcode_save_fallback_cleaned:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-barcode-save-fallback-not-cleaned"
+[ "${entries_barcode_save_fallback_mode_restored:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-barcode-save-fallback-mode-not-restored"
 if [ "${entries_barcode_bright:-0}" -lt 50000 ] || [ "${entries_barcode_dark:-0}" -lt 20000 ] || \
    [ "${entries_barcode_bw:-0}" -lt 250 ] || [ "${entries_barcode_bh:-0}" -lt 250 ]; then
     fail="$fail entries-shortcut-clipboard-barcode-not-rendered"

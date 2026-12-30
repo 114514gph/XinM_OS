@@ -278,14 +278,20 @@ Host bring-up, all under `host-build/` and **not** committed:
   `BarcodePage` also has a header save button (`document-save`) that exports
   the currently rendered barcode with `grabToImage(...).saveToFile(...)` to
   the standard Pictures location as
-  `XinM-barcode-<TypeCode>-<YYYYMMDD-HHmmss-zzz>.png` (falling back to the
-  Home location if Pictures is unavailable). The button is disabled while
+  `XinM-barcode-<TypeCode>-<YYYYMMDD-HHmmss-zzz>.png`. If Pictures is
+  unavailable or `saveToFile()` fails (for example a missing or read-only
+  `~/Pictures` directory), it retries once in the Home location when that is
+  a different folder; toast paths are URL-decoded so spaces and non-ASCII
+  directory names are shown literally. The button is disabled while
   the barcode is invalid or does not fit, and while a save is in flight; a
   transient purple-bordered toast reports the saved path or failure and
   hides again after 3.2 s (`patches/plasma-workspace-xinm-barcode-save-png.patch`).
   The test clicks it on the QR baseline, verifies the new file is a real PNG
   with the expected dimensions and barcode ink, checks the toast pixels and
   pixel-identical restoration after it expires, and removes only the new file.
+  It then makes `~/Pictures` read-only for a second click (restoring the
+  original mode immediately), verifies the PNG lands in Home with a transient
+  toast and no new Pictures file, and cleans up only that Home file.
   Cancelling Clear History now preserves a live search filter:
   `ClipboardMenu.qml`'s header button ran `filter.clear()` unconditionally
   after the blocking `KMessageBox`, so Cancel wiped the typed search even

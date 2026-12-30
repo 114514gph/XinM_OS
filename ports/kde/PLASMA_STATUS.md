@@ -1463,3 +1463,42 @@ Plasma 桌面本体（面板 + 桌面容器 + 启动器）本轮**尚未出图**
   - 成功/失败提示文案使用 `i18nd("klipper", ...)` 英文回退，未生成/安装新的 `.mo` 翻译目录；测试坐标基于当前 444×444 popup header 布局，header 按钮顺序/尺寸调整需同步改 `386/444, 52/444`。
   - 长期缺口继续保留：Wayland 路径、KWin 窗口管理接入、原生 systemtray 其余 plasmoid 兼容、kglobalaccel pure-modifier、Konsole 其余目标整场构建验证、KRunner 其余未接入 runner（`appstream` 仅 Qt5 版、`baloo` 缺 KF6Baloo、`kill` 明确不构建）、Clipboard 其余既有边界（SQLite aux INSERT/磁盘满/KIO 失败回滚、Do not ask again Cancel/重启持久化、No matches Clear History 整场自动化、高级搜索边界、BarcodePage 边距/前景背景色/宽高配置/拖拽出图/超长占位、图片 delegate 等）；未修改任何定时任务，未触碰 `ports/kde/apps/`、`ports/kde/docs/icons-*`、`ports/kde/tools/rebuild-runtime-data.sh`、`docs/logs/`、`docs/verification.txt` 与顶层 `desktop` 既有未提交内容；XinM_AI 群聊保持暂停未发送消息。
 - 交付物：本轮提交并推送 GitHub `main`（114514gph/XinM_OS）；ZIP `docs/XinM-Clipboard-Barcode-Save-v1.zip` 包含 `docs/verification.txt`、`docs/logs/`（126 个日志/审计快照）、`docs/screenshots/`（187 张）、`ports/kde/` 已提交源码/补丁/脚本/文档。
+
+## 2026-12-30 进展（第四十三轮）：BarcodePage 保存失败回退主目录、toast 路径解码并补齐全场回退验证
+
+- 起点：5 仓 open issues 开始时为 0（提交前复查再次确认）；HEAD=`45d31c7`（r42）。工程根 `/home/user/Doubao/chats/38457169743916546`，KDE 根 `XinM_OS/ports/kde`。
+- 缺口与方案：
+  - r42 的保存流程只在 `PicturesLocation` 返回空时改为 Home；如果 `~/Pictures` 目录不存在或不可写，`result.saveToFile(picturesUrl)` 返回 false 后只显示失败 toast，不会尝试 Home。另 toast 路径仅正则去掉 `file://`，目录含空格/非 ASCII 时仍显示 `%20` 等 URL 编码；再次保存时旧 toast 文本在异步抓图期间可能滞留。
+  - 本轮让 `saveBarcode()` 在首选位置保存失败时向不同的 Home 位置重试一次；新增 `pathFromUrl()` 对保存成功的 URL 做 `decodeURIComponent`；保存开始前清空旧 toast 并停止旧计时器；保持按钮 `valid && fit && !saveInProgress` 禁用条件与 3.2 s toast 行为不变。
+- 本轮改动：
+  1) `third_party/plasma-workspace/klipper/declarative/qml/BarcodePage.qml`（249 → 275 行）：
+     - 新增 `saveFolderPath(location)`（读取 `StandardPaths.writableLocation`，去尾部 `/`，空值返回空串）与 `pathFromUrl(url)`（去 `file://` 前缀后 `decodeURIComponent`，异常时保留原路径）。
+     - `saveBarcode()` 计算 `picturesText`/`homeText`，`primaryText = picturesText || homeText`；两者都空仍显示 `Could not save the barcode image` 失败 toast。
+     - 生成 `primaryUrl` 与 `fallbackUrl`（仅当 `homeText` 非空且 `homeText !== primaryText`，避免相同目录重复尝试）；异步回调中 `let saved = result.saveToFile(primaryUrl)`，失败且存在 `fallbackUrl` 时再调用 `result.saveToFile(fallbackUrl)`，成功则 `savedUrl` 取重试 URL；成功 toast 使用 `pathFromUrl(savedUrl)`，两者均失败显示失败 toast。
+     - 抓图前执行 `saveToastText = ""`、`saveToastFailed = false`、`saveToastTimer.stop()`，保证重复保存不会残留旧提示；`saveInProgress = false` 与 `saveToastTimer.restart()` 仍在回调内完成。
+     - 重新生成 `patches/plasma-workspace-xinm-barcode-save-png.patch`（仍为 1 文件、5 hunk），对当前源码 `patch -R -p1 --dry-run` 通过（rc=0）。
+  2) `scripts/tray-settings-dialog-test.sh`（7,607 → 7,690 行，+85/-1，`bash -n` 通过）：
+     - 头注释第 29 条补充只读 `~/Pictures` 回退 Home 断言；新增 `CLIPBOARD_BARCODE_SAVE_FALLBACK_{SHOT,CROP}` 与临时恢复截图路径、11 个 fallback 状态变量。
+     - 在 r42 正常保存断言之后、类型菜单切换之前：记录 `$HOME` 顶层与 `$HOME/Pictures` 的 `XinM-barcode-*.png` 基线及 `$HOME/Pictures` 原权限；`chmod a-w "$HOME/Pictures"` 后再次点击同一 header 保存按钮（444×444 popup 相对坐标 `386/444, 52/444`）；24×0.25 s 轮询 `$HOME/XinM-barcode-*.png` 新文件；随后立即 `chmod` 恢复原权限并断言 `mode_restored=yes`。
+     - 移开鼠标截屏/裁剪计算 `toast_pixels`；校验新文件名称正则 `^XinM-barcode-QRCode-[0-9]{8}-[0-9]{6}-[0-9]{3}[.]png$`、PNG/尺寸/颜色数/白底反相墨迹 `ink`；比较操作前后 `~/Pictures` 列表断言 `pics_untouched=yes`；只删除 `$HOME` 中本次新增文件并断言 `cleaned=yes`；等待 3.6 s 后再截屏计算 `restored_pixels`。
+     - 新增失败条件：captured/named/png 为 yes、`bw>=300 && bh>=250 && colors>=2 && ink>=5000`、`pics_untouched=yes`、`toast_pixels>=500`、`restored_pixels<=200`、`cleaned=yes`、`mode_restored=yes`。
+  3) `README.md`：Clipboard 条码段落更新为保存失败回退 Home、toast URL 解码、只读 `~/Pictures` 整场回退验证与清理说明。
+- 依赖与构建：
+  - 宿主 `/usr` 重置后恢复 apt 源到阿里云镜像（备份 `/tmp/sources.list.bak-r43`）；首次 `apt-get update` 在 jammy-security/restricted 卡住 11 分钟后终止，使用 `Acquire::ForceIPv4=true` + 超时重试成功（3 分 18 秒）。安装 `libnotify-bin libxcb-damage0 libxcb-composite0 libxcb-record0 libqrencode4 libdmtx0b libqalculate-dev libqalculate22 libxcb-res0 libwayland-bin libxcb-randr0-dev libwayland-dev libxcb-util-dev xclip libdmtx-dev libqrencode-dev libzxingcore-dev`，apt 日志 `docs/logs/xinm-r43-apt.log`；`bash scripts/check-session-deps.sh` 输出 `session-deps=ok`。
+  - `JOBS=$(nproc) bash scripts/build-clipboard-applet.sh`（日志 `docs/logs/xinm-r43-clipboard-build.log`）rc=0，重新生成 `BarcodePage_qml.cpp` qmlcache 并安装 `host-build/kf6-install/lib/x86_64-linux-gnu/qml/org/kde/plasma/private/clipboard/BarcodePage.qml`；`cmp` 确认安装文件与源码一致且含 `saveFolderPath`/`pathFromUrl`/`fallbackUrl`。
+- 独立探针：`/tmp/r43-save-fallback.qml`（Qt 6.8.3 offscreen，`/tmp/r43-fallback-home`）先向不存在的 `/tmp/r43-missing-pictures-dir/probe.png` 保存返回 false，再向 Home 回退保存返回 true 并生成 336 字节 PNG；`pathFromUrl(Qt.resolvedUrl("/tmp/r43-fallback-home/probe%20space.png"))` 输出 `/tmp/r43-fallback-home/probe space.png`；探针 rc=0。
+- 整场实拍验证（`XDG_RUNTIME_DIR=/tmp/xinm-r43-runtime SHOT_DIR=.../XinM_OS/docs/screenshots XINM_KONSOLE_TEST=0 timeout 1800 bash scripts/run-xinm-plasma-xvfb.sh > /tmp/run-r43a.log 2>&1`，Xvfb :107 1920×1080x24 软件渲染，归档 `docs/logs/run-r43a.log`）：
+  - `docs/logs/run-r43a.log` 第 63 行 `RUN_EXIT=0`；`docs/logs/xinm-xembed.txt` 共 454 行、106 条 `entries_` 断言、`fail=` 0 条，第 409 行 `status=settings-dialog-ok`。
+  - `docs/logs/xinm-krunner.txt` 为 `krunner-validation=ok`（11 项插件及 r38–r40 全部指标回归）；`docs/logs/xinm-system-shortcuts.txt` 为 `show_desktop_status=client-message-seen`；`docs/logs/xinm-qml-audit.txt` 为 `typeerror=0 referenceerror=0 syntaxerror=0 bindingloop=0 propertyredefined=0 desktoploaderror=0`。
+  - run 日志与 `xinm-plasmashell.log` 中 `Could not find any platform plugin` 均为 0 次；plasmashell 日志无 `BarcodePage`/`saveBarcode`/`fallbackUrl`/`Could not save`/`pathFromUrl` 相关错误（仅有既有警告）。
+  - 本轮整场指标（`docs/logs/xinm-xembed.txt` 第 119–120 行）：
+    - `entries_shortcut_clipboard_barcode_save_captured=yes named=yes png=yes size=432x356 colors=3 ink=35640 toast_pixels=7590 restored_pixels=0 cleaned=yes`
+    - `entries_shortcut_clipboard_barcode_save_fallback_captured=yes named=yes png=yes size=432x356 colors=3 ink=35640 pics_untouched=yes toast_pixels=7592 restored_pixels=0 cleaned=yes mode_restored=yes`
+  - 目检截图：`plasma-tray-clipboard-barcode-save-fallback-crop.png` 显示 header 保存磁盘图标与底部紫色圆角 toast `Saved barcode to /home/user/X...RCode-20261230-110644-301.png`（Home 路径省略显示）；`plasma-tray-clipboard-barcode-save-fallback.png` 为整屏；`plasma-tray-clipboard-barcode-save-crop.png` 为正常 Pictures 保存基线 toast。测试后 `~/Pictures` 权限恢复为 `755`，`$HOME` 与 `~/Pictures` 顶层均无遗留 `XinM-barcode-*.png`。
+- 截图与日志归档：整场生成 160 张 `xinm-plasma-*`，全部映射覆盖为 `plasma-*`（158 张既有刷新 + 新增 `plasma-tray-clipboard-barcode-save-fallback{,-crop}.png`），`xinm-plasma-*` 清零；`docs/screenshots/` 共 189 文件（184 张 `plasma-*` + 5 张既有非 plasma 截图），受跟踪截图变更 115 项 = 113 张二进制更新 + 2 张新增（内容一致的刷新图不产生 git 变更）。`docs/logs/` 共 221 文件 = 204 个 `xinm-*`（刷新当前会话快照 + 新增 `xinm-r43-apt.log`、`xinm-r43-clipboard-build.log`）+ 17 个 `run-*.log`（新增 `run-r43a.log`）。
+- 边界与仍未完成：
+  - 整场回退断言仅覆盖 QRCode + 只读 `~/Pictures`；`~/Pictures` 目录不存在、PicturesLocation 为空、Pictures 与 Home 均不可写（双失败 toast）分支仍未在整场强制触发；`pathFromUrl` 的 `%20` 解码仅在独立 QML 探针验证，未在整场含空格目录截图中验证。
+  - 保存前清空旧 toast 已加入但未单独驱动中间帧像素断言；`saveInProgress` 禁用中间帧、异步抓图回调期间关闭页面的行为仍未自动化；其他 7 种码型未逐个点击保存，文件名正则仍只匹配 QRCode。
+  - 提示文案仍为 `i18nd("klipper", ...)` 英文回退未生成 `.mo`；保存按钮点击坐标基于当前 444×444 popup header 布局，布局调整需同步修改 `386/444, 52/444`。
+  - 长期缺口继续保留：Wayland 路径、KWin 窗口管理接入、原生 systemtray 其余 plasmoid 兼容、kglobalaccel pure-modifier、Konsole 其余目标整场构建验证、KRunner 其余未接入 runner（`appstream` 仅 Qt5 版、`baloo` 缺 KF6Baloo、`kill` 明确不构建）、Clipboard 其余既有边界（SQLite aux INSERT/磁盘满/KIO 失败回滚、Do not ask again Cancel/重启持久化、No matches Clear History 整场自动化、高级搜索边界、BarcodePage 边距/前景背景色/宽高配置/拖拽出图/超长占位、图片 delegate 等）；未修改任何定时任务，未触碰 `ports/kde/apps/`、`ports/kde/docs/icons-*`、`ports/kde/tools/rebuild-runtime-data.sh`、`docs/logs/`、`docs/verification.txt` 与顶层 `desktop` 既有未提交内容；XinM_AI 群聊保持暂停未发送消息。
+- 交付物：本轮提交并推送 GitHub `main`（114514gph/XinM_OS）；ZIP `docs/XinM-Clipboard-Barcode-Save-Fallback-v1.zip` 包含 `docs/verification.txt`、`docs/logs/`（221 个日志/审计快照）、`docs/screenshots/`（189 张）、`ports/kde/` 已提交源码/补丁/脚本/文档。

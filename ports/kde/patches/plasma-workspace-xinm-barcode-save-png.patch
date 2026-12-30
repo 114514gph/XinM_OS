@@ -20,20 +20,33 @@
      readonly property var barcodeMap: [
          {text: i18nd("klipper", "QR Code"), type: Prison.Barcode.QRCode, code: "QRCode"},
          {text: i18nd("klipper", "Data Matrix"), type: Prison.Barcode.DataMatrix, code: "DataMatrix"},
-@@ -45,6 +51,40 @@
+@@ -45,6 +51,66 @@
          {text: i18nd("klipper", "EAN-13"), type: Prison.Barcode.EAN13, code: "EAN13"}
      ]
  
++    function saveFolderPath(location) {
++        const url = LabsPlatform.StandardPaths.writableLocation(location);
++        return url ? url.toString().replace(/\/$/, "") : "";
++    }
++
++    function pathFromUrl(url) {
++        let path = url.toString().replace(/^file:\/\//, "");
++        try {
++            path = decodeURIComponent(path);
++        } catch (error) {
++            // Keep the URL path when it contains an invalid escape sequence.
++        }
++        return path;
++    }
++
 +    function saveBarcode() {
 +        if (!valid || !fit || saveInProgress) {
 +            return;
 +        }
-+        let folder = LabsPlatform.StandardPaths.writableLocation(LabsPlatform.StandardPaths.PicturesLocation);
-+        if (!folder || folder.toString().length === 0) {
-+            folder = LabsPlatform.StandardPaths.writableLocation(LabsPlatform.StandardPaths.HomeLocation);
-+        }
-+        const folderText = folder ? folder.toString().replace(/\/$/, "") : "";
-+        if (folderText.length === 0) {
++        const picturesText = saveFolderPath(LabsPlatform.StandardPaths.PicturesLocation);
++        const homeText = saveFolderPath(LabsPlatform.StandardPaths.HomeLocation);
++        const primaryText = picturesText.length > 0 ? picturesText : homeText;
++        if (primaryText.length === 0) {
 +            saveToastFailed = true;
 +            saveToastText = i18nd("klipper", "Could not save the barcode image");
 +            saveToastTimer.restart();
@@ -42,15 +55,28 @@
 +        const typeEntry = barcodeMap.find(data => data.type === barcodeItem.barcodeType) ?? barcodeMap[0];
 +        const timestamp = Qt.formatDateTime(new Date(), "yyyyMMdd-HHmmss-zzz");
 +        const fileName = "XinM-barcode-" + typeEntry.code + "-" + timestamp + ".png";
-+        const targetUrl = Qt.resolvedUrl(folderText + "/" + fileName);
++        const primaryUrl = Qt.resolvedUrl(primaryText + "/" + fileName);
++        // If the Pictures folder is missing or read-only, saveToFile() fails
++        // without writing anything; retry once in the home folder when that is
++        // a different location instead of dropping the export.
++        const fallbackUrl = homeText.length > 0 && homeText !== primaryText ? Qt.resolvedUrl(homeText + "/" + fileName) : null;
++        saveToastText = "";
++        saveToastFailed = false;
++        saveToastTimer.stop();
 +        saveInProgress = true;
 +        barcodeItem.grabToImage((result) => {
-+            const saved = result.saveToFile(targetUrl);
++            let saved = result.saveToFile(primaryUrl);
++            let savedUrl = primaryUrl;
++            if (!saved && fallbackUrl) {
++                saved = result.saveToFile(fallbackUrl);
++                if (saved) {
++                    savedUrl = fallbackUrl;
++                }
++            }
 +            saveInProgress = false;
 +            saveToastFailed = !saved;
 +            if (saved) {
-+                const displayPath = targetUrl.toString().replace(/^file:\/\//, "");
-+                saveToastText = i18nd("klipper", "Saved barcode to %1").arg(displayPath);
++                saveToastText = i18nd("klipper", "Saved barcode to %1").arg(pathFromUrl(savedUrl));
 +            } else {
 +                saveToastText = i18nd("klipper", "Could not save the barcode image");
 +            }
@@ -61,7 +87,7 @@
      Keys.onPressed: event => {
          if (event.key == Qt.Key_Escape) {
              barcodeView.stack.popCurrentItem();
-@@ -93,6 +133,20 @@
+@@ -93,6 +159,20 @@
              }
  
              PlasmaComponents3.ToolButton {
@@ -82,7 +108,7 @@
                  id: configureButton
                  checkable: true
                  checked: menu.opened
-@@ -147,6 +201,44 @@
+@@ -147,6 +227,44 @@
          }
      }
  
