@@ -224,6 +224,10 @@
 #      fallback restores the folder, exports to Home with a toast, and cleans
 #      up; saving after the Data Matrix switch must use the DataMatrix type
 #      code in the exported filename and clear its toast back to the page.
+#      r45 saves from the other six barcode types as well (Aztec, Code 128,
+#      PDF417, Code 39, Code 93 and EAN-13): each exported file must carry its
+#      own type code, be a non-empty PNG with a toast, and clear back to the
+#      pre-save page pixels.
 #  30. Clear History cancel keeps the live search filter: with "r23" typed in
 #      the search field, clicking Clear History and then Cancel must leave
 #      the search text and its clear-X icon untouched (the old onClicked
@@ -392,6 +396,18 @@ CLIPBOARD_BARCODE_SAVE_MISSING_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-barcod
 CLIPBOARD_BARCODE_SAVE_MISSING_CROP="$SHOT_DIR/xinm-plasma-tray-clipboard-barcode-save-missing-dir-crop.png"
 CLIPBOARD_BARCODE_SAVE_DM_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-barcode-save-datamatrix.png"
 CLIPBOARD_BARCODE_SAVE_DM_CROP="$SHOT_DIR/xinm-plasma-tray-clipboard-barcode-save-datamatrix-crop.png"
+CLIPBOARD_BARCODE_SAVE_AZTEC_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-barcode-save-aztec.png"
+CLIPBOARD_BARCODE_SAVE_AZTEC_CROP="$SHOT_DIR/xinm-plasma-tray-clipboard-barcode-save-aztec-crop.png"
+CLIPBOARD_BARCODE_SAVE_CODE128_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-barcode-save-code128.png"
+CLIPBOARD_BARCODE_SAVE_CODE128_CROP="$SHOT_DIR/xinm-plasma-tray-clipboard-barcode-save-code128-crop.png"
+CLIPBOARD_BARCODE_SAVE_PDF417_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-barcode-save-pdf417.png"
+CLIPBOARD_BARCODE_SAVE_PDF417_CROP="$SHOT_DIR/xinm-plasma-tray-clipboard-barcode-save-pdf417-crop.png"
+CLIPBOARD_BARCODE_SAVE_CODE39_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-barcode-save-code39.png"
+CLIPBOARD_BARCODE_SAVE_CODE39_CROP="$SHOT_DIR/xinm-plasma-tray-clipboard-barcode-save-code39-crop.png"
+CLIPBOARD_BARCODE_SAVE_CODE93_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-barcode-save-code93.png"
+CLIPBOARD_BARCODE_SAVE_CODE93_CROP="$SHOT_DIR/xinm-plasma-tray-clipboard-barcode-save-code93-crop.png"
+CLIPBOARD_BARCODE_SAVE_EAN13_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-barcode-save-ean13.png"
+CLIPBOARD_BARCODE_SAVE_EAN13_CROP="$SHOT_DIR/xinm-plasma-tray-clipboard-barcode-save-ean13-crop.png"
 CLIPBOARD_EDIT_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-edit.png"
 CLIPBOARD_EDIT_CROP="$SHOT_DIR/xinm-plasma-tray-clipboard-edit-crop.png"
 CLIPBOARD_EDIT_SAVED_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-edit-saved.png"
@@ -446,6 +462,7 @@ CLIPBOARD_BARCODE_SAVE_RESTORED=/tmp/xinm-tray-clipboard-barcode-save-restored.p
 CLIPBOARD_BARCODE_SAVE_FALLBACK_RESTORED=/tmp/xinm-tray-clipboard-barcode-save-fallback-restored.png
 CLIPBOARD_BARCODE_SAVE_MISSING_RESTORED=/tmp/xinm-tray-clipboard-barcode-save-missing-dir-restored.png
 CLIPBOARD_BARCODE_SAVE_DM_RESTORED=/tmp/xinm-tray-clipboard-barcode-save-datamatrix-restored.png
+CLIPBOARD_BARCODE_SAVE_TYPED_RESTORED=/tmp/xinm-tray-clipboard-barcode-save-typed-restored.png
 CLIPBOARD_EDIT_ESCAPED=/tmp/xinm-tray-clipboard-edit-escaped.png
 CLIPBOARD_EDIT_CANCELLED=/tmp/xinm-tray-clipboard-edit-cancelled.png
 CLIPBOARD_EDIT_CANCEL_DRAFT=/tmp/xinm-tray-clipboard-edit-cancel-draft.png
@@ -962,6 +979,73 @@ for py in range(by0, by1 + 1):
             dark += 1
 print(len(bright), dark, bx1 - bx0 + 1, by1 - by0 + 1)
 PY
+}
+
+# Click the BarcodePage header save button for one barcode type, capture the
+# toast, verify the exported file name/type/PNG dimensions/ink, remove only
+# that new file, and wait past the 3.2 s toast timer to prove the page pixels
+# return to the given baseline. Appends any failed assertion token to
+# BARCODE_SAVE_PROBLEMS so the final failure summary stays exhaustive.
+BARCODE_SAVE_PROBLEMS=""
+barcode_save_probe() {
+    local label="$1" expected="$2" px="$3" py="$4" pw="$5" ph="$6" baseline="$7" shot="$8" crop="$9" restored_shot="${10}"
+    local before after name="" file="" meta fmt bw bh colors ink toast_pixels restored_pixels captured=no named=no png=no cleaned=no
+    local save_x=$(( px + pw * 386 / 444 ))
+    local save_y=$(( py + ph * 52 / 444 ))
+    before=$(find "$HOME/Pictures" -maxdepth 1 -type f -name 'XinM-barcode-*.png' -printf '%f\n' 2>/dev/null | sort || true)
+    xdotool mousemove "$save_x" "$save_y" click 1 2>>"$XDOTOOL_LOG" || true
+    for _ in $(seq 1 24); do
+        after=$(find "$HOME/Pictures" -maxdepth 1 -type f -name 'XinM-barcode-*.png' -printf '%f\n' 2>/dev/null | sort || true)
+        name=$(comm -13 <(printf '%s\n' "$before") <(printf '%s\n' "$after") | head -1 || true)
+        [ -n "$name" ] && break
+        sleep 0.25
+    done
+    xdotool mousemove 100 100 2>>"$XDOTOOL_LOG" || true
+    sleep 0.5
+    import -window root "$shot" 2>>/tmp/xinm-import.log || true
+    crop_region "$shot" "$crop" "$px" "$py" "$pw" "$ph"
+    toast_pixels=$(diff_region "$baseline" "$shot" "$px" "$py" "$pw" "$ph")
+    bw=0; bh=0; colors=0; ink=0
+    if [ -n "$name" ] && [ -f "$HOME/Pictures/$name" ]; then
+        file="$HOME/Pictures/$name"
+        captured=yes
+        if [[ "$name" =~ ^XinM-barcode-${expected}-[0-9]{8}-[0-9]{6}-[0-9]{3}[.]png$ ]]; then
+            named=yes
+        fi
+        meta=$(identify -format '%m %w %h %k' "$file" 2>/dev/null || true)
+        read -r fmt bw bh colors <<<"$meta" || true
+        [ "$fmt" = PNG ] && png=yes
+        ink=$(convert "$file" -background white -alpha remove -colorspace Gray -threshold 50% -negate -format '%[fx:mean*w*h]' info: 2>/dev/null | awk '{printf "%d", $1+0}')
+        rm -f "$file"
+    fi
+    if [ -z "$name" ] || [ ! -e "$HOME/Pictures/$name" ]; then
+        cleaned=yes
+    fi
+    sleep 3.6
+    import -window root "$restored_shot" 2>>/tmp/xinm-import.log || true
+    restored_pixels=$(diff_region "$baseline" "$restored_shot" "$px" "$py" "$pw" "$ph")
+    echo "entries_shortcut_clipboard_barcode_save_${label}=captured=${captured} named=${named} png=${png} size=${bw:-0}x${bh:-0} colors=${colors:-0} ink=${ink:-0} toast_pixels=${toast_pixels:-0} restored_pixels=${restored_pixels:-999999} cleaned=${cleaned}"
+    if [ "$captured" != yes ]; then
+        BARCODE_SAVE_PROBLEMS="${BARCODE_SAVE_PROBLEMS} entries-shortcut-clipboard-barcode-save-${label}-not-captured"
+    fi
+    if [ "$named" != yes ]; then
+        BARCODE_SAVE_PROBLEMS="${BARCODE_SAVE_PROBLEMS} entries-shortcut-clipboard-barcode-save-${label}-bad-name"
+    fi
+    if [ "$png" != yes ]; then
+        BARCODE_SAVE_PROBLEMS="${BARCODE_SAVE_PROBLEMS} entries-shortcut-clipboard-barcode-save-${label}-not-png"
+    fi
+    if [ "${bw:-0}" -lt 300 ] || [ "${bh:-0}" -lt 250 ] || [ "${colors:-0}" -lt 2 ] || [ "${ink:-0}" -lt 5000 ]; then
+        BARCODE_SAVE_PROBLEMS="${BARCODE_SAVE_PROBLEMS} entries-shortcut-clipboard-barcode-save-${label}-empty"
+    fi
+    if [ "${toast_pixels:-0}" -lt 500 ]; then
+        BARCODE_SAVE_PROBLEMS="${BARCODE_SAVE_PROBLEMS} entries-shortcut-clipboard-barcode-save-${label}-toast-missing"
+    fi
+    if [ "${restored_pixels:-999999}" -gt 200 ]; then
+        BARCODE_SAVE_PROBLEMS="${BARCODE_SAVE_PROBLEMS} entries-shortcut-clipboard-barcode-save-${label}-toast-not-cleared"
+    fi
+    if [ "$cleaned" != yes ]; then
+        BARCODE_SAVE_PROBLEMS="${BARCODE_SAVE_PROBLEMS} entries-shortcut-clipboard-barcode-save-${label}-not-cleaned"
+    fi
 }
 
 # Count ink pixels in the URL delegate's overflow label slot to the right of
@@ -3082,6 +3166,9 @@ if wait_new_window "$entries_popup_baseline" 6 200; then
             sleep 0.25
         done
         echo "entries_shortcut_clipboard_barcode_aztec_bright=${entries_barcode_aztec_bright:-0} dark=${entries_barcode_aztec_dark:-0} size=${entries_barcode_aztec_bw:-0}x${entries_barcode_aztec_bh:-0} pixels=${entries_barcode_aztec_pixels:-0} config=${entries_barcode_aztec_cfg}"
+        barcode_save_probe aztec Aztec "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h" \
+            "$CLIPBOARD_BARCODE_AZTEC_SHOT" "$CLIPBOARD_BARCODE_SAVE_AZTEC_SHOT" "$CLIPBOARD_BARCODE_SAVE_AZTEC_CROP" \
+            "$CLIPBOARD_BARCODE_SAVE_TYPED_RESTORED"
 
         xdotool mousemove "$entries_barcode_cfg_x" "$entries_barcode_cfg_y" click 1 2>>"$XDOTOOL_LOG" || true
         sleep 0.8
@@ -3101,6 +3188,9 @@ if wait_new_window "$entries_popup_baseline" 6 200; then
             sleep 0.25
         done
         echo "entries_shortcut_clipboard_barcode_code128_bright=${entries_barcode_code128_bright:-0} dark=${entries_barcode_code128_dark:-0} size=${entries_barcode_code128_bw:-0}x${entries_barcode_code128_bh:-0} pixels=${entries_barcode_code128_pixels:-0} config=${entries_barcode_code128_cfg}"
+        barcode_save_probe code128 Code128 "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h" \
+            "$CLIPBOARD_BARCODE_CODE128_SHOT" "$CLIPBOARD_BARCODE_SAVE_CODE128_SHOT" "$CLIPBOARD_BARCODE_SAVE_CODE128_CROP" \
+            "$CLIPBOARD_BARCODE_SAVE_TYPED_RESTORED"
 
         # PDF417 via ZXing-cpp in Prison (r41): the r24 row carries 32 ASCII
         # characters, which PDF417 can encode. It must render an actual
@@ -3124,6 +3214,9 @@ if wait_new_window "$entries_popup_baseline" 6 200; then
             sleep 0.25
         done
         echo "entries_shortcut_clipboard_barcode_pdf417_bright=${entries_barcode_pdf417_bright:-0} dark=${entries_barcode_pdf417_dark:-0} size=${entries_barcode_pdf417_bw:-0}x${entries_barcode_pdf417_bh:-0} pixels=${entries_barcode_pdf417_pixels:-0} config=${entries_barcode_pdf417_cfg}"
+        barcode_save_probe pdf417 PDF417 "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h" \
+            "$CLIPBOARD_BARCODE_PDF417_SHOT" "$CLIPBOARD_BARCODE_SAVE_PDF417_SHOT" "$CLIPBOARD_BARCODE_SAVE_PDF417_CROP" \
+            "$CLIPBOARD_BARCODE_SAVE_TYPED_RESTORED"
 
         # Return to the default QR Code and verify the popup is pixel-identical
         # to the pre-switch baseline and no non-QR barcodeType remains.
@@ -3183,6 +3276,9 @@ if wait_new_window "$entries_popup_baseline" 6 200; then
             sleep 0.25
         done
         echo "entries_shortcut_clipboard_barcode_code39_bright=${entries_barcode_code39_bright:-0} dark=${entries_barcode_code39_dark:-0} size=${entries_barcode_code39_bw:-0}x${entries_barcode_code39_bh:-0} pixels=${entries_barcode_code39_pixels:-0} config=${entries_barcode_code39_cfg}"
+        barcode_save_probe code39 Code39 "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h" \
+            "$CLIPBOARD_BARCODE_CODE39_SHOT" "$CLIPBOARD_BARCODE_SAVE_CODE39_SHOT" "$CLIPBOARD_BARCODE_SAVE_CODE39_CROP" \
+            "$CLIPBOARD_BARCODE_SAVE_TYPED_RESTORED"
         xdotool mousemove "$entries_barcode_cfg_x" "$entries_barcode_cfg_y" click 1 2>>"$XDOTOOL_LOG" || true
         sleep 0.8
         xdotool mousemove "$entries_barcode_menu_x" "$(( entries_popup_y + entries_popup_h * 87 / 444 ))" click 1 2>>"$XDOTOOL_LOG" || true
@@ -3707,6 +3803,9 @@ if wait_new_window "$entries_popup_baseline" 6 200; then
                 fi
                 sleep 0.25
             done
+            barcode_save_probe code93 Code93 "$entries_barcode_c93_px" "$entries_barcode_c93_py" "$entries_barcode_c93_pw" "$entries_barcode_c93_ph" \
+                "$CLIPBOARD_BARCODE_CODE93_SHORT_SHOT" "$CLIPBOARD_BARCODE_SAVE_CODE93_SHOT" "$CLIPBOARD_BARCODE_SAVE_CODE93_CROP" \
+                "$CLIPBOARD_BARCODE_SAVE_TYPED_RESTORED"
             # Restore the default QR type and make sure it is clean again.
             xdotool mousemove $((entries_barcode_c93_px + entries_barcode_c93_pw * 427 / 444)) \
                 $((entries_barcode_c93_py + entries_barcode_c93_ph * 52 / 444)) click 1 2>>"$XDOTOOL_LOG" || true
@@ -3791,6 +3890,9 @@ if wait_new_window "$entries_popup_baseline" 6 200; then
                 fi
                 sleep 0.25
             done
+            barcode_save_probe ean13 EAN13 "$entries_barcode_ean_px" "$entries_barcode_ean_py" "$entries_barcode_ean_pw" "$entries_barcode_ean_ph" \
+                "$CLIPBOARD_BARCODE_EAN13_SHOT" "$CLIPBOARD_BARCODE_SAVE_EAN13_SHOT" "$CLIPBOARD_BARCODE_SAVE_EAN13_CROP" \
+                "$CLIPBOARD_BARCODE_SAVE_TYPED_RESTORED"
             # Restore QR Code and verify the config is clean again.
             xdotool mousemove $((entries_barcode_ean_px + entries_barcode_ean_pw * 427 / 444)) \
                 $((entries_barcode_ean_py + entries_barcode_ean_ph * 52 / 444)) click 1 2>>"$XDOTOOL_LOG" || true
@@ -7279,7 +7381,7 @@ binding_loop_final=$(grep -c "KSortFilterProxyModel: Binding loop detected" "$PL
 binding_loop_final=${binding_loop_final:-0}
 echo "binding_loop_warnings_final=$binding_loop_final"
 
-fail=""
+fail="$BARCODE_SAVE_PROBLEMS"
 [ -z "$first_change_ms" ] && fail="$fail entries-page-timeout"
 [ -z "$alive" ] && fail="$fail shell-not-responsive"
 [ "${entries_changed:-0}" -lt 12000 ] && fail="$fail entries-page-not-painted"

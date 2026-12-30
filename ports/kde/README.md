@@ -299,7 +299,13 @@ Host bring-up, all under `host-build/` and **not** committed:
   pass moves `~/Pictures` aside completely and restores it immediately after
   the click, proving the missing-directory fallback and folder restoration;
   saving again on the persisted Data Matrix page must export a
-  `DataMatrix`-named PNG and clear its own toast. A standalone component probe
+  `DataMatrix`-named PNG and clear its own toast. The same probe also saves
+  from the Aztec, Code 128, PDF417, Code 39, Code 93 and EAN-13 pages
+  (`barcode_save_probe`): each exported file must carry its own `TypeCode`
+  in `XinM-barcode-<Type>-<timestamp>.png`, be a `432x356` PNG with barcode
+  ink, show a transient toast, and return to pixel-identical page pixels
+  after 3.6 s, so all eight supported barcode types now have end-to-end
+  save assertions. A standalone component probe
   also runs the real `BarcodePage` under fake Homes containing `#` / `?` /
   Unicode (decoded toast + PNG) and under a read-only Home with no Pictures
   (`Could not save the barcode image`, no file) to cover the both-unwritable

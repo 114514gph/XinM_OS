@@ -1546,3 +1546,42 @@ Plasma 桌面本体（面板 + 桌面容器 + 启动器）本轮**尚未出图**
   - 保存前清空旧 toast 中间帧、`saveInProgress` 禁用中间帧、异步抓图期间关闭页面仍未自动化；提示文案仍为 `i18nd("klipper", ...)` 英文回退未生成 `.mo`；保存按钮坐标基于 444×444 popup header 布局（`386/444, 52/444`）。
   - 长期缺口继续保留：Wayland 路径、KWin 窗口管理接入、原生 systemtray 其余 plasmoid 兼容、kglobalaccel pure-modifier、Konsole 其余目标整场构建验证、KRunner 其余未接入 runner（`appstream` 仅 Qt5 版、`baloo` 缺 KF6Baloo、`kill` 明确不构建）、Clipboard 其余既有边界（SQLite aux INSERT/磁盘满/KIO 失败回滚、Do not ask again Cancel/重启持久化、No matches Clear History 整场自动化、高级搜索边界、BarcodePage 边距/前景背景色/宽高配置/拖拽出图/超长占位、图片 delegate 等）；未修改任何定时任务，未触碰 `ports/kde/apps/`、`ports/kde/docs/icons-*`、`ports/kde/tools/rebuild-runtime-data.sh`、`docs/logs/`、`docs/verification.txt` 与顶层 `desktop` 既有未提交内容；XinM_AI 群聊保持暂停未发送消息。
 - 交付物：本轮提交并推送 GitHub `main`（114514gph/XinM_OS）；ZIP `docs/XinM-Clipboard-Barcode-Save-Missing-Dir-v1.zip` 包含 `docs/verification.txt`、`docs/logs/`（227 个日志/审计快照）、`docs/screenshots/`（193 张）、`ports/kde/` 已提交源码/补丁/脚本/文档。
+
+## 2026-12-31 进展（第四十五轮）：补齐全部 8 种条码类型整场保存验证
+
+- 起点：5 仓 open issues 开始时为 0（提交前复查再次确认）；HEAD=`3cb24d0`（r44）。工程根 `/home/user/Doubao/chats/38457169743916546`，KDE 根 `XinM_OS/ports/kde`。
+- 缺口与方案：r44 整场仅对 QRCode（正常/只读回退/缺失目录回退）与 DataMatrix 点击过保存按钮，其余 6 种已支持并已渲染的码型（Aztec、Code 128、PDF417、Code 39、Code 93、EAN-13）未逐个验证导出文件名映射与 toast 生命周期。本轮不改动生产 QML，在整场脚本抽出 `barcode_save_probe` 辅助函数，在各自类型渲染验证后执行完整保存往返断言，补齐 r44 明确列出的边界。
+- 本轮改动：
+  1) `scripts/tray-settings-dialog-test.sh`（7,827 → 7,929 行，+102，`bash -n` 通过）：
+     - 头注释第 29 条补充 r45 六种码型保存校验说明；
+     - 新增 `CLIPBOARD_BARCODE_SAVE_{AZTEC,CODE128,PDF417,CODE39,CODE93,EAN13}_{SHOT,CROP}` 共 12 个截图路径与 `CLIPBOARD_BARCODE_SAVE_TYPED_RESTORED` 临时恢复截图路径；
+     - 新增 `BARCODE_SAVE_PROBLEMS` 与 `barcode_save_probe`：按 444×444 popup 相对坐标 `386/444, 52/444` 点击 header 保存按钮；记录 `~/Pictures/XinM-barcode-*.png` 基线并 24×0.25 s 轮询新文件；移开鼠标截整屏与裁剪；校验文件名 `^XinM-barcode-<Type>-[0-9]{8}-[0-9]{6}-[0-9]{3}[.]png$`、PNG 格式、尺寸（宽≥300、高≥250）、颜色数≥2、反相墨迹 ink≥5000；只删除本次新增文件并验证 `cleaned=yes`；等待 3.6 s 后对比基线验证 `restored_pixels<=200`；任一断言失败时把 token 追加到 `BARCODE_SAVE_PROBLEMS`，最终 `fail="$BARCODE_SAVE_PROBLEMS"` 统一汇总；
+     - 在 Aztec、Code 128、PDF417（32 字符 r24 行）、Code 39（25 字符 r23 行）、Code 93（新短条目 `XINM28`）、EAN-13（`590123412345`）各自渲染截图后调用探针，随后继续既有恢复 QR / 关闭弹窗 / 清理历史步骤；
+     - 探针会生成每种码型保存 toast 整屏与裁剪截图共 12 张，供归档目检。
+  2) `README.md`：Clipboard 条码段落补充其余 6 种码型的 `barcode_save_probe` 保存校验，注明 8 种支持码型均有端到端保存断言。
+- 环境与依赖：
+  - 宿主 `/usr` 重置；备份 `/tmp/sources.list.bak-r45` 后把 apt 源切腾讯云镜像（`https://mirrors.cloud.tencent.com/ubuntu/`），`apt-get update` Fetched 50.6 MB in 3s；安装与 r44 相同的整场/Prison 依赖包，apt rc=0；日志 `docs/logs/xinm-r45-apt-update.log` 与 `docs/logs/xinm-r45-apt.log`；`bash scripts/check-session-deps.sh` 输出 `session-deps=ok`。
+  - 本轮未改生产 QML，无需重新构建/安装 BarcodePage 或生成补丁。
+- 整场实拍验证（`XDG_RUNTIME_DIR=/tmp/xinm-r45-runtime SHOT_DIR=.../XinM_OS/docs/screenshots XINM_KONSOLE_TEST=0 timeout 2400 bash scripts/run-xinm-plasma-xvfb.sh > /tmp/run-r45a.log 2>&1`，Xvfb :107 1920×1080x24 软件渲染，归档 `docs/logs/run-r45a.log`）：
+  - `docs/logs/run-r45a.log` 第 64 行 `run_exit=0`；`docs/logs/xinm-xembed.txt` 共 462 行、122 条 `entries_` 断言、无失败断言，第 417 行 `status=settings-dialog-ok`。
+  - `docs/logs/xinm-krunner.txt` 为 `krunner-validation=ok`（11 项插件、calculator/locations/help 回归通过）；`docs/logs/xinm-system-shortcuts.txt` 为 `meta_launcher_surface=yes pixels=254997 meta_close_pixels=0`、`show_desktop_status=client-message-seen`；`docs/logs/xinm-qml-audit.txt` 为 `typeerror=0 referenceerror=0 syntaxerror=0 bindingloop=0 propertyredefined=0 desktoploaderror=0`。
+  - run 日志与 `docs/logs/xinm-plasmashell.log` 中 `Could not find any platform plugin` 均为 0 次；plasmashell 日志无 `BarcodePage`/`saveBarcode`/`fallbackUrl`/`Could not save`/`pathFromUrl`/`fileUrlFromPath`/`fileUrlInFolder` 报错。
+  - 本轮整场 8 种码型保存指标（`docs/logs/xinm-xembed.txt`）：
+    - QR 基线（第 119 行）：`entries_shortcut_clipboard_barcode_save_captured=yes named=yes png=yes size=432x356 colors=3 ink=35640 toast_pixels=7585 restored_pixels=0 cleaned=yes`
+    - 只读 Pictures 回退（第 120 行）：`... toast_pixels=7588 restored_pixels=0 cleaned=yes mode_restored=yes`
+    - 缺失 Pictures 回退（第 121 行）：`... dir_restored=yes toast_pixels=7588 restored_pixels=0 cleaned=yes`
+    - Data Matrix（第 125 行）：`... ink=42912 toast_pixels=7977 restored_pixels=0 cleaned=yes`
+    - Aztec（第 128 行）：`entries_shortcut_clipboard_barcode_save_aztec=captured=yes named=yes png=yes size=432x356 colors=3 ink=61425 toast_pixels=8515 restored_pixels=0 cleaned=yes`
+    - Code 128（第 130 行）：`entries_shortcut_clipboard_barcode_save_code128=captured=yes named=yes png=yes size=432x356 colors=3 ink=64792 toast_pixels=9422 restored_pixels=0 cleaned=yes`
+    - PDF417（第 132 行）：`entries_shortcut_clipboard_barcode_save_pdf417=captured=yes named=yes png=yes size=432x356 colors=3 ink=19188 toast_pixels=2301 restored_pixels=0 cleaned=yes`
+    - Code 39（第 136 行）：`entries_shortcut_clipboard_barcode_save_code39=captured=yes named=yes png=yes size=432x356 colors=3 ink=67284 toast_pixels=8943 restored_pixels=0 cleaned=yes`
+    - Code 93（第 154 行）：`entries_shortcut_clipboard_barcode_save_code93=captured=yes named=yes png=yes size=432x356 colors=3 ink=49128 toast_pixels=8290 restored_pixels=0 cleaned=yes`
+    - EAN-13（第 155 行）：`entries_shortcut_clipboard_barcode_save_ean13=captured=yes named=yes png=yes size=432x356 colors=3 ink=69776 toast_pixels=9420 restored_pixels=0 cleaned=yes`
+  - 目检 6 张新增裁剪截图：底部紫色圆角 toast 均显示 Pictures 路径与对应类型文件名——`plasma-tray-clipboard-barcode-save-aztec-crop.png`（`...Aztec-20261231-025308-665.png`，Aztec 矩阵）、`...-code128-crop.png`（`...de128-20261231-025317-693.png`，Code 128 竖条）、`...-pdf417-crop.png`（`...DF417-20261231-025326-646.png`，PDF417 堆叠条码）、`...-code39-crop.png`（`...ode39-20261231-025343-167.png`，Code 39 细条码）、`...-code93-crop.png`（`...ode93-20261231-025454-853.png`，Code 93 条码）、`...-ean13-crop.png`（`...-EAN13-20261231-025514-171.png`，EAN-13 条码）；header 保存图标清晰。测试后 `~/Pictures` 权限 `755`，`$HOME` 与 `~/Pictures` 无 `XinM-barcode-*.png` 遗留。
+- 截图与日志归档：整场生成 176 张 `xinm-plasma-*`，全部映射覆盖为 `plasma-*`，`xinm-plasma-*` 清零；`docs/screenshots/` 共 205 文件（200 张 `plasma-*` + 5 张既有非 plasma 截图），受跟踪截图变更 122 项 = 12 张新增 + 110 张二进制更新。`docs/logs/` 共 231 文件 = 212 个 `xinm-*`（刷新当前会话快照 + 新增 `xinm-r45-apt.log`、`xinm-r45-apt-update.log`、`xinm-tray-clipboard-barcode-save-typed-restored.png`）+ 19 个 `run-*.log`（新增 `run-r45a.log`）。
+- 边界与仍未完成：
+  - 本轮仅扩展自动化自检，未改生产 QML；6 种新码型均沿用既有 `saveBarcode()` 文件名映射，未发现需要修复的导出缺陷。
+  - `PicturesLocation` 为空分支仍未在整场强制触发；保存前清空旧 toast 中间帧、`saveInProgress` 禁用中间帧、异步抓图回调期间关闭页面仍未自动化；提示文案仍为 `i18nd("klipper", ...)` 英文回退未生成 `.mo`；保存按钮坐标基于 444×444 popup header 布局（`386/444, 52/444`）。
+  - 特殊字符路径与双失败仍只有 r44 独立 offscreen 真实组件探针结果，非完整 plasmashell 会话；整场 HOME 仍为 `/home/user`。
+  - 长期缺口继续保留：Wayland 路径、KWin 窗口管理接入、原生 systemtray 其余 plasmoid 兼容、kglobalaccel pure-modifier、Konsole 其余目标整场构建验证、KRunner 其余未接入 runner（`appstream` 仅 Qt5 版、`baloo` 缺 KF6Baloo、`kill` 明确不构建）、Clipboard 其余既有边界（SQLite aux INSERT/磁盘满/KIO 失败回滚、Do not ask again Cancel/重启持久化、No matches Clear History 整场自动化、高级搜索边界、BarcodePage 边距/前景背景色/宽高配置/拖拽出图/超长占位、图片 delegate 等）；未修改任何定时任务，未触碰 `ports/kde/apps/`、`ports/kde/docs/icons-*`、`ports/kde/tools/rebuild-runtime-data.sh`、`docs/logs/`、`docs/verification.txt` 与顶层 `desktop` 既有未提交内容；XinM_AI 群聊保持暂停未发送消息。
+- 交付物：本轮提交并推送 GitHub `main`（114514gph/XinM_OS）；ZIP `docs/XinM-Barcode-Save-All-Types-v1.zip` 包含 `docs/verification.txt`、`docs/logs/`（231 个日志/审计快照）、`docs/screenshots/`（205 张）、`ports/kde/` 已提交脚本/文档与既有源码/补丁。
