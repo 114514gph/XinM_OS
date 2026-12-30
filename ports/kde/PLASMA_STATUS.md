@@ -1502,3 +1502,47 @@ Plasma 桌面本体（面板 + 桌面容器 + 启动器）本轮**尚未出图**
   - 提示文案仍为 `i18nd("klipper", ...)` 英文回退未生成 `.mo`；保存按钮点击坐标基于当前 444×444 popup header 布局，布局调整需同步修改 `386/444, 52/444`。
   - 长期缺口继续保留：Wayland 路径、KWin 窗口管理接入、原生 systemtray 其余 plasmoid 兼容、kglobalaccel pure-modifier、Konsole 其余目标整场构建验证、KRunner 其余未接入 runner（`appstream` 仅 Qt5 版、`baloo` 缺 KF6Baloo、`kill` 明确不构建）、Clipboard 其余既有边界（SQLite aux INSERT/磁盘满/KIO 失败回滚、Do not ask again Cancel/重启持久化、No matches Clear History 整场自动化、高级搜索边界、BarcodePage 边距/前景背景色/宽高配置/拖拽出图/超长占位、图片 delegate 等）；未修改任何定时任务，未触碰 `ports/kde/apps/`、`ports/kde/docs/icons-*`、`ports/kde/tools/rebuild-runtime-data.sh`、`docs/logs/`、`docs/verification.txt` 与顶层 `desktop` 既有未提交内容；XinM_AI 群聊保持暂停未发送消息。
 - 交付物：本轮提交并推送 GitHub `main`（114514gph/XinM_OS）；ZIP `docs/XinM-Clipboard-Barcode-Save-Fallback-v1.zip` 包含 `docs/verification.txt`、`docs/logs/`（221 个日志/审计快照）、`docs/screenshots/`（189 张）、`ports/kde/` 已提交源码/补丁/脚本/文档。
+
+## 2026-12-30 进展（第四十四轮）：BarcodePage 保存路径显式编码，补齐缺失 Pictures 与 Data Matrix 保存整场验证
+
+- 起点：5 仓 open issues 开始时为 0（提交前复查再次确认）；HEAD=`45c85f0`（r43）。工程根 `/home/user/Doubao/chats/38457169743916546`，KDE 根 `XinM_OS/ports/kde`。
+- 缺口与方案：
+  - r43 的 `saveBarcode()` 把 `StandardPaths` 返回的 file URL 去掉 `file://` 后直接交给 `Qt.resolvedUrl()`；这依赖 Qt 保留标准路径里的既有百分号转义并容忍裸空格，路径拼接语义不够明确。本轮改为先 `decodeURIComponent` 得到真实路径，再按 `/` 分段 `encodeURIComponent` 生成 `file://` URL（`fileUrlFromPath`/`fileUrlInFolder`），同时处理根目录 `/` 与尾部多个 `/`。
+  - r43 的整场回退仅覆盖只读 `~/Pictures`，未覆盖 `~/Pictures` 完全不存在；保存断言只在 QRCode 基线上执行一次，未验证非 QR 文件名映射。本轮新增缺失目录整场回退与 persisted Data Matrix 保存断言，并用独立真实组件探针补测含 `#`/`?`/中文的假 HOME 与 Pictures+Home 双失败 toast。
+- 本轮改动：
+  1) `third_party/plasma-workspace/klipper/declarative/qml/BarcodePage.qml`（275 → 291 行）：
+     - `pathFromUrl(url)` 去 `file://` 后 `decodeURIComponent`（异常保留原串）；`saveFolderPath(location)` 复用 `pathFromUrl` 解码 StandardPaths URL、去掉尾部 `/` 并在空串时返回 `/`；
+     - 新增 `fileUrlFromPath(path)`（逐段 `encodeURIComponent` 后拼 `file://`）与 `fileUrlInFolder(folder, name)`（根目录 `/` 不产生重复斜杠）；
+     - `saveBarcode()` 的 `primaryUrl`/`fallbackUrl` 改用 `fileUrlInFolder()`；保存按钮禁用条件、Pictures→Home 单次回退、解码 toast、3.2 s 隐藏与文件命名保持不变。
+     - 重新生成 `patches/plasma-workspace-xinm-barcode-save-png.patch`（1 文件、5 hunk，171 行），对当前源码 `patch -R -p1 --dry-run` 通过（rc=0）。
+  2) `scripts/tray-settings-dialog-test.sh`（7,690 → 7,827 行，+137，`bash -n` 通过）：
+     - 头注释第 29 条补充缺失目录与 Data Matrix 保存；新增 `CLIPBOARD_BARCODE_SAVE_MISSING_{SHOT,CROP}`、`CLIPBOARD_BARCODE_SAVE_DM_{SHOT,CROP}`、临时恢复截图与两组状态变量；
+     - 只读回退测试后：记录 `$HOME` 顶层条码文件基线，将 `~/Pictures` 移到 `$HOME/Pictures-xinm-r44-hold-$$`，点击 header 保存按钮（`386/444, 52/444`）并 24×0.25 s 轮询 `$HOME/XinM-barcode-*.png`；立即移回目录并验证 `dir_restored=yes`；截屏/裁剪、校验 QRCode 文件名/PNG/尺寸/颜色/ink、`toast_pixels>=500`、只删新文件、等待 3.6 s 验证 `restored_pixels<=200`；
+     - 重新打开已持久化 Data Matrix 的 BarcodePage 后、菜单 Escape 焦点回归前：点击同一保存按钮，轮询新文件并校验 `^XinM-barcode-DataMatrix-...png$`、PNG/尺寸/颜色/ink `>=3000`、toast 像素与 3.6 s 后恢复像素、只删新文件；
+     - 新失败条件覆盖 missing 的 captured/named/png/尺寸/颜色/ink/`dir_restored`/toast/restored/cleaned 与 datamatrix 的 captured/named/png/尺寸/颜色/ink/toast/restored/cleaned。
+  3) `README.md`：Clipboard 条码段落更新为显式解码/逐段编码、缺失目录整场回退、Data Matrix 保存文件名与真实组件探针说明。
+- 依赖与构建：
+  - 宿主 `/usr` 重置；备份 `/tmp/sources.list.bak-r44` 后把 apt 源切腾讯云镜像（`https://mirrors.cloud.tencent.com/ubuntu/`），`apt-get update` Fetched 50.6 MB in 3s；安装 `libnotify-bin libxcb-damage0 libxcb-composite0 libxcb-record0 libqrencode4 libdmtx0b libqalculate-dev libqalculate22 libxcb-res0 libwayland-bin libxcb-randr0-dev libwayland-dev libxcb-util-dev xclip libdmtx-dev libqrencode-dev libzxingcore-dev`，apt rc=0，日志 `docs/logs/xinm-r44-apt.log`；`bash scripts/check-session-deps.sh` 输出 `session-deps=ok`。
+  - `JOBS=$(nproc) bash scripts/build-clipboard-applet.sh`（日志 `docs/logs/xinm-r44-clipboard-build.log`）rc=0，重新生成 BarcodePage qmlcache 并安装 `host-build/kf6-install/lib/x86_64-linux-gnu/qml/org/kde/plasma/private/clipboard/BarcodePage.qml`；`cmp` 确认安装文件与源码一致且含 `saveFolderPath`/`pathFromUrl`/`fileUrlFromPath`/`fileUrlInFolder`。
+- 独立真实组件探针（Qt 6.8.3 offscreen，`/tmp/r44-qml-probe/main.qml`，444×444；加载源码副本，仅去掉独立运行缺少的 plasmoid import、注释菜单配置赋值、把 PlasmoidHeading header 换成 `Item`，核心保存逻辑/按钮/Toast/Prison 不变；日志 `docs/logs/xinm-r44-save-path-probe.log`）：
+  - `HOME=/tmp/r44 probe home #1`：`PROBE_TOAST=Saved barcode to /tmp/r44 probe home #1/Pictures/XinM-barcode-QRCode-20261230-190125-293.png`、`PROBE_FAILED=false`，文件 2446 B；
+  - `HOME=/tmp/r44 probe home ?中文`：toast 保留 `?中文` 原样，`PROBE_FAILED=false`，文件 2446 B；
+  - `HOME=/tmp/r44 probe readonly home`（无 Pictures 且 Home chmod 555，XDG_CONFIG_HOME 另指可写目录）：`PROBE_TOAST=Could not save the barcode image`、`PROBE_FAILED=true`，无文件生成。
+  - 说明：旧实现对 StandardPaths 已编码串的常见含空格/`#`/`?`/中文目录矩阵也能通过，本轮显式编码属于稳健性加固，不宣称旧实现在这些目录失效。
+- 整场实拍验证（`XDG_RUNTIME_DIR=/tmp/xinm-r44-runtime SHOT_DIR=.../XinM_OS/docs/screenshots XINM_KONSOLE_TEST=0 timeout 1800 bash scripts/run-xinm-plasma-xvfb.sh > /tmp/run-r44a.log 2>&1`，Xvfb :107 1920×1080x24 软件渲染，归档 `docs/logs/run-r44a.log`）：
+  - `docs/logs/run-r44a.log` 第 64 行 `RUN_EXIT=0`；`docs/logs/xinm-xembed.txt` 共 456 行、116 条 `entries_` 断言、`fail=` 0 条，第 411 行 `status=settings-dialog-ok`。
+  - `docs/logs/xinm-krunner.txt` 为 `krunner-validation=ok`（11 项插件、calculator/locations/help 与边界回归全部通过）；`docs/logs/xinm-system-shortcuts.txt` 为 `meta_launcher_surface=yes pixels=254997 meta_close_pixels=0`、`show_desktop_status=client-message-seen`；`docs/logs/xinm-qml-audit.txt` 为 `typeerror=0 referenceerror=0 syntaxerror=0 bindingloop=0 propertyredefined=0 desktoploaderror=0`。
+  - run 日志与 `docs/logs/xinm-plasmashell.log` 中 `Could not find any platform plugin` 均为 0 次；plasmashell 日志无 `BarcodePage`/`saveBarcode`/`fallbackUrl`/`Could not save`/`pathFromUrl`/`fileUrlFromPath`/`fileUrlInFolder` 报错。
+  - 本轮整场指标（`docs/logs/xinm-xembed.txt` 第 119–125 行）：
+    - `entries_shortcut_clipboard_barcode_save_captured=yes named=yes png=yes size=432x356 colors=3 ink=35640 toast_pixels=7587 restored_pixels=0 cleaned=yes`
+    - `entries_shortcut_clipboard_barcode_save_fallback_captured=yes named=yes png=yes size=432x356 colors=3 ink=35640 pics_untouched=yes toast_pixels=7585 restored_pixels=0 cleaned=yes mode_restored=yes`
+    - `entries_shortcut_clipboard_barcode_save_missing_captured=yes named=yes png=yes size=432x356 colors=3 ink=35640 dir_restored=yes toast_pixels=7578 restored_pixels=0 cleaned=yes`
+    - `entries_shortcut_clipboard_barcode_save_datamatrix_captured=yes named=yes png=yes size=432x356 colors=3 ink=42912 toast_pixels=7985 restored_pixels=0 cleaned=yes`
+  - 目检截图：`plasma-tray-clipboard-barcode-save-missing-dir-crop.png` 显示紫色圆角 toast `Saved barcode to /home/user/X...RCode-20261230-190854-814.png`（Home 路径中间省略），整屏图左侧为设置 Entries 页、右侧 Clipboard 弹窗；`plasma-tray-clipboard-barcode-save-datamatrix-crop.png` 显示 Data Matrix 与 toast `Saved barcode to /home/user/Pi...Matrix-20261230-190912-113.png`（DataMatrix 类型文件名）。测试后 `~/Pictures` 权限 `755`，`$HOME` 与 `~/Pictures` 无条码文件、无 `Pictures-xinm-r44-hold*` 遗留。
+- 截图与日志归档：整场生成 164 张 `xinm-plasma-*`，全部映射覆盖为 `plasma-*`（160 张既有刷新 + 4 张新增），`xinm-plasma-*` 清零；`docs/screenshots/` 共 193 文件（188 张 `plasma-*` + 5 张既有非 plasma 截图），受跟踪截图变更 108 项 = 104 张二进制更新 + 4 张新增。`docs/logs/` 共 227 文件 = 209 个 `xinm-*`（刷新当前会话快照 + 新增 `xinm-r44-apt.log`、`xinm-r44-clipboard-build.log`、`xinm-r44-save-path-probe.log`）+ 18 个 `run-*.log`（新增 `run-r44a.log`）。
+- 边界与仍未完成：
+  - 特殊字符路径与双失败探针使用独立 offscreen 流程加载裁剪后的 BarcodePage 副本，不是完整 plasmashell 会话；整场 HOME 仍为 `/home/user`。
+  - 整场保存断言现覆盖 QRCode（正常/只读回退/缺失目录回退）与 DataMatrix；其余 6 种码型（Aztec/Code39/Code93/Code128/PDF417/EAN13）未逐个点击保存，文件名正则只匹配 QRCode/DataMatrix；`PicturesLocation` 为空分支未整场触发。
+  - 保存前清空旧 toast 中间帧、`saveInProgress` 禁用中间帧、异步抓图期间关闭页面仍未自动化；提示文案仍为 `i18nd("klipper", ...)` 英文回退未生成 `.mo`；保存按钮坐标基于 444×444 popup header 布局（`386/444, 52/444`）。
+  - 长期缺口继续保留：Wayland 路径、KWin 窗口管理接入、原生 systemtray 其余 plasmoid 兼容、kglobalaccel pure-modifier、Konsole 其余目标整场构建验证、KRunner 其余未接入 runner（`appstream` 仅 Qt5 版、`baloo` 缺 KF6Baloo、`kill` 明确不构建）、Clipboard 其余既有边界（SQLite aux INSERT/磁盘满/KIO 失败回滚、Do not ask again Cancel/重启持久化、No matches Clear History 整场自动化、高级搜索边界、BarcodePage 边距/前景背景色/宽高配置/拖拽出图/超长占位、图片 delegate 等）；未修改任何定时任务，未触碰 `ports/kde/apps/`、`ports/kde/docs/icons-*`、`ports/kde/tools/rebuild-runtime-data.sh`、`docs/logs/`、`docs/verification.txt` 与顶层 `desktop` 既有未提交内容；XinM_AI 群聊保持暂停未发送消息。
+- 交付物：本轮提交并推送 GitHub `main`（114514gph/XinM_OS）；ZIP `docs/XinM-Clipboard-Barcode-Save-Missing-Dir-v1.zip` 包含 `docs/verification.txt`、`docs/logs/`（227 个日志/审计快照）、`docs/screenshots/`（193 张）、`ports/kde/` 已提交源码/补丁/脚本/文档。

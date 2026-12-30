@@ -20,15 +20,10 @@
      readonly property var barcodeMap: [
          {text: i18nd("klipper", "QR Code"), type: Prison.Barcode.QRCode, code: "QRCode"},
          {text: i18nd("klipper", "Data Matrix"), type: Prison.Barcode.DataMatrix, code: "DataMatrix"},
-@@ -45,6 +51,66 @@
+@@ -45,6 +51,82 @@
          {text: i18nd("klipper", "EAN-13"), type: Prison.Barcode.EAN13, code: "EAN13"}
      ]
  
-+    function saveFolderPath(location) {
-+        const url = LabsPlatform.StandardPaths.writableLocation(location);
-+        return url ? url.toString().replace(/\/$/, "") : "";
-+    }
-+
 +    function pathFromUrl(url) {
 +        let path = url.toString().replace(/^file:\/\//, "");
 +        try {
@@ -37,6 +32,27 @@
 +            // Keep the URL path when it contains an invalid escape sequence.
 +        }
 +        return path;
++    }
++
++    function saveFolderPath(location) {
++        const url = LabsPlatform.StandardPaths.writableLocation(location);
++        if (!url) {
++            return "";
++        }
++        // StandardPaths returns an encoded file URL; strip the scheme and
++        // decode it once before building a clean URL for saveToFile().
++        let path = pathFromUrl(url.toString()).replace(/\/+$/, "");
++        return path.length > 0 ? path : "/";
++    }
++
++    function fileUrlFromPath(path) {
++        // Encode each segment so '#', '?', '%' and non-ASCII folder names are
++        // not parsed as URL fragments, queries or escape sequences.
++        return "file://" + path.split("/").map(part => encodeURIComponent(part)).join("/");
++    }
++
++    function fileUrlInFolder(folder, name) {
++        return fileUrlFromPath((folder === "/" ? "" : folder) + "/" + name);
 +    }
 +
 +    function saveBarcode() {
@@ -55,11 +71,11 @@
 +        const typeEntry = barcodeMap.find(data => data.type === barcodeItem.barcodeType) ?? barcodeMap[0];
 +        const timestamp = Qt.formatDateTime(new Date(), "yyyyMMdd-HHmmss-zzz");
 +        const fileName = "XinM-barcode-" + typeEntry.code + "-" + timestamp + ".png";
-+        const primaryUrl = Qt.resolvedUrl(primaryText + "/" + fileName);
++        const primaryUrl = fileUrlInFolder(primaryText, fileName);
 +        // If the Pictures folder is missing or read-only, saveToFile() fails
 +        // without writing anything; retry once in the home folder when that is
 +        // a different location instead of dropping the export.
-+        const fallbackUrl = homeText.length > 0 && homeText !== primaryText ? Qt.resolvedUrl(homeText + "/" + fileName) : null;
++        const fallbackUrl = homeText.length > 0 && homeText !== primaryText ? fileUrlInFolder(homeText, fileName) : null;
 +        saveToastText = "";
 +        saveToastFailed = false;
 +        saveToastTimer.stop();
@@ -87,7 +103,7 @@
      Keys.onPressed: event => {
          if (event.key == Qt.Key_Escape) {
              barcodeView.stack.popCurrentItem();
-@@ -93,6 +159,20 @@
+@@ -93,6 +175,20 @@
              }
  
              PlasmaComponents3.ToolButton {
@@ -108,7 +124,7 @@
                  id: configureButton
                  checkable: true
                  checked: menu.opened
-@@ -147,6 +227,44 @@
+@@ -147,6 +243,44 @@
          }
      }
  
