@@ -1,0 +1,305 @@
+--- a/klipper/declarative/qml/BarcodePage.qml
++++ b/klipper/declarative/qml/BarcodePage.qml
+@@ -44,6 +44,15 @@
+     property bool saveToastFailed: false
+     property bool saveInProgress: false
+ 
++    // Inline custom colour editor. Kept as local page state rather than new
++    // config keys: Apply writes the existing barcodeForegroundColor and
++    // barcodeBackgroundColor entries, so presets and custom pairs persist
++    // through exactly the same path.
++    property bool customColorOpen: false
++    property string customForegroundInput: ""
++    property string customBackgroundInput: ""
++    property string customColorError: ""
++
+     readonly property var barcodeMap: [
+         {text: i18nd("klipper", "QR Code"), type: Prison.Barcode.QRCode, code: "QRCode"},
+         {text: i18nd("klipper", "Data Matrix"), type: Prison.Barcode.DataMatrix, code: "DataMatrix"},
+@@ -66,11 +75,12 @@
+ 
+     // One model for the whole menu keeps item creation synchronous and
+     // ordered: 8 barcode types, a disabled "Barcode colors" section header,
+-    // then the 3 colour presets.
++    // the 3 colour presets, then the custom colour editor entry.
+     readonly property var barcodeMenuModel: {
+         const items = barcodeMap.map(entry => ({kind: "type", text: entry.text, type: entry.type, code: entry.code}));
+         items.push({kind: "section", text: i18nd("klipper", "Barcode colors")});
+         barcodeColorPresets.forEach(preset => items.push({kind: "color", text: preset.text, code: preset.code, foreground: preset.foreground, background: preset.background}));
++        items.push({kind: "custom", text: i18nd("klipper", "Custom colors...")});
+         return items;
+     }
+ 
+@@ -148,6 +158,58 @@
+         Plasmoid.configuration.barcodeMargin = margin;
+     }
+ 
++    function isValidCustomColorInput(value) {
++        return /^#[0-9A-Fa-f]{6}$/.test(String(value ?? "").trim());
++    }
++
++    function openCustomColorEditor() {
++        barcodeView.customForegroundInput = barcodeView.normalizedForegroundColor;
++        barcodeView.customBackgroundInput = barcodeView.normalizedBackgroundColor;
++        barcodeView.customColorError = "";
++        barcodeView.customColorOpen = true;
++        Qt.callLater(() => {
++            if (barcodeView.customColorOpen) {
++                customForegroundField.forceActiveFocus();
++            }
++        });
++    }
++
++    function closeCustomColorEditor() {
++        barcodeView.customColorOpen = false;
++        barcodeView.customColorError = "";
++        barcodeView.forceActiveFocus();
++    }
++
++    function swapCustomColors() {
++        const foreground = barcodeView.customForegroundInput;
++        barcodeView.customForegroundInput = barcodeView.customBackgroundInput;
++        barcodeView.customBackgroundInput = foreground;
++        barcodeView.customColorError = "";
++    }
++
++    function applyCustomColors() {
++        const foreground = String(barcodeView.customForegroundInput ?? "").trim();
++        const background = String(barcodeView.customBackgroundInput ?? "").trim();
++        if (!barcodeView.isValidCustomColorInput(foreground) || !barcodeView.isValidCustomColorInput(background)) {
++            barcodeView.customColorError = i18nd("klipper", "Use #RRGGBB for both colors");
++            if (!barcodeView.isValidCustomColorInput(foreground)) {
++                customForegroundField.forceActiveFocus();
++            } else {
++                customBackgroundField.forceActiveFocus();
++            }
++            return;
++        }
++        if (foreground.toLowerCase() === background.toLowerCase()) {
++            barcodeView.customColorError = i18nd("klipper", "Foreground and background must differ");
++            customBackgroundField.forceActiveFocus();
++            return;
++        }
++        barcodeView.applyBarcodeColors(foreground.toLowerCase(), background.toLowerCase());
++        barcodeView.customColorOpen = false;
++        barcodeView.customColorError = "";
++        barcodeView.forceActiveFocus();
++    }
++
+     function pathFromUrl(url) {
+         let path = url.toString().replace(/^file:\/\//, "");
+         try {
+@@ -224,9 +286,16 @@
+         });
+     }
+ 
++    readonly property bool customForegroundInputValid: isValidCustomColorInput(customForegroundInput)
++    readonly property bool customBackgroundInputValid: isValidCustomColorInput(customBackgroundInput)
++
+     Keys.onPressed: event => {
+         if (event.key == Qt.Key_Escape) {
+-            barcodeView.stack.popCurrentItem();
++            if (barcodeView.customColorOpen) {
++                barcodeView.closeCustomColorEditor();
++            } else {
++                barcodeView.stack.popCurrentItem();
++            }
+             event.accepted = true;
+         }
+     }
+@@ -248,7 +317,17 @@
+                 // closing it with Escape) leaves the menu popup without an
+                 // active item in this window, so Escape would no longer reach
+                 // the page's own handler. Give the page focus back explicitly.
+-                onClosed: barcodeView.forceActiveFocus()
++                onClosed: {
++                    if (barcodeView.customColorOpen) {
++                        Qt.callLater(() => {
++                            if (barcodeView.customColorOpen) {
++                                customForegroundField.forceActiveFocus();
++                            }
++                        });
++                    } else {
++                        barcodeView.forceActiveFocus();
++                    }
++                }
+             }
+ 
+             PlasmaComponents3.Menu {
+@@ -264,7 +343,7 @@
+                     required property var modelData
+                     text: modelData.text
+                     enabled: modelData.kind !== "section"
+-                    checkable: modelData.kind !== "section"
++                    checkable: modelData.kind === "type" || modelData.kind === "color"
+                     autoExclusive: modelData.kind === "type"
+                     checked: modelData.kind === "type"
+                         ? barcodeItem.barcodeType === modelData.type
+@@ -276,6 +355,8 @@
+                             Plasmoid.configuration.barcodeType = modelData.code;
+                         } else if (modelData.kind === "color") {
+                             barcodeView.applyBarcodeColors(modelData.foreground, modelData.background);
++                        } else if (modelData.kind === "custom") {
++                            barcodeView.openCustomColorEditor();
+                         }
+                     }
+                 }
+@@ -407,6 +488,158 @@
+             }
+         }
+     }
++
++    Rectangle {
++        id: customColorOverlay
++        anchors.fill: parent
++        z: 20
++        visible: barcodeView.customColorOpen
++        color: "#990B061A"
++
++        MouseArea {
++            anchors.fill: parent
++            acceptedButtons: Qt.AllButtons
++            hoverEnabled: true
++            onClicked: mouse => mouse.accepted = true
++            onWheel: wheel => wheel.accepted = true
++        }
++
++        Rectangle {
++            id: customColorCard
++            anchors.centerIn: parent
++            width: Math.min(customColorOverlay.width - 40, 360)
++            height: 228
++            radius: Kirigami.Units.cornerRadius
++            color: "#F22B1450"
++            border.width: 1
++            border.color: "#CCA855F7"
++
++            PlasmaComponents3.Label {
++                id: customColorTitle
++                x: 20
++                y: 14
++                width: parent.width - 40
++                height: 26
++                text: i18nd("klipper", "Custom barcode colors")
++                color: "#FFFFFF"
++                font.bold: true
++                font.pixelSize: 15
++                verticalAlignment: Text.AlignVCenter
++                elide: Text.ElideRight
++            }
++
++            PlasmaComponents3.Label {
++                x: 20
++                y: 48
++                width: 104
++                height: 34
++                text: i18nd("klipper", "Foreground")
++                color: "#E9E1FF"
++                verticalAlignment: Text.AlignVCenter
++            }
++
++            PlasmaComponents3.TextField {
++                id: customForegroundField
++                x: 132
++                y: 48
++                width: 126
++                height: 34
++                text: barcodeView.customForegroundInput
++                maximumLength: 7
++                selectByMouse: true
++                onTextEdited: barcodeView.customForegroundInput = text
++                onAccepted: customBackgroundField.forceActiveFocus()
++            }
++
++            Rectangle {
++                x: 272
++                y: 53
++                width: 24
++                height: 24
++                radius: 4
++                color: barcodeView.customForegroundInputValid ? barcodeView.customForegroundInput.trim() : "transparent"
++                border.width: 1
++                border.color: "#99FFFFFF"
++            }
++
++            PlasmaComponents3.Label {
++                x: 20
++                y: 89
++                width: 104
++                height: 34
++                text: i18nd("klipper", "Background")
++                color: "#E9E1FF"
++                verticalAlignment: Text.AlignVCenter
++            }
++
++            PlasmaComponents3.TextField {
++                id: customBackgroundField
++                x: 132
++                y: 89
++                width: 126
++                height: 34
++                text: barcodeView.customBackgroundInput
++                maximumLength: 7
++                selectByMouse: true
++                onTextEdited: barcodeView.customBackgroundInput = text
++                onAccepted: barcodeView.applyCustomColors()
++            }
++
++            Rectangle {
++                x: 272
++                y: 94
++                width: 24
++                height: 24
++                radius: 4
++                color: barcodeView.customBackgroundInputValid ? barcodeView.customBackgroundInput.trim() : "transparent"
++                border.width: 1
++                border.color: "#99FFFFFF"
++            }
++
++            PlasmaComponents3.Label {
++                id: customColorMessage
++                x: 20
++                y: 132
++                width: parent.width - 40
++                height: 20
++                text: barcodeView.customColorError.length > 0 ? barcodeView.customColorError : i18nd("klipper", "Use #RRGGBB, for example #4C1D95")
++                color: barcodeView.customColorError.length > 0 ? "#FFB4AB" : "#B8A8D9"
++                font.pixelSize: 11
++                verticalAlignment: Text.AlignVCenter
++                elide: Text.ElideRight
++            }
++
++            PlasmaComponents3.Button {
++                id: swapCustomColorsButton
++                x: 20
++                y: 176
++                width: 96
++                height: 34
++                text: i18nd("klipper", "Swap")
++                onClicked: barcodeView.swapCustomColors()
++            }
++
++            PlasmaComponents3.Button {
++                id: cancelCustomColorsButton
++                x: 136
++                y: 176
++                width: 88
++                height: 34
++                text: i18nd("klipper", "Cancel")
++                onClicked: barcodeView.closeCustomColorEditor()
++            }
++
++            PlasmaComponents3.Button {
++                id: applyCustomColorsButton
++                x: 236
++                y: 176
++                width: 104
++                height: 34
++                text: i18nd("klipper", "Apply")
++                onClicked: barcodeView.applyCustomColors()
++            }
++        }
++    }
+ 
+     Rectangle {
+         id: saveToast

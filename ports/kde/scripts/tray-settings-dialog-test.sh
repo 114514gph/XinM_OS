@@ -352,6 +352,19 @@
 #      Small and Wide (432x240, 432x160, 368x292), proves Wide survives
 #      leaving/reopening BarcodePage, and restores Large + None
 #      pixel-identically to the QR baseline before the Data Matrix flow.
+#  40. Barcode custom foreground/background colors (r48): the type/colour
+#      menu ends with a "Custom colors..." row that opens a modal purple card
+#      inside BarcodePage with Foreground/Background #RRGGBB fields, live
+#      swatches, a hint/error line, Swap, Cancel and Apply buttons. Escape
+#      closes only the card (not BarcodePage); invalid or identical colors
+#      keep the card open without writing config. The test opens the card,
+#      cancels with Escape and proves the page returns to baseline; reopens it,
+#      types an invalid value and checks the error leaves config untouched;
+#      then enters #FDE68A/#1E1B4B, clicks Swap (so foreground=#1E1B4B,
+#      background=#FDE68A), applies, verifies exact indigo/amber screenshot
+#      counts and lowercase config keys, saves a PNG in the custom palette
+#      through the header toast, proves the custom pair survives leaving and
+#      reopening BarcodePage, and restores Classic pixel-identically.
 #
 # usage: tray-settings-dialog-test.sh SHOT_DIR [SCREENSHOT]
 set -uo pipefail
@@ -446,6 +459,16 @@ CLIPBOARD_BARCODE_SAVE_SMALL_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-barcode-
 CLIPBOARD_BARCODE_SAVE_SMALL_CROP="$SHOT_DIR/xinm-plasma-tray-clipboard-barcode-save-small-crop.png"
 CLIPBOARD_BARCODE_SAVE_WIDE_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-barcode-save-wide.png"
 CLIPBOARD_BARCODE_SAVE_WIDE_CROP="$SHOT_DIR/xinm-plasma-tray-clipboard-barcode-save-wide-crop.png"
+CLIPBOARD_BARCODE_CUSTOM_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-barcode-custom.png"
+CLIPBOARD_BARCODE_CUSTOM_CROP="$SHOT_DIR/xinm-plasma-tray-clipboard-barcode-custom-crop.png"
+CLIPBOARD_BARCODE_CUSTOM_INVALID_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-barcode-custom-invalid.png"
+CLIPBOARD_BARCODE_CUSTOM_INVALID_CROP="$SHOT_DIR/xinm-plasma-tray-clipboard-barcode-custom-invalid-crop.png"
+CLIPBOARD_BARCODE_CUSTOM_SWAPPED_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-barcode-custom-swapped.png"
+CLIPBOARD_BARCODE_CUSTOM_SWAPPED_CROP="$SHOT_DIR/xinm-plasma-tray-clipboard-barcode-custom-swapped-crop.png"
+CLIPBOARD_BARCODE_CUSTOM_APPLIED_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-barcode-custom-applied.png"
+CLIPBOARD_BARCODE_CUSTOM_APPLIED_CROP="$SHOT_DIR/xinm-plasma-tray-clipboard-barcode-custom-applied-crop.png"
+CLIPBOARD_BARCODE_SAVE_CUSTOM_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-barcode-save-custom.png"
+CLIPBOARD_BARCODE_SAVE_CUSTOM_CROP="$SHOT_DIR/xinm-plasma-tray-clipboard-barcode-save-custom-crop.png"
 CLIPBOARD_BARCODE_SAVE_CODE128_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-barcode-save-code128.png"
 CLIPBOARD_BARCODE_SAVE_CODE128_CROP="$SHOT_DIR/xinm-plasma-tray-clipboard-barcode-save-code128-crop.png"
 CLIPBOARD_BARCODE_SAVE_PDF417_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-barcode-save-pdf417.png"
@@ -509,6 +532,10 @@ CLIPBOARD_BARCODE_EAN13_QR=/tmp/xinm-tray-clipboard-barcode-ean13-qr.png
 CLIPBOARD_BARCODE_SAVE_RESTORED=/tmp/xinm-tray-clipboard-barcode-save-restored.png
 CLIPBOARD_BARCODE_LAYOUT_WIDE_REOPENED=/tmp/xinm-tray-clipboard-barcode-layout-wide-reopened.png
 CLIPBOARD_BARCODE_LAYOUT_RESTORED=/tmp/xinm-tray-clipboard-barcode-layout-restored.png
+CLIPBOARD_BARCODE_CUSTOM_ESCAPED=/tmp/xinm-tray-clipboard-barcode-custom-escaped.png
+CLIPBOARD_BARCODE_CUSTOM_REOPENED=/tmp/xinm-tray-clipboard-barcode-custom-reopened.png
+CLIPBOARD_BARCODE_CUSTOM_CLASSIC_RESTORED=/tmp/xinm-tray-clipboard-barcode-custom-classic-restored.png
+CLIPBOARD_BARCODE_SAVE_CUSTOM_RESTORED=/tmp/xinm-tray-clipboard-barcode-save-custom-restored.png
 CLIPBOARD_BARCODE_SAVE_FALLBACK_RESTORED=/tmp/xinm-tray-clipboard-barcode-save-fallback-restored.png
 CLIPBOARD_BARCODE_SAVE_MISSING_RESTORED=/tmp/xinm-tray-clipboard-barcode-save-missing-dir-restored.png
 CLIPBOARD_BARCODE_SAVE_DM_RESTORED=/tmp/xinm-tray-clipboard-barcode-save-datamatrix-restored.png
@@ -1043,6 +1070,25 @@ from PIL import Image
 
 counts = Counter(Image.open(sys.argv[1]).convert("RGB").getdata())
 print(counts[(0, 0, 0)], counts[(255, 255, 255)], counts[(76, 29, 149)])
+PY
+}
+
+# Count exact solid RGB pixels for two arbitrary #RRGGBB colours inside a
+# cropped BarcodePage screenshot. Used by the r48 custom colour editor
+# (#1E1B4B foreground on #FDE68A background), neither of which collides with
+# the #2B1450 popup background or #7C3AED accent.
+clipboard_barcode_rgb_counts() {
+    python3 - "$1" "$2" "$3" <<'PY'
+import sys
+from collections import Counter
+from PIL import Image
+
+def rgb(value):
+    value = value.lstrip("#")
+    return tuple(int(value[i:i + 2], 16) for i in (0, 2, 4))
+
+counts = Counter(Image.open(sys.argv[1]).convert("RGB").getdata())
+print(counts[rgb(sys.argv[2])], counts[rgb(sys.argv[3])])
 PY
 }
 
@@ -2750,6 +2796,15 @@ if wait_new_window "$entries_popup_baseline" 6 200; then
         entries_barcode_menu_classic_y=$(( entries_popup_y + entries_popup_h * 312 / 444 ))
         entries_barcode_menu_inverted_y=$(( entries_popup_y + entries_popup_h * 337 / 444 ))
         entries_barcode_menu_purple_y=$(( entries_popup_y + entries_popup_h * 362 / 444 ))
+        entries_barcode_menu_custom_y=$(( entries_popup_y + entries_popup_h * 387 / 444 ))
+        entries_barcode_custom_fg_x=$(( entries_popup_x + entries_popup_w * 237 / 444 ))
+        entries_barcode_custom_fg_y=$(( entries_popup_y + entries_popup_h * 214 / 444 ))
+        entries_barcode_custom_bg_x=$(( entries_popup_x + entries_popup_w * 237 / 444 ))
+        entries_barcode_custom_bg_y=$(( entries_popup_y + entries_popup_h * 255 / 444 ))
+        entries_barcode_custom_swap_x=$(( entries_popup_x + entries_popup_w * 110 / 444 ))
+        entries_barcode_custom_cancel_x=$(( entries_popup_x + entries_popup_w * 222 / 444 ))
+        entries_barcode_custom_apply_x=$(( entries_popup_x + entries_popup_w * 330 / 444 ))
+        entries_barcode_custom_button_y=$(( entries_popup_y + entries_popup_h * 342 / 444 ))
         entries_barcode_layout_x=$(( entries_popup_x + entries_popup_w * 359 / 444 ))
         entries_barcode_layout_y=$(( entries_popup_y + entries_popup_h * 52 / 444 ))
         entries_barcode_layout_menu_x=$(( entries_popup_x + entries_popup_w * 350 / 444 ))
@@ -2805,6 +2860,13 @@ if wait_new_window "$entries_popup_baseline" 6 200; then
         entries_barcode_layout_wide_pixels=0; entries_barcode_layout_wide_cfg=no
         entries_barcode_layout_wide_persisted_pixels=999999
         entries_barcode_layout_restored_pixels=999999; entries_barcode_layout_restored_cfg=no
+        entries_barcode_custom_overlay_pixels=0; entries_barcode_custom_escaped_pixels=999999
+        entries_barcode_custom_invalid_pixels=0; entries_barcode_custom_invalid_baseline_pixels=0
+        entries_barcode_custom_invalid_cfg=no; entries_barcode_custom_swapped_pixels=0
+        entries_barcode_custom_applied_pixels=0; entries_barcode_custom_indigo=0
+        entries_barcode_custom_amber=0; entries_barcode_custom_cfg=no
+        entries_barcode_custom_captured=no; entries_barcode_custom_persisted_pixels=999999
+        entries_barcode_custom_classic_pixels=999999; entries_barcode_custom_restored_cfg=no
         entries_barcode_code39_bright=0; entries_barcode_code39_dark=0; entries_barcode_code39_bw=0; entries_barcode_code39_bh=0
         entries_barcode_code39_pixels=0; entries_barcode_code39_cfg=no
         entries_barcode_code39_config_clean=no
@@ -3405,6 +3467,131 @@ if wait_new_window "$entries_popup_baseline" 6 200; then
             sleep 0.25
         done
         echo "entries_shortcut_clipboard_barcode_layout_wide_persisted_pixels=${entries_barcode_layout_wide_persisted_pixels:-999999} layout_restored_pixels=${entries_barcode_layout_restored_pixels:-999999} layout_restored_cfg=${entries_barcode_layout_restored_cfg}"
+
+        # r48: custom foreground/background colours via the "Custom colors..."
+        # row at the bottom of the type/colour menu. Open the inline editor,
+        # prove Escape closes only the editor, reopen it, reject an invalid
+        # entry without touching config, then enter #FDE68A/#1E1B4B, Swap to
+        # foreground=#1E1B4B/background=#FDE68A, Apply, check exact pixel
+        # counts + lowercase config keys + saved PNG palette, prove the pair
+        # survives leaving/reopening BarcodePage, and restore Classic.
+        xdotool mousemove "$entries_barcode_cfg_x" "$entries_barcode_cfg_y" click 1 2>>"$XDOTOOL_LOG" || true
+        sleep 0.8
+        xdotool mousemove "$entries_barcode_menu_x" "$entries_barcode_menu_custom_y" click 1 2>>"$XDOTOOL_LOG" || true
+        sleep 1.0
+        import -window root "$CLIPBOARD_BARCODE_CUSTOM_SHOT" 2>>/tmp/xinm-import.log || true
+        crop_region "$CLIPBOARD_BARCODE_CUSTOM_SHOT" "$CLIPBOARD_BARCODE_CUSTOM_CROP" \
+            "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h"
+        entries_barcode_custom_overlay_pixels=$(diff_region "$CLIPBOARD_BARCODE_SHOT" "$CLIPBOARD_BARCODE_CUSTOM_SHOT" \
+            "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h")
+        if [ -s "$CLIPBOARD_BARCODE_CUSTOM_CROP" ] && [ "${entries_barcode_custom_overlay_pixels:-0}" -ge 5000 ]; then
+            entries_barcode_custom_captured=yes
+        fi
+        xdotool key Escape 2>>"$XDOTOOL_LOG" || true
+        sleep 0.9
+        import -window root "$CLIPBOARD_BARCODE_CUSTOM_ESCAPED" 2>>/tmp/xinm-import.log || true
+        entries_barcode_custom_escaped_pixels=$(diff_region "$CLIPBOARD_BARCODE_SHOT" "$CLIPBOARD_BARCODE_CUSTOM_ESCAPED" \
+            "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h")
+
+        xdotool mousemove "$entries_barcode_cfg_x" "$entries_barcode_cfg_y" click 1 2>>"$XDOTOOL_LOG" || true
+        sleep 0.8
+        xdotool mousemove "$entries_barcode_menu_x" "$entries_barcode_menu_custom_y" click 1 2>>"$XDOTOOL_LOG" || true
+        sleep 1.0
+        xdotool mousemove "$entries_barcode_custom_fg_x" "$entries_barcode_custom_fg_y" click 1 2>>"$XDOTOOL_LOG" || true
+        sleep 0.2
+        xdotool key ctrl+a 2>>"$XDOTOOL_LOG" || true
+        xdotool type --delay 60 'red' 2>>"$XDOTOOL_LOG" || true
+        sleep 0.3
+        xdotool mousemove "$entries_barcode_custom_apply_x" "$entries_barcode_custom_button_y" click 1 2>>"$XDOTOOL_LOG" || true
+        sleep 0.6
+        import -window root "$CLIPBOARD_BARCODE_CUSTOM_INVALID_SHOT" 2>>/tmp/xinm-import.log || true
+        crop_region "$CLIPBOARD_BARCODE_CUSTOM_INVALID_SHOT" "$CLIPBOARD_BARCODE_CUSTOM_INVALID_CROP" \
+            "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h"
+        entries_barcode_custom_invalid_pixels=$(diff_region "$CLIPBOARD_BARCODE_CUSTOM_SHOT" "$CLIPBOARD_BARCODE_CUSTOM_INVALID_SHOT" \
+            "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h")
+        entries_barcode_custom_invalid_baseline_pixels=$(diff_region "$CLIPBOARD_BARCODE_SHOT" "$CLIPBOARD_BARCODE_CUSTOM_INVALID_SHOT" \
+            "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h")
+        if ! grep -qE 'barcodeForegroundColor=(red|#(1e1b4b|fde68a|1E1B4B|FDE68A))' "$CONFIG_FILE" 2>/dev/null && \
+           ! grep -qE 'barcodeBackgroundColor=(red|#(1e1b4b|fde68a|1E1B4B|FDE68A))' "$CONFIG_FILE" 2>/dev/null; then
+            entries_barcode_custom_invalid_cfg=yes
+        fi
+
+        xdotool mousemove "$entries_barcode_custom_fg_x" "$entries_barcode_custom_fg_y" click 1 2>>"$XDOTOOL_LOG" || true
+        sleep 0.2
+        xdotool key ctrl+a 2>>"$XDOTOOL_LOG" || true
+        xdotool type --delay 60 '#FDE68A' 2>>"$XDOTOOL_LOG" || true
+        sleep 0.3
+        xdotool mousemove "$entries_barcode_custom_bg_x" "$entries_barcode_custom_bg_y" click 1 2>>"$XDOTOOL_LOG" || true
+        sleep 0.2
+        xdotool key ctrl+a 2>>"$XDOTOOL_LOG" || true
+        xdotool type --delay 60 '#1E1B4B' 2>>"$XDOTOOL_LOG" || true
+        sleep 0.3
+        xdotool mousemove "$entries_barcode_custom_swap_x" "$entries_barcode_custom_button_y" click 1 2>>"$XDOTOOL_LOG" || true
+        sleep 0.5
+        import -window root "$CLIPBOARD_BARCODE_CUSTOM_SWAPPED_SHOT" 2>>/tmp/xinm-import.log || true
+        crop_region "$CLIPBOARD_BARCODE_CUSTOM_SWAPPED_SHOT" "$CLIPBOARD_BARCODE_CUSTOM_SWAPPED_CROP" \
+            "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h"
+        entries_barcode_custom_swapped_pixels=$(diff_region "$CLIPBOARD_BARCODE_CUSTOM_SHOT" "$CLIPBOARD_BARCODE_CUSTOM_SWAPPED_SHOT" \
+            "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h")
+        xdotool mousemove "$entries_barcode_custom_apply_x" "$entries_barcode_custom_button_y" click 1 2>>"$XDOTOOL_LOG" || true
+        sleep 1.3
+        xdotool mousemove 100 100 2>>"$XDOTOOL_LOG" || true
+        sleep 0.3
+        import -window root "$CLIPBOARD_BARCODE_CUSTOM_APPLIED_SHOT" 2>>/tmp/xinm-import.log || true
+        crop_region "$CLIPBOARD_BARCODE_CUSTOM_APPLIED_SHOT" "$CLIPBOARD_BARCODE_CUSTOM_APPLIED_CROP" \
+            "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h"
+        entries_barcode_custom_applied_pixels=$(diff_region "$CLIPBOARD_BARCODE_CUSTOM_SHOT" "$CLIPBOARD_BARCODE_CUSTOM_APPLIED_SHOT" \
+            "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h")
+        read -r entries_barcode_custom_indigo entries_barcode_custom_amber <<<"$(clipboard_barcode_rgb_counts "$CLIPBOARD_BARCODE_CUSTOM_APPLIED_CROP" "#1E1B4B" "#FDE68A")"
+        for _ in $(seq 1 16); do
+            if grep -q 'barcodeForegroundColor=#1e1b4b' "$CONFIG_FILE" 2>/dev/null && \
+               grep -q 'barcodeBackgroundColor=#fde68a' "$CONFIG_FILE" 2>/dev/null; then
+                entries_barcode_custom_cfg=yes
+                break
+            fi
+            sleep 0.25
+        done
+        echo "entries_shortcut_clipboard_barcode_custom_editor=open_pixels=${entries_barcode_custom_overlay_pixels:-0} captured=${entries_barcode_custom_captured} escaped_pixels=${entries_barcode_custom_escaped_pixels:-999999} invalid_pixels=${entries_barcode_custom_invalid_pixels:-0} invalid_baseline_pixels=${entries_barcode_custom_invalid_baseline_pixels:-0} invalid_cfg=${entries_barcode_custom_invalid_cfg} swapped_pixels=${entries_barcode_custom_swapped_pixels:-0}"
+        echo "entries_shortcut_clipboard_barcode_custom_colors=captured=${entries_barcode_custom_captured} indigo=${entries_barcode_custom_indigo:-0} amber=${entries_barcode_custom_amber:-0} applied_pixels=${entries_barcode_custom_applied_pixels:-0} cfg=${entries_barcode_custom_cfg}"
+        barcode_save_probe custom QRCode "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h" \
+            "$CLIPBOARD_BARCODE_CUSTOM_APPLIED_SHOT" "$CLIPBOARD_BARCODE_SAVE_CUSTOM_SHOT" "$CLIPBOARD_BARCODE_SAVE_CUSTOM_CROP" \
+            "$CLIPBOARD_BARCODE_SAVE_CUSTOM_RESTORED" "#1E1B4B" "#FDE68A"
+
+        # Custom colours must survive leaving and reopening BarcodePage, then
+        # Classic restores the original QR baseline and clears the custom keys.
+        xdotool mousemove 100 100 2>>"$XDOTOOL_LOG" || true
+        sleep 0.4
+        xdotool key Escape 2>>"$XDOTOOL_LOG" || true
+        sleep 1.0
+        xdotool windowfocus "$entries_popup_win" 2>>"$XDOTOOL_LOG" || true
+        sleep 0.3
+        xdotool mousemove "$entries_tool_text_x" "$entries_tool_row1_y" 2>>"$XDOTOOL_LOG" || true
+        sleep 0.7
+        xdotool mousemove "$entries_tool_qr_x" "$entries_tool_row1_y" click 1 2>>"$XDOTOOL_LOG" || true
+        sleep 1.3
+        import -window root "$CLIPBOARD_BARCODE_CUSTOM_REOPENED" 2>>/tmp/xinm-import.log || true
+        entries_barcode_custom_persisted_pixels=$(diff_region "$CLIPBOARD_BARCODE_CUSTOM_APPLIED_SHOT" "$CLIPBOARD_BARCODE_CUSTOM_REOPENED" \
+            "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h")
+        xdotool mousemove "$entries_barcode_cfg_x" "$entries_barcode_cfg_y" click 1 2>>"$XDOTOOL_LOG" || true
+        sleep 0.8
+        xdotool mousemove "$entries_barcode_menu_x" "$entries_barcode_menu_classic_y" click 1 2>>"$XDOTOOL_LOG" || true
+        sleep 1.3
+        xdotool mousemove 100 100 2>>"$XDOTOOL_LOG" || true
+        sleep 0.3
+        import -window root "$CLIPBOARD_BARCODE_CUSTOM_CLASSIC_RESTORED" 2>>/tmp/xinm-import.log || true
+        entries_barcode_custom_classic_pixels=$(diff_region "$CLIPBOARD_BARCODE_SHOT" "$CLIPBOARD_BARCODE_CUSTOM_CLASSIC_RESTORED" \
+            "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h")
+        for _ in $(seq 1 16); do
+            if ! grep -q 'barcodeForegroundColor=#1e1b4b' "$CONFIG_FILE" 2>/dev/null && \
+               ! grep -q 'barcodeForegroundColor=#FFFFFF' "$CONFIG_FILE" 2>/dev/null && \
+               ! grep -q 'barcodeBackgroundColor=#fde68a' "$CONFIG_FILE" 2>/dev/null && \
+               ! grep -q 'barcodeBackgroundColor=#000000' "$CONFIG_FILE" 2>/dev/null; then
+                entries_barcode_custom_restored_cfg=yes
+                break
+            fi
+            sleep 0.25
+        done
+        echo "entries_shortcut_clipboard_barcode_custom_persist=persisted_pixels=${entries_barcode_custom_persisted_pixels:-999999} classic_pixels=${entries_barcode_custom_classic_pixels:-999999} restored_cfg=${entries_barcode_custom_restored_cfg}"
 
         # Type menu -> Data Matrix must actually render (libdmtx in Prison) and persist in applet config.
         xdotool mousemove "$entries_barcode_cfg_x" "$entries_barcode_cfg_y" click 1 2>>"$XDOTOOL_LOG" || true
@@ -7913,6 +8100,22 @@ fi
 [ "${entries_barcode_layout_wide_persisted_pixels:-999999}" -gt 500 ] && fail="$fail entries-shortcut-clipboard-barcode-layout-wide-not-persisted"
 [ "${entries_barcode_layout_restored_pixels:-999999}" -gt 500 ] && fail="$fail entries-shortcut-clipboard-barcode-layout-not-restored"
 [ "${entries_barcode_layout_restored_cfg:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-barcode-layout-config-not-restored"
+[ "${entries_barcode_custom_captured:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-barcode-custom-not-captured"
+[ "${entries_barcode_custom_overlay_pixels:-0}" -lt 5000 ] && fail="$fail entries-shortcut-clipboard-barcode-custom-overlay-unchanged"
+[ "${entries_barcode_custom_escaped_pixels:-999999}" -gt 500 ] && fail="$fail entries-shortcut-clipboard-barcode-custom-escape-not-closed"
+[ "${entries_barcode_custom_invalid_pixels:-0}" -lt 500 ] && fail="$fail entries-shortcut-clipboard-barcode-custom-invalid-error-missing"
+[ "${entries_barcode_custom_invalid_baseline_pixels:-0}" -lt 50000 ] && fail="$fail entries-shortcut-clipboard-barcode-custom-invalid-closed-editor"
+[ "${entries_barcode_custom_invalid_cfg:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-barcode-custom-invalid-wrote-config"
+[ "${entries_barcode_custom_swapped_pixels:-0}" -lt 1000 ] && fail="$fail entries-shortcut-clipboard-barcode-custom-swap-unchanged"
+[ "${entries_barcode_custom_applied_pixels:-0}" -lt 50000 ] && fail="$fail entries-shortcut-clipboard-barcode-custom-apply-unchanged"
+if [ "${entries_barcode_custom_indigo:-0}" -lt 20000 ] || [ "${entries_barcode_custom_indigo:-0}" -gt 50000 ] || \
+   [ "${entries_barcode_custom_amber:-0}" -lt 50000 ]; then
+    fail="$fail entries-shortcut-clipboard-barcode-custom-colors-wrong"
+fi
+[ "${entries_barcode_custom_cfg:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-barcode-custom-not-saved"
+[ "${entries_barcode_custom_persisted_pixels:-999999}" -gt 500 ] && fail="$fail entries-shortcut-clipboard-barcode-custom-not-persisted"
+[ "${entries_barcode_custom_classic_pixels:-999999}" -gt 500 ] && fail="$fail entries-shortcut-clipboard-barcode-custom-classic-not-restored"
+[ "${entries_barcode_custom_restored_cfg:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-barcode-custom-config-not-restored"
 if [ "${entries_barcode_dm_bright:-0}" -lt 50000 ] || [ "${entries_barcode_dm_dark:-0}" -lt 25000 ] || \
    [ "${entries_barcode_dm_bw:-0}" -lt 250 ] || [ "${entries_barcode_dm_bh:-0}" -lt 250 ]; then
     fail="$fail entries-shortcut-clipboard-datamatrix-not-rendered"

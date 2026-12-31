@@ -362,6 +362,26 @@ Host bring-up, all under `host-build/` and **not** committed:
   survives leaving/reopening `BarcodePage`, and restores Large + None
   pixel-identically to the QR baseline. `patches/plasma-workspace-xinm-barcode-layout-presets.patch`
   records the BarcodePage/ClipboardMenu/KlipperPopup/main/config edits.
+  `BarcodePage` now also offers a custom foreground/background editor: the
+  type/colour menu ends with a `Custom colors...` row (13th row), opening a
+  modal purple Fluent card inside the page with Foreground/Background
+  `#RRGGBB` fields, live colour swatches, a hint/error line, and Swap,
+  Cancel and Apply buttons. Inputs are trimmed and validated
+  case-insensitively; malformed values or identical foreground/background
+  keep the card open with an error and never touch config, while Escape or
+  Cancel close only the card without popping BarcodePage. Apply lower-cases
+  the pair and writes the existing `barcodeForegroundColor` /
+  `barcodeBackgroundColor` keys (no new config key; stored custom pairs go
+  through the same normalization and persistence path as presets). The test
+  opens the card, cancels with Escape back to the pixel-identical page
+  baseline, reopens it, rejects `red` while config stays untouched, enters
+  `#FDE68A`/`#1E1B4B`, presses Swap (foreground `#1E1B4B`, background
+  `#FDE68A`), applies (exact indigo 35640 / amber 75249 screenshot pixels),
+  saves a PNG in the custom palette (432x356, fg_pixels 35640, bg_pixels
+  75249, toast 7524, restored 0), proves the custom pair survives leaving
+  and reopening BarcodePage (diff 0), and restores Classic pixel-identically
+  (diff 0). `patches/plasma-workspace-xinm-barcode-custom-colors.patch`
+  records the BarcodePage edit.
   Cancelling Clear History now preserves a live search filter:
   `ClipboardMenu.qml`'s header button ran `filter.clear()` unconditionally
   after the blocking `KMessageBox`, so Cancel wiped the typed search even
