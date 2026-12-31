@@ -1,0 +1,293 @@
+--- a/applets/clipboard/contents/config/main.xml
++++ b/applets/clipboard/contents/config/main.xml
+@@ -15,6 +15,12 @@
+     <entry name="barcodeBackgroundColor" type="String">
+       <default>#FFFFFF</default>
+     </entry>
++    <entry name="barcodeSize" type="String">
++      <default>large</default>
++    </entry>
++    <entry name="barcodeMargin" type="String">
++      <default>none</default>
++    </entry>
+   </group>
+ 
+ </kcfg>
+--- a/applets/clipboard/contents/ui/main.qml
++++ b/applets/clipboard/contents/ui/main.qml
+@@ -166,6 +166,8 @@
+                 barcodeType: Plasmoid.configuration.barcodeType
+                 barcodeForegroundColor: Plasmoid.configuration.barcodeForegroundColor || "#000000"
+                 barcodeBackgroundColor: Plasmoid.configuration.barcodeBackgroundColor || "#FFFFFF"
++                barcodeSize: Plasmoid.configuration.barcodeSize || "large"
++                barcodeMargin: Plasmoid.configuration.barcodeMargin || "none"
+ 
+                 onItemSelected: if (main.hideOnWindowDeactivate) {
+                     main.expanded = false;
+--- a/klipper/declarative/qml/ClipboardMenu.qml
++++ b/klipper/declarative/qml/ClipboardMenu.qml
+@@ -38,6 +38,8 @@
+     required property string barcodeType
+     required property string barcodeForegroundColor
+     required property string barcodeBackgroundColor
++    required property string barcodeSize
++    required property string barcodeMargin
+ 
+     readonly property int pageUpPageDownSkipCount: menuListView.visibleArea.heightRatio * menuListView.count
+     readonly property bool editing: T.StackView.view.currentItem instanceof EditPage
+@@ -96,6 +98,8 @@
+             barcodeType: Qt.binding(() => clipboardMenu.barcodeType),
+             barcodeForegroundColor: Qt.binding(() => clipboardMenu.barcodeForegroundColor),
+             barcodeBackgroundColor: Qt.binding(() => clipboardMenu.barcodeBackgroundColor),
++            barcodeSize: Qt.binding(() => clipboardMenu.barcodeSize),
++            barcodeMargin: Qt.binding(() => clipboardMenu.barcodeMargin),
+         });
+     }
+     onTriggerAction: uuid => model.invokeAction(uuid)
+--- a/klipper/declarative/qml/KlipperPopup.qml
++++ b/klipper/declarative/qml/KlipperPopup.qml
+@@ -56,6 +56,8 @@
+             barcodeType: "QRCode"
+             barcodeForegroundColor: "#000000"
+             barcodeBackgroundColor: "#FFFFFF"
++            barcodeSize: "large"
++            barcodeMargin: "none"
+ 
+             onItemSelected: dialogItem.requestHidePopup()
+         }
+--- a/klipper/declarative/qml/BarcodePage.qml
++++ b/klipper/declarative/qml/BarcodePage.qml
+@@ -26,6 +26,8 @@
+     required property string barcodeType
+     required property string barcodeForegroundColor
+     required property string barcodeBackgroundColor
++    required property string barcodeSize
++    required property string barcodeMargin
+ 
+     // Prison reports two sizes: minimumWidth/Height (the unscaled module
+     // matrix; toImage() refuses anything smaller) and implicitWidth/Height
+@@ -72,11 +74,40 @@
+         return items;
+     }
+ 
++    // Layout presets are shown in their own header menu so the type/colour
++    // menu stays within the 444 px popup height. Large keeps the original
++    // full-page preview; Medium/Small cap the preview height and let Prison's
++    // integer scaling shrink both dimensions of square matrix codes.
++    readonly property var barcodeSizePresets: [
++        {text: i18nd("klipper", "Large"), code: "large", maxHeight: 360},
++        {text: i18nd("klipper", "Medium"), code: "medium", maxHeight: 240},
++        {text: i18nd("klipper", "Small"), code: "small", maxHeight: 160}
++    ]
++
++    readonly property var barcodeMarginPresets: [
++        {text: i18nd("klipper", "None"), code: "none", pixels: 0},
++        {text: i18nd("klipper", "Compact"), code: "compact", pixels: 12},
++        {text: i18nd("klipper", "Wide"), code: "wide", pixels: 32}
++    ]
++
++    readonly property var barcodeLayoutMenuModel: {
++        const items = [{kind: "section", text: i18nd("klipper", "Barcode size")}];
++        barcodeSizePresets.forEach(size => items.push({kind: "size", text: size.text, code: size.code}));
++        items.push({kind: "section", text: i18nd("klipper", "Barcode margin")});
++        barcodeMarginPresets.forEach(margin => items.push({kind: "margin", text: margin.text, code: margin.code}));
++        return items;
++    }
++
+     function normalizedHexColor(value, fallback) {
+         const text = String(value ?? "").trim();
+         return /^#[0-9A-Fa-f]{6}$/.test(text) ? text.toLowerCase() : fallback;
+     }
+ 
++    function normalizedLayoutCode(value, presets, fallback) {
++        const code = String(value ?? "").trim().toLowerCase();
++        return presets.some(item => item.code === code) ? code : fallback;
++    }
++
+     readonly property string normalizedForegroundColor: normalizedHexColor(barcodeView.barcodeForegroundColor, "#000000")
+     readonly property string normalizedBackgroundColor: normalizedHexColor(barcodeView.barcodeBackgroundColor, "#ffffff")
+     readonly property string activeColorPreset: {
+@@ -84,6 +115,24 @@
+             && item.background.toLowerCase() === barcodeView.normalizedBackgroundColor);
+         return preset ? preset.code : "custom";
+     }
++    readonly property string activeSizePreset: normalizedLayoutCode(barcodeView.barcodeSize, barcodeView.barcodeSizePresets, "large")
++    readonly property string activeMarginPreset: normalizedLayoutCode(barcodeView.barcodeMargin, barcodeView.barcodeMarginPresets, "none")
++    readonly property int activeSizeMaxHeight: {
++        const preset = barcodeView.barcodeSizePresets.find(item => item.code === barcodeView.activeSizePreset);
++        return preset ? preset.maxHeight : 360;
++    }
++    readonly property int requestedMarginPixels: {
++        const preset = barcodeView.barcodeMarginPresets.find(item => item.code === barcodeView.activeMarginPreset);
++        return preset ? preset.pixels : 0;
++    }
++
++    // Never let a margin preset push an already fitting barcode out of its
++    // preview: long 1D codes such as Code 128 fill nearly the whole popup
++    // width, so clamp the inset to the free space around their minimum size.
++    readonly property real horizontalMargin: Math.min(barcodeView.requestedMarginPixels,
++        Math.max(0, (barcodeView.width - barcodeItem.minimumWidth) / 2))
++    readonly property real verticalMargin: Math.min(barcodeView.requestedMarginPixels,
++        Math.max(0, (barcodeView.height - Kirigami.Units.smallSpacing - barcodeItem.minimumHeight) / 2))
+ 
+     function applyBarcodeColors(foreground, background) {
+         barcodeView.barcodeForegroundColor = foreground;
+@@ -92,6 +141,13 @@
+         Plasmoid.configuration.barcodeBackgroundColor = background;
+     }
+ 
++    function applyBarcodeLayout(size, margin) {
++        barcodeView.barcodeSize = size;
++        barcodeView.barcodeMargin = margin;
++        Plasmoid.configuration.barcodeSize = size;
++        Plasmoid.configuration.barcodeMargin = margin;
++    }
++
+     function pathFromUrl(url) {
+         let path = url.toString().replace(/^file:\/\//, "");
+         try {
+@@ -195,6 +251,11 @@
+                 onClosed: barcodeView.forceActiveFocus()
+             }
+ 
++            PlasmaComponents3.Menu {
++                id: layoutMenu
++                onClosed: barcodeView.forceActiveFocus()
++            }
++
+             Instantiator {
+                 id: menuItemInstantiator
+                 active: barcodeView.expanded && menu.opened
+@@ -223,6 +284,48 @@
+                 onObjectAdded: (index, object) => menu.insertItem(index, object as PlasmaComponents3.MenuItem)
+             }
+ 
++            Instantiator {
++                id: layoutMenuItemInstantiator
++                active: barcodeView.expanded && layoutMenu.opened
++                asynchronous: false
++                delegate: PlasmaComponents3.MenuItem {
++                    required property var modelData
++                    text: modelData.text
++                    enabled: modelData.kind !== "section"
++                    checkable: modelData.kind !== "section"
++                    autoExclusive: false
++                    checked: modelData.kind === "size"
++                        ? barcodeView.activeSizePreset === modelData.code
++                        : (modelData.kind === "margin" && barcodeView.activeMarginPreset === modelData.code)
++
++                    onClicked: {
++                        if (modelData.kind === "size") {
++                            barcodeView.applyBarcodeLayout(modelData.code, barcodeView.activeMarginPreset);
++                        } else if (modelData.kind === "margin") {
++                            barcodeView.applyBarcodeLayout(barcodeView.activeSizePreset, modelData.code);
++                        }
++                    }
++                }
++                model: barcodeView.barcodeLayoutMenuModel
++
++                onObjectAdded: (index, object) => layoutMenu.insertItem(index, object as PlasmaComponents3.MenuItem)
++            }
++
++            PlasmaComponents3.ToolButton {
++                id: layoutButton
++                checkable: true
++                checked: layoutMenu.opened
++                icon.name: "transform-scale"
++                display: PlasmaComponents3.AbstractButton.IconOnly
++                text: i18nd("klipper", "Change barcode size and margin")
++
++                onClicked: layoutMenu.opened ? layoutMenu.close() : layoutMenu.popup()
++
++                PlasmaComponents3.ToolTip {
++                    text: layoutButton.text
++                }
++            }
++
+             PlasmaComponents3.ToolButton {
+                 id: saveButton
+                 enabled: barcodeView.valid && barcodeView.fit && !barcodeView.saveInProgress
+@@ -255,40 +358,51 @@
+         }
+     }
+ 
+-    Prison.Barcode {
+-        id: barcodeItem
++    Item {
++        id: layoutBox
+         anchors.fill: parent
+-        anchors.topMargin: Kirigami.Units.smallSpacing
+-        barcodeType: barcodeView.barcodeMap.find(data => data.code === barcodeView.barcodeType)?.type ?? barcodeView.barcodeMap[0].type
+-        foregroundColor: barcodeView.normalizedForegroundColor
+-        backgroundColor: barcodeView.normalizedBackgroundColor
+-        // Cannot set visible to false as we need it to re-render when changing its size
+-        opacity: barcodeView.valid && barcodeView.fit ? 1 : 0
+-
+-        Accessible.name: barcodeView.barcodeMap.find(data => data.type === barcodeItem.barcodeType)?.text ?? barcodeView.barcodeMap[0].text
+-        Accessible.role: Accessible.Graphic
+-        Drag.dragType: Drag.Automatic
+-        Drag.supportedActions: Qt.CopyAction
+-
+-        HoverHandler {
+-            enabled: barcodeView.valid && barcodeView.fit
+-            cursorShape: Qt.OpenHandCursor
+-        }
++        anchors.topMargin: Kirigami.Units.smallSpacing + barcodeView.verticalMargin
++        anchors.bottomMargin: barcodeView.verticalMargin
++        anchors.leftMargin: barcodeView.horizontalMargin
++        anchors.rightMargin: barcodeView.horizontalMargin
++
++        Prison.Barcode {
++            id: barcodeItem
++            anchors.horizontalCenter: parent.horizontalCenter
++            anchors.verticalCenter: parent.verticalCenter
++            width: parent.width
++            height: Math.min(parent.height, barcodeView.activeSizeMaxHeight)
++            barcodeType: barcodeView.barcodeMap.find(data => data.code === barcodeView.barcodeType)?.type ?? barcodeView.barcodeMap[0].type
++            foregroundColor: barcodeView.normalizedForegroundColor
++            backgroundColor: barcodeView.normalizedBackgroundColor
++            // Cannot set visible to false as we need it to re-render when changing its size
++            opacity: barcodeView.valid && barcodeView.fit ? 1 : 0
++
++            Accessible.name: barcodeView.barcodeMap.find(data => data.type === barcodeItem.barcodeType)?.text ?? barcodeView.barcodeMap[0].text
++            Accessible.role: Accessible.Graphic
++            Drag.dragType: Drag.Automatic
++            Drag.supportedActions: Qt.CopyAction
++
++            HoverHandler {
++                enabled: barcodeView.valid && barcodeView.fit
++                cursorShape: Qt.OpenHandCursor
++            }
+ 
+-        DragHandler {
+-            id: dragHandler
+-            enabled: barcodeView.valid && barcodeView.fit
+-
+-            onActiveChanged: {
+-                if (active) {
+-                    barcodeItem.grabToImage((result) => {
+-                        barcodeItem.Drag.mimeData = {
+-                            "image/png": result.image,
+-                        };
+-                        barcodeItem.Drag.active = dragHandler.active;
+-                    });
+-                } else {
+-                    barcodeItem.Drag.active = false;
++            DragHandler {
++                id: dragHandler
++                enabled: barcodeView.valid && barcodeView.fit
++
++                onActiveChanged: {
++                    if (active) {
++                        barcodeItem.grabToImage((result) => {
++                            barcodeItem.Drag.mimeData = {
++                                "image/png": result.image,
++                            };
++                            barcodeItem.Drag.active = dragHandler.active;
++                        });
++                    } else {
++                        barcodeItem.Drag.active = false;
++                    }
+                 }
+             }
+         }

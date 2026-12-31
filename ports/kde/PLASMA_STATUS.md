@@ -1635,3 +1635,50 @@ Plasma 桌面本体（面板 + 桌面容器 + 启动器）本轮**尚未出图**
   - 整场保存断言覆盖 QRCode 配色 Inverted/Purple 与既有全部 8 种类型（经典配色）；其余 7 种类型未逐个在非经典配色下重复保存；`PicturesLocation` 为空、保存前清空旧 toast 中间帧、`saveInProgress` 禁用中间帧、异步抓图回调期间关闭页面仍未自动化；提示文案仍为 `i18nd("klipper", ...)` 英文回退未生成 `.mo`。
   - 长期缺口继续保留：Wayland 路径、KWin 窗口管理接入、原生 systemtray 其余 plasmoid 兼容、kglobalaccel pure-modifier、Konsole 其余目标整场构建验证、KRunner 其余未接入 runner（`appstream` 仅 Qt5 版、`baloo` 缺 KF6Baloo、`kill` 明确不构建）、Clipboard 其余既有边界（SQLite aux INSERT/磁盘满/KIO 失败回滚、Do not ask again Cancel/重启持久化、No matches Clear History 整场自动化、高级搜索边界、BarcodePage 边距/宽高配置/自定义颜色 UI/拖拽出图/超长占位、图片 delegate 等）；未修改任何定时任务，未触碰 `ports/kde/apps/`、`ports/kde/docs/icons-*`、`ports/kde/tools/rebuild-runtime-data.sh`、`docs/logs/`、`docs/verification.txt` 与顶层 `desktop` 既有未提交内容；XinM_AI 群聊保持暂停未发送消息。
 - 交付物：本轮提交并推送 GitHub `main`（114514gph/XinM_OS）；ZIP `docs/XinM-Barcode-Color-Presets-v1.zip` 包含 `docs/verification.txt`、`docs/logs/`（242 个日志/审计快照）、`docs/screenshots/`（215 张）、`ports/kde/` 已提交源码/补丁/脚本/文档。
+
+## 2026-12-31 进展（第四十七轮）：BarcodePage 条码边距/宽高预设与整场验证
+
+- 起点：5 仓 open issues 开始时为 0（提交前复查再次确认）；HEAD=`326dd759`（r46）。工程根 `/home/user/Doubao/chats/38457169743916546`，KDE 根 `XinM_OS/ports/kde`。
+- 缺口与方案：r46 明确残留 `BarcodePage 边距/宽高配置` 未完成。本轮新增独立布局菜单，避免把 12 行类型/配色菜单撑破 444 px popup：页头在 Return 与保存按钮之间新增 `layoutButton`（icon `transform-scale`），打开 8 行 `layoutMenu`（禁用小节 `Barcode size` → Large/Medium/Small；禁用小节 `Barcode margin` → None/Compact/Wide）；新增配置键 `barcodeSize`（默认 `large`）与 `barcodeMargin`（默认 `none`），全链路从主 applet config 透传 ClipboardMenu/KlipperPopup/BarcodePage。
+- 本轮改动：
+  1) `third_party/plasma-workspace/applets/clipboard/contents/config/main.xml`（26 行）：新增 String 配置 `barcodeSize` 默认 `large`、`barcodeMargin` 默认 `none`。
+  2) `third_party/plasma-workspace/applets/clipboard/contents/ui/main.qml`（178 行）：传入 `Plasmoid.configuration.barcodeSize || "large"` 与 `barcodeMargin || "none"`。
+  3) `third_party/plasma-workspace/klipper/declarative/qml/ClipboardMenu.qml`（379 行）：新增 required `barcodeSize`/`barcodeMargin` 并以 `Qt.binding` 传给 BarcodePage；`KlipperPopup.qml`（65 行）补默认值。
+  4) `third_party/plasma-workspace/klipper/declarative/qml/BarcodePage.qml`（342 → 456 行）：
+     - 新增 `barcodeSizePresets`（Large 360 默认 / Medium 240 / Small 160）、`barcodeMarginPresets`（None 0 默认 / Compact 12 / Wide 32）、`barcodeLayoutMenuModel`（8 行）；`normalizedLayoutCode(value,presets,fallback)` trim+lowercase 校验并回退 large/none；`activeSizePreset`/`activeMarginPreset`/`activeSizeMaxHeight`/`requestedMarginPixels`；`applyBarcodeLayout(size,margin)` 同步本地属性与 `Plasmoid.configuration`；
+     - 页头新增 `layoutMenu` 与 `layoutButton`（位于 saveButton 之前，图标顺序 布局/保存/配置）；布局菜单使用单一 `asynchronous: false` Instantiator；size/margin 小节禁用；
+     - `Prison.Barcode` 包入 `layoutBox`（`anchors.fill: parent`，topMargin `Kirigami.Units.smallSpacing + verticalMargin`，bottom/left/rightMargin 对应 margin）；`barcodeItem` 宽填满 layoutBox、高为 `Math.min(parent.height, activeSizeMaxHeight)`；按 `minimumWidth/Height` 对 `horizontalMargin`/`verticalMargin` 做可用空间 clamp，防止长 1D 码被 margin 推到 placeholder；Large+None 下 layoutBox 432x356（topMargin 4），与旧几何/像素一致。
+  5) 生成 `patches/plasma-workspace-xinm-barcode-layout-presets.patch`（5 文件、12 hunk、293 行），当前源码反向 `patch -R -p1 --dry-run` 与 r46 原版正向 `--dry-run` 均通过。
+  6) `scripts/tray-settings-dialog-test.sh`（8124 → 8361 行，+223，`bash -n` 通过）：
+     - 新增 16 个截图路径（`MENU_LAYOUT`、`LAYOUT_MEDIUM/SMALL/COMPACT/WIDE`、`SAVE_MEDIUM/SMALL/WIDE` 各 SHOT+CROP）与 2 个临时恢复/持久化截图路径；头注释补充第 39 条 r47 布局说明；
+     - `barcode_save_probe` 增加可选 args 13..16 覆盖 PNG 宽高允许范围（默认 300x250 下限），用于 Medium 432x240、Small 432x160、Wide 368x292 导出；
+     - 坐标新增 layoutButton `359/444,52/444`、菜单 x `350/444`、行 y `104/130/156/208/234/260 of 444`；
+     - 流程：打开布局菜单截图 → 选 Medium（白块 222x222，配置 `barcodeSize=medium`，保存 PNG 432x240）→ Small（148x148，配置 small，保存 PNG 432x160）→ Large+Compact（296x296，配置 compact）→ Large+Wide（259x259，配置 wide，保存 PNG 368x292）→ Escape 重开验证 Wide 持久化 → 恢复 Large+None 基线 diff≤500 与配置清理；新增 16 条布局断言。
+  7) `README.md`（1083 → 1110 行，+27）：补充布局菜单/预设/配置键/layoutBox/clamp/Large+None 基线、保存尺寸、整场断言与补丁说明。
+- 环境与构建：
+  - 宿主 `/usr` 重置；备份 `/etc/apt/sources.list` 后切腾讯云镜像，`apt-get update` 与依赖安装 rc=0（日志 `docs/logs/xinm-r47-apt.log`，含 `apt_rc=0`）；`bash scripts/check-session-deps.sh` 输出 `session-deps=ok`（备注：脚本未检查 `libxcb-cursor0`，prefix 自带 `libxcb-cursor.so.0`；独立 Xvfb 探针需把 prefix lib 放进 `LD_LIBRARY_PATH` 并设置 `QT_PLUGIN_PATH`/`QML2_IMPORT_PATH`/`XDG_DATA_DIRS`，否则黑窗或 xcb 缺库 abort）。
+  - `JOBS=$(nproc) bash scripts/build-clipboard-applet.sh` rc=0（日志 `docs/logs/xinm-r47-clipboard-build.log`）；安装后 `cmp` 确认 5 个文件与源码一致。
+- 隔离探针（日志 `docs/logs/xinm-r47-layout-probe.log`）：
+  - Qt 6.8.3 offscreen 逻辑探针：default large/none margins 0/0 box 432x356 fit true layoutModel 8；medium box 432x240；small box 432x160；large/compact margins 12/12 box 408x332；large/wide margins 32/32 box 368x292；非法 `bogus`/`huge` 回退 large/none；`" LARGE "`/`" Compact "` 归一化成功；8 种码型 × 5 组预设 fit 全 true（QR 333/222/148/296/259；DataMatrix 338/234/156/312/286；Aztec 342/228/152/323/285；Code39/93/128 全 fit；PDF417 372x108、wide 248x72；EAN13 fit；Code39 wide 水平 margin clamp 31）。
+  - Xvfb :149 独立点击探针：布局菜单 8 行（2 禁用小节 + 6 项）；点击 Medium 白块 222x222、Large+Wide 259x259、恢复 Large+None 与基线 diff=0。
+- 整场实拍验证（r47a：`XDG_RUNTIME_DIR=/tmp/xinm-r47-runtime SHOT_DIR=.../XinM_OS/docs/screenshots XINM_KONSOLE_TEST=0 timeout 2400 bash scripts/run-xinm-plasma-xvfb.sh > /tmp/run-r47a.log 2>&1`，Xvfb :107 1920x1080x24 软件渲染，归档 `docs/logs/run-r47a.log`）：
+  - `docs/logs/run-r47a.log` 第 64 行 `run_wrapper_rc=0`；`docs/logs/xinm-xembed.txt` 共 475 行、127 条 `entries_` 断言、无 `status=failed` / `fail=` 失败、第 430 行 `status=settings-dialog-ok`。
+  - `docs/logs/xinm-krunner.txt`：`krunner-validation=ok`；`docs/logs/xinm-system-shortcuts.txt`：`meta_launcher_surface=yes pixels=254919 meta_close_pixels=0`、`show_desktop_status=client-message-seen`；`docs/logs/xinm-qml-audit.txt`：`typeerror=0 referenceerror=0 syntaxerror=0 bindingloop=0 propertyredefined=0 desktoploaderror=0`。
+  - run 日志与 `docs/logs/xinm-plasmashell.log` 中 `Could not find any platform plugin` 均为 0 次；plasmashell 日志无 `BarcodePage`/`barcodeSize`/`barcodeMargin`/`applyBarcodeLayout`/`barcodeForeground`/`barcodeBackground`/`TypeError`/`ReferenceError`/`SyntaxError` 报错。
+  - 本轮整场布局指标（`docs/logs/xinm-xembed.txt`）：
+    - `entries_shortcut_clipboard_barcode_layout_menu_pixels=22672 medium_captured=yes medium_bright=33444 medium_dark=15840 medium_size=222x222 medium_pixels=87003 medium_cfg=yes`
+    - `entries_shortcut_clipboard_barcode_save_layout-medium=captured=yes named=yes png=yes size=432x240 colors=3 ink=15840 toast_pixels=2296 restored_pixels=0 cleaned=yes`
+    - `entries_shortcut_clipboard_barcode_layout_small_captured=yes small_bright=14864 small_dark=7040 small_size=148x148 small_pixels=38698 small_cfg=yes`
+    - `entries_shortcut_clipboard_barcode_save_layout-small=captured=yes named=yes png=yes size=432x160 colors=3 ink=7040 toast_pixels=2299 restored_pixels=0 cleaned=yes`
+    - `entries_shortcut_clipboard_barcode_layout_compact_captured=yes compact_bright=59456 compact_dark=28160 compact_size=296x296 compact_pixels=58135 compact_cfg=yes`
+    - `entries_shortcut_clipboard_barcode_layout_wide_captured=yes wide_bright=45521 wide_dark=21560 wide_size=259x259 wide_pixels=48121 wide_cfg=yes`
+    - `entries_shortcut_clipboard_barcode_save_layout-wide=captured=yes named=yes png=yes size=368x292 colors=3 ink=21560 toast_pixels=2305 restored_pixels=0 cleaned=yes`
+    - `entries_shortcut_clipboard_barcode_layout_wide_persisted_pixels=0 layout_restored_pixels=0 layout_restored_cfg=yes`
+  - 目检新增裁剪截图：`plasma-tray-clipboard-barcode-menu-layout-crop.png` 为 8 行菜单（Large/None 勾选，2 禁用小节）；`...-layout-{medium,small,compact,wide}-crop.png` 白块分别 222x222 / 148x148 / 296x296 / 259x259，header 布局/保存/配置三图标清晰；`...-save-{medium,small,wide}-crop.png` 底部紫色圆角 toast 分别显示 Pictures 路径及 `...190510-993.png` / `...190519-960.png` / `...190534-646.png`。测试后 `~/Pictures` 权限 755，`$HOME` 与 `~/Pictures` 无 `XinM-barcode-*.png` 遗留。
+- 截图与日志归档：整场生成 202 张 `xinm-plasma-*`，全部映射覆盖为 `plasma-*`，`xinm-plasma-*` 清零；`docs/screenshots/` 共 231 文件（226 张 `plasma-*` + 5 张既有非 plasma 截图），新增 16 张 r47 布局/保存截图。`docs/logs/` 共 252 文件（230 个 `xinm-*` + 22 个 `run-*.log`），新增 `xinm-r47-apt.log`、`xinm-r47-clipboard-build.log`、`xinm-r47-layout-probe.log`、`xinm-r47-layout-xvfb-probe.log`、`run-r47a.log`。
+- 边界与仍未完成：
+  - 仅提供内置 3 档 size / 3 档 margin，未提供任意 px/高度输入 UI；`barcodeSize`/`barcodeMargin` 非法值回退只在 offscreen 探针验证；布局菜单坐标（104/130/156/208/234/260 of 444）依赖当前 8 行菜单；KConfig 会省略等于默认值（large/none）的键，整场断言按此语义检查。
+  - 长 1D 码 Wide 下 margin clamp 仅 offscreen 探针覆盖全部 8 码型；整场只在 QRCode 上验证 Medium/Small/Compact/Wide 与保存 PNG（432x240 / 432x160 / 368x292）；其余 7 种码型未逐个在布局预设下重复保存，也未逐个在非经典配色下保存。
+  - `PicturesLocation` 为空、保存前清空旧 toast 中间帧、`saveInProgress` 禁用中间帧、异步抓图回调期间关闭页面仍未自动化；提示文案仍为 `i18nd("klipper", ...)` 英文回退未生成 `.mo`。
+  - 长期缺口继续保留：Wayland 路径、KWin 窗口管理接入、原生 systemtray 其余 plasmoid 兼容、kglobalaccel pure-modifier、Konsole 其余目标整场构建验证、KRunner 其余未接入 runner（`appstream` 仅 Qt5 版、`baloo` 缺 KF6Baloo、`kill` 明确不构建）、Clipboard 其余既有边界（SQLite aux INSERT/磁盘满/KIO 失败回滚、Do not ask again Cancel/重启持久化、No matches Clear History 整场自动化、高级搜索边界、BarcodePage 自定义颜色/自定义布局 UI/拖拽出图/超长占位、图片 delegate 等）；未修改任何定时任务，未触碰 `ports/kde/apps/`、`ports/kde/docs/icons-*`、`ports/kde/tools/rebuild-runtime-data.sh`、顶层 `desktop` 既有未提交内容；XinM_AI 群聊保持暂停未发送消息。
+- 交付物：本轮提交并推送 GitHub `main`（114514gph/XinM_OS）；ZIP `docs/XinM-Barcode-Layout-Presets-v1.zip` 包含 `docs/verification.txt`、`docs/logs/`（252 个日志/审计快照）、`docs/screenshots/`（231 张）、`ports/kde/` 已提交源码/补丁/脚本/文档。

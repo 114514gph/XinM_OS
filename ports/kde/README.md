@@ -335,6 +335,33 @@ Host bring-up, all under `host-build/` and **not** committed:
   pixel-identically to the QR baseline before the Data Matrix flow continues.
   `patches/plasma-workspace-xinm-barcode-color-presets.patch` records the
   BarcodePage/ClipboardMenu/main/config edits.
+  `BarcodePage` now has a dedicated header layout button (`transform-scale`,
+  between the Return button and the save button) opening a second menu for
+  barcode size and margin so the 12-row type/colour menu stays inside the
+  444 px popup. The layout menu has two disabled section headings and six
+  checkable presets: size `Large` (default, `maxHeight 360`), `Medium`
+  (`240`) and `Small` (`160`); margin `None` (default, `0` px), `Compact`
+  (`12` px) and `Wide` (`32` px). Applet config gains `barcodeSize` (default
+  `large`) and `barcodeMargin` (default `none`), passed from `main.qml`
+  through `ClipboardMenu.qml` with defaults also set in `KlipperPopup.qml`.
+  The `Prison.Barcode` item now sits inside a `layoutBox` anchored with
+  `smallSpacing + verticalMargin` on top and the selected margin on the
+  other three sides; its width fills the box and its height is capped by the
+  active size preset, so `Large` + `None` keeps the exact original
+  432x356 page geometry and bitmap pixels. Margins are clamped to the free
+  space around the barcode's minimum size so long 1D codes (Code 128, Code 39)
+  are not pushed into the "not enough space" placeholder when Wide is picked.
+  Unknown/mixed-case config values are trimmed, lower-cased and validated,
+  falling back to `large`/`none`; both menus use synchronous single-model
+  Instantiators. `scripts/build-clipboard-applet.sh` continues to install and
+  `cmp`-check all five edited files including `contents/config/main.xml`.
+  The end-to-end test opens the layout menu, picks Medium and Small (pixel
+  bounding boxes shrink to 222 and 148 px), returns to Large and picks
+  Compact and Wide (296 and 259 px), saves PNGs in Medium, Small and Wide
+  (432x240, 432x160, 368x292), verifies the new config keys, proves Wide
+  survives leaving/reopening `BarcodePage`, and restores Large + None
+  pixel-identically to the QR baseline. `patches/plasma-workspace-xinm-barcode-layout-presets.patch`
+  records the BarcodePage/ClipboardMenu/KlipperPopup/main/config edits.
   Cancelling Clear History now preserves a live search filter:
   `ClipboardMenu.qml`'s header button ran `filter.clear()` unconditionally
   after the blocking `KMessageBox`, so Cancel wiped the typed search even
