@@ -1,0 +1,175 @@
+--- a/klipper/declarative/qml/BarcodePage.qml
++++ b/klipper/declarative/qml/BarcodePage.qml
+@@ -24,6 +24,8 @@
+     required property bool expanded
+     required property T.StackView stack
+     required property string barcodeType
++    required property string barcodeForegroundColor
++    required property string barcodeBackgroundColor
+ 
+     // Prison reports two sizes: minimumWidth/Height (the unscaled module
+     // matrix; toImage() refuses anything smaller) and implicitWidth/Height
+@@ -51,6 +53,45 @@
+         {text: i18nd("klipper", "EAN-13"), type: Prison.Barcode.EAN13, code: "EAN13"}
+     ]
+ 
++    // Curated foreground/background presets shown after the type list. Any
++    // other valid #RRGGBB pair stored in the applet config still works; the
++    // menu simply marks no preset as active in that case.
++    readonly property var barcodeColorPresets: [
++        {text: i18nd("klipper", "Classic (black on white)"), code: "classic", foreground: "#000000", background: "#FFFFFF"},
++        {text: i18nd("klipper", "Inverted (white on black)"), code: "inverted", foreground: "#FFFFFF", background: "#000000"},
++        {text: i18nd("klipper", "XinM purple on white"), code: "purple", foreground: "#4C1D95", background: "#FFFFFF"}
++    ]
++
++    // One model for the whole menu keeps item creation synchronous and
++    // ordered: 8 barcode types, a disabled "Barcode colors" section header,
++    // then the 3 colour presets.
++    readonly property var barcodeMenuModel: {
++        const items = barcodeMap.map(entry => ({kind: "type", text: entry.text, type: entry.type, code: entry.code}));
++        items.push({kind: "section", text: i18nd("klipper", "Barcode colors")});
++        barcodeColorPresets.forEach(preset => items.push({kind: "color", text: preset.text, code: preset.code, foreground: preset.foreground, background: preset.background}));
++        return items;
++    }
++
++    function normalizedHexColor(value, fallback) {
++        const text = String(value ?? "").trim();
++        return /^#[0-9A-Fa-f]{6}$/.test(text) ? text.toLowerCase() : fallback;
++    }
++
++    readonly property string normalizedForegroundColor: normalizedHexColor(barcodeView.barcodeForegroundColor, "#000000")
++    readonly property string normalizedBackgroundColor: normalizedHexColor(barcodeView.barcodeBackgroundColor, "#ffffff")
++    readonly property string activeColorPreset: {
++        const preset = barcodeView.barcodeColorPresets.find(item => item.foreground.toLowerCase() === barcodeView.normalizedForegroundColor
++            && item.background.toLowerCase() === barcodeView.normalizedBackgroundColor);
++        return preset ? preset.code : "custom";
++    }
++
++    function applyBarcodeColors(foreground, background) {
++        barcodeView.barcodeForegroundColor = foreground;
++        barcodeView.barcodeBackgroundColor = background;
++        Plasmoid.configuration.barcodeForegroundColor = foreground;
++        Plasmoid.configuration.barcodeBackgroundColor = background;
++    }
++
+     function pathFromUrl(url) {
+         let path = url.toString().replace(/^file:\/\//, "");
+         try {
+@@ -146,6 +187,7 @@
+ 
+             PlasmaComponents3.Menu {
+                 id: menu
++
+                 // Returning from the type menu (by selecting an entry or
+                 // closing it with Escape) leaves the menu popup without an
+                 // active item in this window, so Escape would no longer reach
+@@ -156,20 +198,27 @@
+             Instantiator {
+                 id: menuItemInstantiator
+                 active: barcodeView.expanded && menu.opened
+-                asynchronous: true
++                asynchronous: false
+                 delegate: PlasmaComponents3.MenuItem {
+                     required property var modelData
+                     text: modelData.text
+-                    checkable: true
+-                    autoExclusive: true
+-                    checked: barcodeItem.barcodeType === modelData.type
++                    enabled: modelData.kind !== "section"
++                    checkable: modelData.kind !== "section"
++                    autoExclusive: modelData.kind === "type"
++                    checked: modelData.kind === "type"
++                        ? barcodeItem.barcodeType === modelData.type
++                        : (modelData.kind === "color" && barcodeView.activeColorPreset === modelData.code)
+ 
+                     onClicked: {
+-                        barcodeView.barcodeType = modelData.code;
+-                        Plasmoid.configuration.barcodeType = modelData.code;
++                        if (modelData.kind === "type") {
++                            barcodeView.barcodeType = modelData.code;
++                            Plasmoid.configuration.barcodeType = modelData.code;
++                        } else if (modelData.kind === "color") {
++                            barcodeView.applyBarcodeColors(modelData.foreground, modelData.background);
++                        }
+                     }
+                 }
+-                model: barcodeView.barcodeMap
++                model: barcodeView.barcodeMenuModel
+ 
+                 onObjectAdded: (index, object) => menu.insertItem(index, object as PlasmaComponents3.MenuItem)
+             }
+@@ -195,7 +244,7 @@
+                 icon.name: "configure"
+ 
+                 display: PlasmaComponents3.AbstractButton.IconOnly
+-                text: i18nd("klipper", "Change the barcode type")
++                text: i18nd("klipper", "Change barcode type and colors")
+ 
+                 onClicked: menu.opened ? menu.close() : menu.popup()
+ 
+@@ -211,6 +260,8 @@
+         anchors.fill: parent
+         anchors.topMargin: Kirigami.Units.smallSpacing
+         barcodeType: barcodeView.barcodeMap.find(data => data.code === barcodeView.barcodeType)?.type ?? barcodeView.barcodeMap[0].type
++        foregroundColor: barcodeView.normalizedForegroundColor
++        backgroundColor: barcodeView.normalizedBackgroundColor
+         // Cannot set visible to false as we need it to re-render when changing its size
+         opacity: barcodeView.valid && barcodeView.fit ? 1 : 0
+ 
+--- a/klipper/declarative/qml/ClipboardMenu.qml
++++ b/klipper/declarative/qml/ClipboardMenu.qml
+@@ -36,6 +36,8 @@
+     required property Private.HistoryModel model
+     required property bool showsClearHistoryButton
+     required property string barcodeType
++    required property string barcodeForegroundColor
++    required property string barcodeBackgroundColor
+ 
+     readonly property int pageUpPageDownSkipCount: menuListView.visibleArea.heightRatio * menuListView.count
+     readonly property bool editing: T.StackView.view.currentItem instanceof EditPage
+@@ -92,6 +94,8 @@
+             stack: clipboardMenu.T.StackView.view,
+             text: text,
+             barcodeType: Qt.binding(() => clipboardMenu.barcodeType),
++            barcodeForegroundColor: Qt.binding(() => clipboardMenu.barcodeForegroundColor),
++            barcodeBackgroundColor: Qt.binding(() => clipboardMenu.barcodeBackgroundColor),
+         });
+     }
+     onTriggerAction: uuid => model.invokeAction(uuid)
+--- a/klipper/declarative/qml/KlipperPopup.qml
++++ b/klipper/declarative/qml/KlipperPopup.qml
+@@ -54,6 +54,8 @@
+             model: historyModel
+             showsClearHistoryButton: true
+             barcodeType: "QRCode"
++            barcodeForegroundColor: "#000000"
++            barcodeBackgroundColor: "#FFFFFF"
+ 
+             onItemSelected: dialogItem.requestHidePopup()
+         }
+--- a/applets/clipboard/contents/ui/main.qml
++++ b/applets/clipboard/contents/ui/main.qml
+@@ -164,6 +164,8 @@
+                 model: historyModel
+                 showsClearHistoryButton: !(Plasmoid.containmentDisplayHints & PlasmaCore.Types.ContainmentDrawsPlasmoidHeading) && clearAction.visible
+                 barcodeType: Plasmoid.configuration.barcodeType
++                barcodeForegroundColor: Plasmoid.configuration.barcodeForegroundColor || "#000000"
++                barcodeBackgroundColor: Plasmoid.configuration.barcodeBackgroundColor || "#FFFFFF"
+ 
+                 onItemSelected: if (main.hideOnWindowDeactivate) {
+                     main.expanded = false;
+--- a/applets/clipboard/contents/config/main.xml
++++ b/applets/clipboard/contents/config/main.xml
+@@ -9,6 +9,12 @@
+     <entry name="barcodeType" type="String">
+       <default>QRCode</default><!-- Prison::BarcodeType::QRCode -->
+     </entry>
++    <entry name="barcodeForegroundColor" type="String">
++      <default>#000000</default>
++    </entry>
++    <entry name="barcodeBackgroundColor" type="String">
++      <default>#FFFFFF</default>
++    </entry>
+   </group>
+ 
+ </kcfg>

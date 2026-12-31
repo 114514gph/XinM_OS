@@ -310,6 +310,31 @@ Host bring-up, all under `host-build/` and **not** committed:
   Unicode (decoded toast + PNG) and under a read-only Home with no Pictures
   (`Could not save the barcode image`, no file) to cover the both-unwritable
   branch.
+  `BarcodePage`'s barcode menu now also configures the foreground/background
+  colours: after the 8 barcode types a disabled "Barcode colors" section
+  header precedes three checkable presets — Classic (`#000000` on `#FFFFFF`,
+  the default), Inverted (`#FFFFFF` on `#000000`) and XinM purple on white
+  (`#4C1D95` on `#FFFFFF`). The applet config schema gains
+  `barcodeForegroundColor` / `barcodeBackgroundColor` string entries
+  (`contents/config/main.xml`); `main.qml` passes them through
+  `ClipboardMenu.qml` to `BarcodePage.qml`, which validates stored values as
+  `#RRGGBB` (falling back to black/white for absent or malformed strings),
+  binds them to the real `Prison.Barcode` item so the page repaints
+  immediately, and writes both keys when a preset is clicked. Classic,
+  Inverted and XinM purple are marked from the resolved colours, leaving any
+  other valid custom pair unmarked; the whole menu is built from one
+  synchronous Instantiator model so the 8 types, section header and 3 presets
+  stay in deterministic order. `scripts/build-clipboard-applet.sh` now also
+  installs and `cmp`-checks the edited `contents/config/main.xml` so a stale
+  prefix copy cannot drop the defaults. The test captures the expanded menu,
+  checks exact `#000000` / `#FFFFFF` / `#4C1D95` pixel counts on Inverted and
+  Purple pages, asserts config writes of `barcodeForegroundColor` and
+  `barcodeBackgroundColor`, saves PNGs in both palettes and verifies the
+  exported PNG's opaque foreground/background pixel counts, proves Purple
+  survives leaving and reopening `BarcodePage`, and finally restores Classic
+  pixel-identically to the QR baseline before the Data Matrix flow continues.
+  `patches/plasma-workspace-xinm-barcode-color-presets.patch` records the
+  BarcodePage/ClipboardMenu/main/config edits.
   Cancelling Clear History now preserves a live search filter:
   `ClipboardMenu.qml`'s header button ran `filter.clear()` unconditionally
   after the blocking `KMessageBox`, so Cancel wiped the typed search even

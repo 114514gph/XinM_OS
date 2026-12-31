@@ -330,6 +330,19 @@
 #      About author avatar / mail button (pre-fix each region had 0 bright
 #      pixels; post-fix each has >= 25), while about_targets detects the mail
 #      button whether it is drawn as the old dark icon or the new light one.
+#  38. Barcode foreground/background colour presets (r46): BarcodePage's type
+#      menu now continues with a disabled "Barcode colors" section header and
+#      three appearance presets: Classic (black on white), Inverted (white on
+#      black) and XinM purple on white (#4C1D95). Selecting one writes
+#      barcodeForegroundColor and barcodeBackgroundColor to the applet
+#      configuration, repaints the real Prison.Barcode item immediately and
+#      keeps the choice across leaving and reopening BarcodePage as well as in
+#      the exported PNG. The test captures the expanded menu, verifies exact
+#      #000000/#FFFFFF/#4C1D95 pixel counts for inverted and purple pages,
+#      checks config persistence, saves both routed through the header toast
+#      and verifies the PNG's opaque pixels, then restores Classic and proves
+#      the page returns pixel-identical to the original QR baseline before the
+#      existing Data Matrix flow continues.
 #
 # usage: tray-settings-dialog-test.sh SHOT_DIR [SCREENSHOT]
 set -uo pipefail
@@ -398,6 +411,16 @@ CLIPBOARD_BARCODE_SAVE_DM_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-barcode-sav
 CLIPBOARD_BARCODE_SAVE_DM_CROP="$SHOT_DIR/xinm-plasma-tray-clipboard-barcode-save-datamatrix-crop.png"
 CLIPBOARD_BARCODE_SAVE_AZTEC_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-barcode-save-aztec.png"
 CLIPBOARD_BARCODE_SAVE_AZTEC_CROP="$SHOT_DIR/xinm-plasma-tray-clipboard-barcode-save-aztec-crop.png"
+CLIPBOARD_BARCODE_MENU_COLORS_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-barcode-menu-colors.png"
+CLIPBOARD_BARCODE_MENU_COLORS_CROP="$SHOT_DIR/xinm-plasma-tray-clipboard-barcode-menu-colors-crop.png"
+CLIPBOARD_BARCODE_COLORS_INVERTED_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-barcode-colors-inverted.png"
+CLIPBOARD_BARCODE_COLORS_INVERTED_CROP="$SHOT_DIR/xinm-plasma-tray-clipboard-barcode-colors-inverted-crop.png"
+CLIPBOARD_BARCODE_COLORS_PURPLE_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-barcode-colors-purple.png"
+CLIPBOARD_BARCODE_COLORS_PURPLE_CROP="$SHOT_DIR/xinm-plasma-tray-clipboard-barcode-colors-purple-crop.png"
+CLIPBOARD_BARCODE_SAVE_INVERTED_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-barcode-save-inverted.png"
+CLIPBOARD_BARCODE_SAVE_INVERTED_CROP="$SHOT_DIR/xinm-plasma-tray-clipboard-barcode-save-inverted-crop.png"
+CLIPBOARD_BARCODE_SAVE_PURPLE_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-barcode-save-purple.png"
+CLIPBOARD_BARCODE_SAVE_PURPLE_CROP="$SHOT_DIR/xinm-plasma-tray-clipboard-barcode-save-purple-crop.png"
 CLIPBOARD_BARCODE_SAVE_CODE128_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-barcode-save-code128.png"
 CLIPBOARD_BARCODE_SAVE_CODE128_CROP="$SHOT_DIR/xinm-plasma-tray-clipboard-barcode-save-code128-crop.png"
 CLIPBOARD_BARCODE_SAVE_PDF417_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-barcode-save-pdf417.png"
@@ -981,15 +1004,54 @@ print(len(bright), dark, bx1 - bx0 + 1, by1 - by0 + 1)
 PY
 }
 
+# Count exact solid RGB pixels in a cropped BarcodePage screenshot:
+# #000000 barcode background, #FFFFFF quiet zone/modules, #4C1D95 XinM
+# purple foreground. The popup background is #2B1450 and its accent #7C3AED,
+# so neither collides with these three barcode colours.
+clipboard_barcode_color_counts() {
+    python3 - "$1" <<'PY'
+import sys
+from collections import Counter
+from PIL import Image
+
+counts = Counter(Image.open(sys.argv[1]).convert("RGB").getdata())
+print(counts[(0, 0, 0)], counts[(255, 255, 255)], counts[(76, 29, 149)])
+PY
+}
+
+# Count opaque (alpha > 128) pixels equal to two #RRGGBB colours inside a
+# saved barcode PNG. Transparent pixels outside Prison's square output are
+# ignored, so a white-on-black or purple-on-white export cannot pass just by
+# counting transparent RGB values.
+saved_barcode_png_color_counts() {
+    python3 - "$1" "$2" "$3" <<'PY'
+import sys
+from collections import Counter
+from PIL import Image
+
+def rgb(value):
+    value = value.lstrip("#")
+    return tuple(int(value[i:i + 2], 16) for i in (0, 2, 4))
+
+fg, bg = rgb(sys.argv[2]), rgb(sys.argv[3])
+counts = Counter((r, g, b) for r, g, b, a in Image.open(sys.argv[1]).convert("RGBA").getdata() if a > 128)
+print(counts[fg], counts[bg])
+PY
+}
+
 # Click the BarcodePage header save button for one barcode type, capture the
 # toast, verify the exported file name/type/PNG dimensions/ink, remove only
 # that new file, and wait past the 3.2 s toast timer to prove the page pixels
 # return to the given baseline. Appends any failed assertion token to
 # BARCODE_SAVE_PROBLEMS so the final failure summary stays exhaustive.
+# Optional args 11/12 are expected foreground/background #RRGGBB colours; when
+# given, the saved PNG's opaque pixels must contain both colours.
 BARCODE_SAVE_PROBLEMS=""
 barcode_save_probe() {
     local label="$1" expected="$2" px="$3" py="$4" pw="$5" ph="$6" baseline="$7" shot="$8" crop="$9" restored_shot="${10}"
+    local expected_fg="${11:-}" expected_bg="${12:-}"
     local before after name="" file="" meta fmt bw bh colors ink toast_pixels restored_pixels captured=no named=no png=no cleaned=no
+    local fg_pixels=0 bg_pixels=0 palette_fields=""
     local save_x=$(( px + pw * 386 / 444 ))
     local save_y=$(( py + ph * 52 / 444 ))
     before=$(find "$HOME/Pictures" -maxdepth 1 -type f -name 'XinM-barcode-*.png' -printf '%f\n' 2>/dev/null | sort || true)
@@ -1016,6 +1078,10 @@ barcode_save_probe() {
         read -r fmt bw bh colors <<<"$meta" || true
         [ "$fmt" = PNG ] && png=yes
         ink=$(convert "$file" -background white -alpha remove -colorspace Gray -threshold 50% -negate -format '%[fx:mean*w*h]' info: 2>/dev/null | awk '{printf "%d", $1+0}')
+        if [ -n "$expected_fg" ] && [ -n "$expected_bg" ]; then
+            read -r fg_pixels bg_pixels <<<"$(saved_barcode_png_color_counts "$file" "$expected_fg" "$expected_bg")" || true
+            palette_fields=" fg_pixels=${fg_pixels:-0} bg_pixels=${bg_pixels:-0}"
+        fi
         rm -f "$file"
     fi
     if [ -z "$name" ] || [ ! -e "$HOME/Pictures/$name" ]; then
@@ -1024,7 +1090,7 @@ barcode_save_probe() {
     sleep 3.6
     import -window root "$restored_shot" 2>>/tmp/xinm-import.log || true
     restored_pixels=$(diff_region "$baseline" "$restored_shot" "$px" "$py" "$pw" "$ph")
-    echo "entries_shortcut_clipboard_barcode_save_${label}=captured=${captured} named=${named} png=${png} size=${bw:-0}x${bh:-0} colors=${colors:-0} ink=${ink:-0} toast_pixels=${toast_pixels:-0} restored_pixels=${restored_pixels:-999999} cleaned=${cleaned}"
+    echo "entries_shortcut_clipboard_barcode_save_${label}=captured=${captured} named=${named} png=${png} size=${bw:-0}x${bh:-0} colors=${colors:-0} ink=${ink:-0}${palette_fields} toast_pixels=${toast_pixels:-0} restored_pixels=${restored_pixels:-999999} cleaned=${cleaned}"
     if [ "$captured" != yes ]; then
         BARCODE_SAVE_PROBLEMS="${BARCODE_SAVE_PROBLEMS} entries-shortcut-clipboard-barcode-save-${label}-not-captured"
     fi
@@ -1036,6 +1102,11 @@ barcode_save_probe() {
     fi
     if [ "${bw:-0}" -lt 300 ] || [ "${bh:-0}" -lt 250 ] || [ "${colors:-0}" -lt 2 ] || [ "${ink:-0}" -lt 5000 ]; then
         BARCODE_SAVE_PROBLEMS="${BARCODE_SAVE_PROBLEMS} entries-shortcut-clipboard-barcode-save-${label}-empty"
+    fi
+    if [ -n "$expected_fg" ] && [ -n "$expected_bg" ]; then
+        if [ "${fg_pixels:-0}" -lt 5000 ] || [ "${bg_pixels:-0}" -lt 5000 ]; then
+            BARCODE_SAVE_PROBLEMS="${BARCODE_SAVE_PROBLEMS} entries-shortcut-clipboard-barcode-save-${label}-colors-wrong"
+        fi
     fi
     if [ "${toast_pixels:-0}" -lt 500 ]; then
         BARCODE_SAVE_PROBLEMS="${BARCODE_SAVE_PROBLEMS} entries-shortcut-clipboard-barcode-save-${label}-toast-missing"
@@ -2644,6 +2715,9 @@ if wait_new_window "$entries_popup_baseline" 6 200; then
         entries_barcode_menu_x=$(( entries_popup_x + entries_popup_w * 350 / 444 ))
         entries_barcode_menu_qr_y=$(( entries_popup_y + entries_popup_h * 87 / 444 ))
         entries_barcode_menu_dm_y=$(( entries_popup_y + entries_popup_h * 112 / 444 ))
+        entries_barcode_menu_classic_y=$(( entries_popup_y + entries_popup_h * 312 / 444 ))
+        entries_barcode_menu_inverted_y=$(( entries_popup_y + entries_popup_h * 337 / 444 ))
+        entries_barcode_menu_purple_y=$(( entries_popup_y + entries_popup_h * 362 / 444 ))
         entries_edit_save_x=$(( entries_popup_x + entries_popup_w * 327 / 444 ))
         entries_edit_save_y=$(( entries_popup_y + entries_popup_h * 415 / 444 ))
         entries_edit_cancel_x=$(( entries_popup_x + entries_popup_w * 396 / 444 ))
@@ -2668,6 +2742,13 @@ if wait_new_window "$entries_popup_baseline" 6 200; then
         entries_barcode_restore_popup_visible=no
         entries_barcode_aztec_bright=0; entries_barcode_aztec_dark=0; entries_barcode_aztec_bw=0; entries_barcode_aztec_bh=0
         entries_barcode_aztec_pixels=0; entries_barcode_aztec_cfg=no
+        entries_barcode_menu_colors_diff=0
+        entries_barcode_inverted_captured=no; entries_barcode_inverted_black=0; entries_barcode_inverted_white=0; entries_barcode_inverted_purple=0
+        entries_barcode_inverted_pixels=0; entries_barcode_inverted_cfg=no
+        entries_barcode_purple_captured=no; entries_barcode_purple_black=0; entries_barcode_purple_white=0; entries_barcode_purple_purple=0
+        entries_barcode_purple_pixels=0; entries_barcode_purple_cfg=no
+        entries_barcode_purple_persisted_pixels=999999
+        entries_barcode_colors_classic_pixels=999999; entries_barcode_colors_restored_cfg=no
         entries_barcode_code39_bright=0; entries_barcode_code39_dark=0; entries_barcode_code39_bw=0; entries_barcode_code39_bh=0
         entries_barcode_code39_pixels=0; entries_barcode_code39_cfg=no
         entries_barcode_code39_config_clean=no
@@ -3005,6 +3086,104 @@ if wait_new_window "$entries_popup_baseline" 6 200; then
         entries_barcode_save_missing_restored_pixels=$(diff_region "$CLIPBOARD_BARCODE_SHOT" "$CLIPBOARD_BARCODE_SAVE_MISSING_RESTORED" \
             "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h")
         echo "entries_shortcut_clipboard_barcode_save_missing_captured=${entries_barcode_save_missing_captured} named=${entries_barcode_save_missing_named} png=${entries_barcode_save_missing_png} size=${entries_barcode_save_missing_bw:-0}x${entries_barcode_save_missing_bh:-0} colors=${entries_barcode_save_missing_colors:-0} ink=${entries_barcode_save_missing_ink:-0} dir_restored=${entries_barcode_save_missing_dir_restored} toast_pixels=${entries_barcode_save_missing_toast_pixels:-0} restored_pixels=${entries_barcode_save_missing_restored_pixels:-999999} cleaned=${entries_barcode_save_missing_cleaned}"
+
+        # r46: barcode foreground/background colour presets. The type menu now
+        # contains three trailing appearance choices after a separator; select
+        # Inverted and purple, check exact pixel colours + applet config, save
+        # PNGs in both palettes, prove purple survives leaving/reopening the
+        # page, then restore Classic and verify the original QR baseline.
+        xdotool mousemove "$entries_barcode_cfg_x" "$entries_barcode_cfg_y" click 1 2>>"$XDOTOOL_LOG" || true
+        sleep 0.8
+        import -window root "$CLIPBOARD_BARCODE_MENU_COLORS_SHOT" 2>>/tmp/xinm-import.log || true
+        crop_region "$CLIPBOARD_BARCODE_MENU_COLORS_SHOT" "$CLIPBOARD_BARCODE_MENU_COLORS_CROP" \
+            "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h"
+        entries_barcode_menu_colors_diff=$(diff_region "$CLIPBOARD_BARCODE_SHOT" "$CLIPBOARD_BARCODE_MENU_COLORS_SHOT" \
+            "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h")
+        xdotool mousemove "$entries_barcode_menu_x" "$entries_barcode_menu_inverted_y" click 1 2>>"$XDOTOOL_LOG" || true
+        sleep 1.3
+        import -window root "$CLIPBOARD_BARCODE_COLORS_INVERTED_SHOT" 2>>/tmp/xinm-import.log || true
+        crop_region "$CLIPBOARD_BARCODE_COLORS_INVERTED_SHOT" "$CLIPBOARD_BARCODE_COLORS_INVERTED_CROP" \
+            "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h"
+        read -r entries_barcode_inverted_black entries_barcode_inverted_white entries_barcode_inverted_purple <<<"$(clipboard_barcode_color_counts "$CLIPBOARD_BARCODE_COLORS_INVERTED_CROP")"
+        entries_barcode_inverted_pixels=$(diff_region "$CLIPBOARD_BARCODE_SHOT" "$CLIPBOARD_BARCODE_COLORS_INVERTED_SHOT" \
+            "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h")
+        if [ -s "$CLIPBOARD_BARCODE_COLORS_INVERTED_CROP" ] && [ "${entries_barcode_inverted_black:-0}" -ge 50000 ] && [ "${entries_barcode_inverted_white:-0}" -ge 20000 ]; then
+            entries_barcode_inverted_captured=yes
+        fi
+        for _ in $(seq 1 16); do
+            if grep -q 'barcodeForegroundColor=#FFFFFF' "$CONFIG_FILE" 2>/dev/null && \
+               grep -q 'barcodeBackgroundColor=#000000' "$CONFIG_FILE" 2>/dev/null; then
+                entries_barcode_inverted_cfg=yes
+                break
+            fi
+            sleep 0.25
+        done
+        echo "entries_shortcut_clipboard_barcode_colors_menu_pixels=${entries_barcode_menu_colors_diff:-0} inverted_captured=${entries_barcode_inverted_captured} inverted_black=${entries_barcode_inverted_black:-0} inverted_white=${entries_barcode_inverted_white:-0} inverted_purple=${entries_barcode_inverted_purple:-0} inverted_pixels=${entries_barcode_inverted_pixels:-0} inverted_cfg=${entries_barcode_inverted_cfg}"
+        barcode_save_probe inverted QRCode "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h" \
+            "$CLIPBOARD_BARCODE_COLORS_INVERTED_SHOT" "$CLIPBOARD_BARCODE_SAVE_INVERTED_SHOT" "$CLIPBOARD_BARCODE_SAVE_INVERTED_CROP" \
+            "/tmp/xinm-tray-clipboard-barcode-save-inverted-restored.png" "#FFFFFF" "#000000"
+
+        xdotool mousemove "$entries_barcode_cfg_x" "$entries_barcode_cfg_y" click 1 2>>"$XDOTOOL_LOG" || true
+        sleep 0.8
+        xdotool mousemove "$entries_barcode_menu_x" "$entries_barcode_menu_purple_y" click 1 2>>"$XDOTOOL_LOG" || true
+        sleep 1.3
+        import -window root "$CLIPBOARD_BARCODE_COLORS_PURPLE_SHOT" 2>>/tmp/xinm-import.log || true
+        crop_region "$CLIPBOARD_BARCODE_COLORS_PURPLE_SHOT" "$CLIPBOARD_BARCODE_COLORS_PURPLE_CROP" \
+            "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h"
+        read -r entries_barcode_purple_black entries_barcode_purple_white entries_barcode_purple_purple <<<"$(clipboard_barcode_color_counts "$CLIPBOARD_BARCODE_COLORS_PURPLE_CROP")"
+        entries_barcode_purple_pixels=$(diff_region "$CLIPBOARD_BARCODE_COLORS_INVERTED_SHOT" "$CLIPBOARD_BARCODE_COLORS_PURPLE_SHOT" \
+            "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h")
+        if [ -s "$CLIPBOARD_BARCODE_COLORS_PURPLE_CROP" ] && [ "${entries_barcode_purple_purple:-0}" -ge 20000 ] && [ "${entries_barcode_purple_white:-0}" -ge 50000 ]; then
+            entries_barcode_purple_captured=yes
+        fi
+        for _ in $(seq 1 16); do
+            # KConfig omits a key when it is written back to its schema default
+            # (#FFFFFF), so purple may leave barcodeBackgroundColor absent.
+            if grep -q 'barcodeForegroundColor=#4C1D95' "$CONFIG_FILE" 2>/dev/null && \
+               ! grep -q 'barcodeBackgroundColor=#000000' "$CONFIG_FILE" 2>/dev/null; then
+                entries_barcode_purple_cfg=yes
+                break
+            fi
+            sleep 0.25
+        done
+        echo "entries_shortcut_clipboard_barcode_colors_purple_captured=${entries_barcode_purple_captured} purple_black=${entries_barcode_purple_black:-0} purple_white=${entries_barcode_purple_white:-0} purple_fg=${entries_barcode_purple_purple:-0} purple_vs_inverted_pixels=${entries_barcode_purple_pixels:-0} purple_cfg=${entries_barcode_purple_cfg}"
+        barcode_save_probe purple QRCode "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h" \
+            "$CLIPBOARD_BARCODE_COLORS_PURPLE_SHOT" "$CLIPBOARD_BARCODE_SAVE_PURPLE_SHOT" "$CLIPBOARD_BARCODE_SAVE_PURPLE_CROP" \
+            "/tmp/xinm-tray-clipboard-barcode-save-purple-restored.png" "#4C1D95" "#FFFFFF"
+
+        # Leaving BarcodePage and reopening it must retain the purple palette.
+        xdotool mousemove 100 100 2>>"$XDOTOOL_LOG" || true
+        sleep 0.4
+        xdotool key Escape 2>>"$XDOTOOL_LOG" || true
+        sleep 1.0
+        xdotool windowfocus "$entries_popup_win" 2>>"$XDOTOOL_LOG" || true
+        sleep 0.3
+        xdotool mousemove "$entries_tool_text_x" "$entries_tool_row1_y" 2>>"$XDOTOOL_LOG" || true
+        sleep 0.7
+        xdotool mousemove "$entries_tool_qr_x" "$entries_tool_row1_y" click 1 2>>"$XDOTOOL_LOG" || true
+        sleep 1.3
+        import -window root "/tmp/xinm-tray-clipboard-barcode-colors-purple-reopened.png" 2>>/tmp/xinm-import.log || true
+        entries_barcode_purple_persisted_pixels=$(diff_region "$CLIPBOARD_BARCODE_COLORS_PURPLE_SHOT" "/tmp/xinm-tray-clipboard-barcode-colors-purple-reopened.png" \
+            "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h")
+        # Restore Classic so the existing Data Matrix/type/QR flows start from
+        # the exact original QR baseline again.
+        xdotool mousemove "$entries_barcode_cfg_x" "$entries_barcode_cfg_y" click 1 2>>"$XDOTOOL_LOG" || true
+        sleep 0.8
+        xdotool mousemove "$entries_barcode_menu_x" "$entries_barcode_menu_classic_y" click 1 2>>"$XDOTOOL_LOG" || true
+        sleep 1.3
+        import -window root "/tmp/xinm-tray-clipboard-barcode-colors-classic-restored.png" 2>>/tmp/xinm-import.log || true
+        entries_barcode_colors_classic_pixels=$(diff_region "$CLIPBOARD_BARCODE_SHOT" "/tmp/xinm-tray-clipboard-barcode-colors-classic-restored.png" \
+            "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h")
+        for _ in $(seq 1 16); do
+            if ! grep -q 'barcodeForegroundColor=#FFFFFF' "$CONFIG_FILE" 2>/dev/null && \
+               ! grep -q 'barcodeForegroundColor=#4C1D95' "$CONFIG_FILE" 2>/dev/null && \
+               ! grep -q 'barcodeBackgroundColor=#000000' "$CONFIG_FILE" 2>/dev/null; then
+                entries_barcode_colors_restored_cfg=yes
+                break
+            fi
+            sleep 0.25
+        done
+        echo "entries_shortcut_clipboard_barcode_colors_purple_persisted_pixels=${entries_barcode_purple_persisted_pixels:-999999} classic_restored_pixels=${entries_barcode_colors_classic_pixels:-999999} colors_restored_cfg=${entries_barcode_colors_restored_cfg}"
 
         # Type menu -> Data Matrix must actually render (libdmtx in Prison) and persist in applet config.
         xdotool mousemove "$entries_barcode_cfg_x" "$entries_barcode_cfg_y" click 1 2>>"$XDOTOOL_LOG" || true
@@ -7481,6 +7660,22 @@ if [ "${entries_barcode_bright:-0}" -lt 50000 ] || [ "${entries_barcode_dark:-0}
     fail="$fail entries-shortcut-clipboard-barcode-not-rendered"
 fi
 [ "${entries_barcode_menu_diff:-0}" -lt 1000 ] && fail="$fail entries-shortcut-clipboard-barcode-menu-not-opened"
+[ "${entries_barcode_menu_colors_diff:-0}" -lt 1000 ] && fail="$fail entries-shortcut-clipboard-barcode-colors-menu-not-opened"
+[ "${entries_barcode_inverted_captured:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-barcode-colors-inverted-not-captured"
+[ "${entries_barcode_inverted_black:-0}" -lt 50000 ] && fail="$fail entries-shortcut-clipboard-barcode-colors-inverted-background"
+[ "${entries_barcode_inverted_white:-0}" -lt 20000 ] && fail="$fail entries-shortcut-clipboard-barcode-colors-inverted-foreground"
+[ "${entries_barcode_inverted_purple:-0}" -gt 500 ] && fail="$fail entries-shortcut-clipboard-barcode-colors-inverted-stale-purple"
+[ "${entries_barcode_inverted_pixels:-0}" -lt 20000 ] && fail="$fail entries-shortcut-clipboard-barcode-colors-inverted-unchanged"
+[ "${entries_barcode_inverted_cfg:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-barcode-colors-inverted-not-saved"
+[ "${entries_barcode_purple_captured:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-barcode-colors-purple-not-captured"
+[ "${entries_barcode_purple_purple:-0}" -lt 20000 ] && fail="$fail entries-shortcut-clipboard-barcode-colors-purple-foreground"
+[ "${entries_barcode_purple_white:-0}" -lt 50000 ] && fail="$fail entries-shortcut-clipboard-barcode-colors-purple-background"
+[ "${entries_barcode_purple_black:-0}" -gt 500 ] && fail="$fail entries-shortcut-clipboard-barcode-colors-purple-stale-black"
+[ "${entries_barcode_purple_pixels:-0}" -lt 20000 ] && fail="$fail entries-shortcut-clipboard-barcode-colors-purple-unchanged"
+[ "${entries_barcode_purple_cfg:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-barcode-colors-purple-not-saved"
+[ "${entries_barcode_purple_persisted_pixels:-999999}" -gt 500 ] && fail="$fail entries-shortcut-clipboard-barcode-colors-purple-not-persisted"
+[ "${entries_barcode_colors_classic_pixels:-999999}" -gt 500 ] && fail="$fail entries-shortcut-clipboard-barcode-colors-classic-not-restored"
+[ "${entries_barcode_colors_restored_cfg:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-barcode-colors-config-not-restored"
 if [ "${entries_barcode_dm_bright:-0}" -lt 50000 ] || [ "${entries_barcode_dm_dark:-0}" -lt 25000 ] || \
    [ "${entries_barcode_dm_bw:-0}" -lt 250 ] || [ "${entries_barcode_dm_bh:-0}" -lt 250 ]; then
     fail="$fail entries-shortcut-clipboard-datamatrix-not-rendered"

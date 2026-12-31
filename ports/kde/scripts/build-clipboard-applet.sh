@@ -63,6 +63,16 @@ cmp -s "$ROOT/third_party/plasma-workspace/applets/clipboard/contents/ui/main.qm
     exit 1
 }
 
+# The applet's KConfig schema (barcodeType, barcodeForegroundColor,
+# barcodeBackgroundColor) lives in contents/config/main.xml. Install it too
+# so the new barcode colour defaults cannot be hidden by a stale prefix copy.
+CLIPBOARD_CONFIG_DIR="$PREFIX/share/plasma/plasmoids/org.kde.plasma.clipboard/contents/config"
+install -Dm644 "$ROOT/third_party/plasma-workspace/applets/clipboard/contents/config/main.xml" "$CLIPBOARD_CONFIG_DIR/main.xml"
+cmp -s "$ROOT/third_party/plasma-workspace/applets/clipboard/contents/config/main.xml" "$CLIPBOARD_CONFIG_DIR/main.xml" || {
+    echo "clipboard applet config/main.xml was not installed intact" >&2
+    exit 1
+}
+
 MODULE_DIR="$PREFIX/lib/x86_64-linux-gnu/qml/org/kde/plasma/private/clipboard"
 test -f "$MODULE_DIR/libklipperplugin.so"
 test -f "$MODULE_DIR/qmldir"

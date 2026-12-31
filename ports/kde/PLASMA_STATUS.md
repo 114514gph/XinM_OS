@@ -1585,3 +1585,53 @@ Plasma 桌面本体（面板 + 桌面容器 + 启动器）本轮**尚未出图**
   - 特殊字符路径与双失败仍只有 r44 独立 offscreen 真实组件探针结果，非完整 plasmashell 会话；整场 HOME 仍为 `/home/user`。
   - 长期缺口继续保留：Wayland 路径、KWin 窗口管理接入、原生 systemtray 其余 plasmoid 兼容、kglobalaccel pure-modifier、Konsole 其余目标整场构建验证、KRunner 其余未接入 runner（`appstream` 仅 Qt5 版、`baloo` 缺 KF6Baloo、`kill` 明确不构建）、Clipboard 其余既有边界（SQLite aux INSERT/磁盘满/KIO 失败回滚、Do not ask again Cancel/重启持久化、No matches Clear History 整场自动化、高级搜索边界、BarcodePage 边距/前景背景色/宽高配置/拖拽出图/超长占位、图片 delegate 等）；未修改任何定时任务，未触碰 `ports/kde/apps/`、`ports/kde/docs/icons-*`、`ports/kde/tools/rebuild-runtime-data.sh`、`docs/logs/`、`docs/verification.txt` 与顶层 `desktop` 既有未提交内容；XinM_AI 群聊保持暂停未发送消息。
 - 交付物：本轮提交并推送 GitHub `main`（114514gph/XinM_OS）；ZIP `docs/XinM-Barcode-Save-All-Types-v1.zip` 包含 `docs/verification.txt`、`docs/logs/`（231 个日志/审计快照）、`docs/screenshots/`（205 张）、`ports/kde/` 已提交脚本/文档与既有源码/补丁。
+
+## 2026-12-31 进展（第四十六轮）：BarcodePage 条码前景/背景色预设与整场验证
+
+- 起点：5 仓 open issues 开始时为 0（提交前复查再次确认）；HEAD=`461b1fc`（r45）。工程根 `/home/user/Doubao/chats/38457169743916546`，KDE 根 `XinM_OS/ports/kde`。
+- 缺口与方案：r45 明确残留 `BarcodePage 边距/前景背景色/宽高配置` 未完成。本轮落地“条码前景/背景色预设”生产功能：在 BarcodePage 配置菜单的 8 种码型后增加禁用小节标题 `Barcode colors` 与 3 个可勾选预设——`Classic (black on white)`（`#000000/#FFFFFF`，默认）、`Inverted (white on black)`（`#FFFFFF/#000000`）、`XinM purple on white`（`#4C1D95/#FFFFFF`）；选中后立即更新 Prison.Barcode 配色重绘，并写入 applet 配置持久化，保存 PNG 也按当前配色导出。
+- 本轮改动：
+  1) `third_party/plasma-workspace/applets/clipboard/contents/config/main.xml`：新增 String 配置 `barcodeForegroundColor` 默认 `#000000`、`barcodeBackgroundColor` 默认 `#FFFFFF`。
+  2) `third_party/plasma-workspace/applets/clipboard/contents/ui/main.qml`（176 行）：向 ClipboardMenu 传入 `Plasmoid.configuration.barcodeForegroundColor || "#000000"` 与 `barcodeBackgroundColor || "#FFFFFF"`。
+  3) `third_party/plasma-workspace/klipper/declarative/qml/ClipboardMenu.qml`（375 行）：新增两个 required string 属性并以 `Qt.binding` 传给 BarcodePage；`KlipperPopup.qml`（63 行）补默认值 `#000000/#FFFFFF`。
+  4) `third_party/plasma-workspace/klipper/declarative/qml/BarcodePage.qml`（342 行）：
+     - 新增 required `barcodeForegroundColor`/`barcodeBackgroundColor`、`barcodeColorPresets`、`barcodeMenuModel`（8 类型 + 禁用 section `Barcode colors` + 3 配色预设，共 12 行）；
+     - 新增 `normalizedHexColor(value, fallback)`（trim、`#RRGGBB` 校验、转小写、无效回退黑/白）、`normalizedForegroundColor`/`normalizedBackgroundColor`、`activeColorPreset`（匹配返回 classic/inverted/purple，否则 `custom`）、`applyBarcodeColors(fg,bg)`（同时更新本地属性与 `Plasmoid.configuration`）；
+     - `Prison.Barcode` 绑定 normalized 配色；tooltip 更新为 `Change barcode type and colors`；菜单改为单一 `Instantiator`（`asynchronous: false`）按模型顺序 insert，避免此前双异步 Instantiator + 静态 MenuSeparator 造成顺序错乱。
+  5) `scripts/build-clipboard-applet.sh`（90 行，+10）：新增安装并 `cmp` 校验 `contents/config/main.xml` 到 prefix。
+  6) 重新生成 `patches/plasma-workspace-xinm-barcode-color-presets.patch`（5 文件、11 hunk、175 行），对当前源码 `patch -R -p1 --dry-run` 通过（rc=0）。
+  7) `scripts/tray-settings-dialog-test.sh`（7,929 → 8,124 行，+196/-1，`bash -n` 通过）：
+     - 头注释补充 r46 配色预设；新增 10 个截图路径 `CLIPBOARD_BARCODE_MENU_COLORS_{SHOT,CROP}`、`CLIPBOARD_BARCODE_COLORS_{INVERTED,PURPLE}_{SHOT,CROP}`、`CLIPBOARD_BARCODE_SAVE_{INVERTED,PURPLE}_{SHOT,CROP}`；
+     - 新增 `clipboard_barcode_color_counts`（裁剪图精确 RGB 黑/白/`#4C1D95` 计数）与 `saved_barcode_png_color_counts`（保存 PNG alpha>128 精确前景/背景色计数）；`barcode_save_probe` 增加可选 `expected_fg/expected_bg`，输出 `fg_pixels=/bg_pixels=` 并要求各 ≥5000；
+     - 菜单坐标新增 `classic=312/444`、`inverted=337/444`、`purple=362/444`（12 行菜单）；
+     - 流程：打开菜单截 menu-colors → 选 Inverted（截屏/色数/配置/保存 PNG fg=#FFFFFF bg=#000000）→ 选 Purple（截屏/色数/配置/保存 PNG fg=#4C1D95 bg=#FFFFFF）→ Escape → 重开 BarcodePage 校验 purple 持久化 diff≤500 → 选 Classic 校验恢复 baseline diff≤500 与配置还原 → 继续既有 Data Matrix 与其余类型保存流程；
+     - 断言覆盖捕获、精确色数、diff、配置键、保存 PNG 前景/背景像素、purple 持久化、classic 恢复与配置还原。配置检查兼容 KConfig 将默认值 `#FFFFFF` 省略的行为：purple 要求存在 `barcodeForegroundColor=#4C1D95` 且不存在 `barcodeBackgroundColor=#000000`。
+  8) `README.md`（1083 行，+25）：补充 r46 配色预设、配置键、无效色回退、单同步 Instantiator、build 安装 main.xml、测试断言与补丁说明。
+- 依赖与构建：
+  - 宿主 `/usr` 重置；备份 `/tmp/sources.list.bak-r46` 后切腾讯云镜像，`apt-get update` 与依赖安装 rc=0，日志 `docs/logs/xinm-r46-apt-update.log`、`docs/logs/xinm-r46-apt.log`；`bash scripts/check-session-deps.sh` 输出 `session-deps=ok`。
+  - `JOBS=$(nproc) bash scripts/build-clipboard-applet.sh`（日志 `docs/logs/xinm-r46-clipboard-build.log`）rc=0；安装后 `cmp` 确认安装副本 BarcodePage.qml、config/main.xml 与源码一致。
+- 隔离探针（日志 `docs/logs/xinm-r46-color-probe.log`）：
+  - Qt 6.8.3 offscreen 逻辑探针（源码副本，`Plasmoid.configuration` 换 `probeConfig`、PlasmoidHeading 换 Item）：`PROBE_DEFAULT #000000 #ffffff classic 3`、`PROBE_INVERTED #ffffff #000000 inverted #FFFFFF #000000`、`PROBE_PURPLE #4c1d95 #ffffff purple`、`PROBE_FALLBACK #000000 #ffffff classic`、`PROBE_CUSTOM #abcdef #123456 custom`。
+  - Xvfb :146 真实菜单点击探针：点击 Inverted 后 `PROBE_CLICK_CONFIG QRCode #FFFFFF #000000 inverted`，截图 `/tmp/r46-layout-click.png` 显示白底黑码翻转为黑底白码 QR。
+  - 菜单布局探针 `build-persist/r46-diag/r46-layout-menu.png` 目检：顺序为 8 种类型 → 禁用标题 `Barcode colors` → Classic（勾选）→ Inverted → XinM purple on white，第 12 行完整落在 444 高度内。
+- 首次整场（r46a）与误报修复：
+  - 首轮结束仅 1 条失败 `entries-shortcut-clipboard-barcode-colors-purple-not-saved`，原因 `purple_cfg=no`：KConfig 把背景写回 schema 默认 `#FFFFFF` 时会省略该 key，旧断言硬要求 `barcodeBackgroundColor=#FFFFFF` 误报；实际 `save_purple` PNG `fg_pixels=35640 bg_pixels=75249`、`colors_purple` 的 `purple_fg=35640 purple_white=75349`、持久化与恢复 diff 均为 0，生产功能全部通过。
+  - 已修正断言并通过 `bash -n`；失败证据归档 `docs/logs/run-r46a.log`、`docs/logs/xinm-r46a-xembed-failed.txt`（467 行、第 422 行 `status=failed reason=entries-shortcut-clipboard-barcode-colors-purple-not-saved`）。
+- 整场实拍验证（r46b：`XDG_RUNTIME_DIR=/tmp/xinm-r46b-runtime SHOT_DIR=.../XinM_OS/docs/screenshots XINM_KONSOLE_TEST=0 timeout 2400 bash scripts/run-xinm-plasma-xvfb.sh > /tmp/run-r46b.log 2>&1`，Xvfb :107 1920×1080x24 软件渲染，归档 `docs/logs/run-r46b.log`）：
+  - `docs/logs/run-r46b.log` 第 64 行 `run_exit=0`；`docs/logs/xinm-xembed.txt` 共 467 行、119 条 `entries_` 断言、`fail=` 0 条，第 422 行 `status=settings-dialog-ok`。
+  - `docs/logs/xinm-krunner.txt` 为 `krunner-validation=ok`；`docs/logs/xinm-system-shortcuts.txt` 为 `meta_launcher_surface=yes pixels=254997 meta_close_pixels=0`、`show_desktop_status=client-message-seen`；`docs/logs/xinm-qml-audit.txt` 为 `typeerror=0 referenceerror=0 syntaxerror=0 bindingloop=0 propertyredefined=0 desktoploaderror=0`。
+  - run 日志与 `docs/logs/xinm-plasmashell.log` 中 `Could not find any platform plugin` 均为 0 次；plasmashell 日志无 `BarcodePage`/`barcodeForeground`/`barcodeBackground`/`applyBarcodeColors`/`TypeError`/`ReferenceError`/`SyntaxError` 报错（0 次）。
+  - 本轮整场配色指标（`docs/logs/xinm-xembed.txt` 第 122–126 行）：
+    - `entries_shortcut_clipboard_barcode_colors_menu_pixels=49075 inverted_captured=yes inverted_black=75249 inverted_white=35740 inverted_purple=0 inverted_pixels=110889 inverted_cfg=yes`
+    - `entries_shortcut_clipboard_barcode_save_inverted=captured=yes named=yes png=yes size=432x356 colors=3 ink=75249 fg_pixels=35640 bg_pixels=75249 toast_pixels=7688 restored_pixels=0 cleaned=yes`
+    - `entries_shortcut_clipboard_barcode_colors_purple_captured=yes purple_black=0 purple_white=75349 purple_fg=35640 purple_vs_inverted_pixels=110889 purple_cfg=yes`
+    - `entries_shortcut_clipboard_barcode_save_purple=captured=yes named=yes png=yes size=432x356 colors=3 ink=35640 fg_pixels=35640 bg_pixels=75249 toast_pixels=7588 restored_pixels=0 cleaned=yes`
+    - `entries_shortcut_clipboard_barcode_colors_purple_persisted_pixels=0 classic_restored_pixels=0 colors_restored_cfg=yes`
+  - 目检 r46b 裁剪截图：`plasma-tray-clipboard-barcode-menu-colors-crop.png` 显示 12 行菜单（8 类型 + 禁用 `Barcode colors` 标题 + Classic 勾选 / Inverted / XinM purple on white）；`plasma-tray-clipboard-barcode-colors-inverted-crop.png` 为黑底白码 QR；`plasma-tray-clipboard-barcode-colors-purple-crop.png` 为白底深紫 `#4C1D95` 码；`plasma-tray-clipboard-barcode-save-inverted-crop.png` 与 `...-save-purple-crop.png` 均带底部紫色圆角 toast，分别显示 `Saved barcode to /home/user/P···RCode-20261231-112619-496.png` 与 `...112628-720.png`。测试后 `~/Pictures` 无 `XinM-barcode-*.png` 遗留。
+- 截图与日志归档：整场生成 186 张 `xinm-plasma-*`，全部映射覆盖为 `plasma-*`（176 张既有刷新 + 10 张新增），`xinm-plasma-*` 清零；`docs/screenshots/` 共 215 文件（210 张 `plasma-*` + 5 张既有非 plasma 截图），受跟踪截图变更 132 项 = 10 张新增 + 122 张二进制更新。`docs/logs/` 共 242 文件 = 221 个 `xinm-*` + 21 个 `run-*.log`（新增 `xinm-r46-apt-update.log`、`xinm-r46-apt.log`、`xinm-r46-clipboard-build.log`、`xinm-r46-color-probe.log`、`xinm-r46a-xembed-failed.txt`、4 张临时恢复/重开 PNG、`run-r46a.log`、`run-r46b.log`）。
+- 边界与仍未完成：
+  - 本轮仅提供 3 个内置配色预设；任意自定义 `#RRGGBB` 需直接改 applet 配置键，尚未提供自定义取色器 UI；自定义颜色时菜单不勾选任何预设（`activeColorPreset=custom`）；无效/缺省色值回退经典黑/白只在 offscreen 探针验证，未在整场强制写入坏配置。
+  - 菜单坐标（312/337/362 of 444）依赖当前 12 行菜单布局；KConfig 会省略等于 schema 默认值的键，配置断言已按此语义处理。
+  - 整场保存断言覆盖 QRCode 配色 Inverted/Purple 与既有全部 8 种类型（经典配色）；其余 7 种类型未逐个在非经典配色下重复保存；`PicturesLocation` 为空、保存前清空旧 toast 中间帧、`saveInProgress` 禁用中间帧、异步抓图回调期间关闭页面仍未自动化；提示文案仍为 `i18nd("klipper", ...)` 英文回退未生成 `.mo`。
+  - 长期缺口继续保留：Wayland 路径、KWin 窗口管理接入、原生 systemtray 其余 plasmoid 兼容、kglobalaccel pure-modifier、Konsole 其余目标整场构建验证、KRunner 其余未接入 runner（`appstream` 仅 Qt5 版、`baloo` 缺 KF6Baloo、`kill` 明确不构建）、Clipboard 其余既有边界（SQLite aux INSERT/磁盘满/KIO 失败回滚、Do not ask again Cancel/重启持久化、No matches Clear History 整场自动化、高级搜索边界、BarcodePage 边距/宽高配置/自定义颜色 UI/拖拽出图/超长占位、图片 delegate 等）；未修改任何定时任务，未触碰 `ports/kde/apps/`、`ports/kde/docs/icons-*`、`ports/kde/tools/rebuild-runtime-data.sh`、`docs/logs/`、`docs/verification.txt` 与顶层 `desktop` 既有未提交内容；XinM_AI 群聊保持暂停未发送消息。
+- 交付物：本轮提交并推送 GitHub `main`（114514gph/XinM_OS）；ZIP `docs/XinM-Barcode-Color-Presets-v1.zip` 包含 `docs/verification.txt`、`docs/logs/`（242 个日志/审计快照）、`docs/screenshots/`（215 张）、`ports/kde/` 已提交源码/补丁/脚本/文档。
