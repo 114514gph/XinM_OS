@@ -365,6 +365,20 @@
 #      counts and lowercase config keys, saves a PNG in the custom palette
 #      through the header toast, proves the custom pair survives leaving and
 #      reopening BarcodePage, and restores Classic pixel-identically.
+#  41. Barcode custom layout height/margin (r49): the layout menu ends with a
+#      "Custom layout..." row (9th row) that opens a modal purple card inside
+#      BarcodePage with Max height (64-360 px) and Margin (0-48 px) fields,
+#      a hint/error line, Cancel and Apply. Apply writes barcodeSize=custom +
+#      barcodeMargin=custom plus the new integer keys barcodeCustomHeight and
+#      barcodeCustomMargin; presets and custom axes stay independently
+#      selectable and resetting to presets drops the dormant custom keys.
+#      Escape and Cancel close only the card; invalid height/margin keep the
+#      card open with an error and never write config. The test opens the
+#      card, cancels with Escape, reopens and presses Cancel, rejects height
+#      40 and margin 99, applies 208/20, checks the 185x185 rendered QR and
+#      four config keys, saves a 392x208 PNG through the header toast, proves
+#      the layout survives leaving/reopening BarcodePage, and restores
+#      Large + None pixel-identically to the QR baseline and cleans config.
 #
 # usage: tray-settings-dialog-test.sh SHOT_DIR [SCREENSHOT]
 set -uo pipefail
@@ -469,6 +483,16 @@ CLIPBOARD_BARCODE_CUSTOM_APPLIED_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-barc
 CLIPBOARD_BARCODE_CUSTOM_APPLIED_CROP="$SHOT_DIR/xinm-plasma-tray-clipboard-barcode-custom-applied-crop.png"
 CLIPBOARD_BARCODE_SAVE_CUSTOM_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-barcode-save-custom.png"
 CLIPBOARD_BARCODE_SAVE_CUSTOM_CROP="$SHOT_DIR/xinm-plasma-tray-clipboard-barcode-save-custom-crop.png"
+CLIPBOARD_BARCODE_LAYOUT_CUSTOM_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-barcode-layout-custom.png"
+CLIPBOARD_BARCODE_LAYOUT_CUSTOM_CROP="$SHOT_DIR/xinm-plasma-tray-clipboard-barcode-layout-custom-crop.png"
+CLIPBOARD_BARCODE_LAYOUT_CUSTOM_INVALID_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-barcode-layout-custom-invalid.png"
+CLIPBOARD_BARCODE_LAYOUT_CUSTOM_INVALID_CROP="$SHOT_DIR/xinm-plasma-tray-clipboard-barcode-layout-custom-invalid-crop.png"
+CLIPBOARD_BARCODE_LAYOUT_CUSTOM_MARGIN_INVALID_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-barcode-layout-custom-margin-invalid.png"
+CLIPBOARD_BARCODE_LAYOUT_CUSTOM_MARGIN_INVALID_CROP="$SHOT_DIR/xinm-plasma-tray-clipboard-barcode-layout-custom-margin-invalid-crop.png"
+CLIPBOARD_BARCODE_LAYOUT_CUSTOM_APPLIED_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-barcode-layout-custom-applied.png"
+CLIPBOARD_BARCODE_LAYOUT_CUSTOM_APPLIED_CROP="$SHOT_DIR/xinm-plasma-tray-clipboard-barcode-layout-custom-applied-crop.png"
+CLIPBOARD_BARCODE_SAVE_LAYOUT_CUSTOM_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-barcode-save-layout-custom.png"
+CLIPBOARD_BARCODE_SAVE_LAYOUT_CUSTOM_CROP="$SHOT_DIR/xinm-plasma-tray-clipboard-barcode-save-layout-custom-crop.png"
 CLIPBOARD_BARCODE_SAVE_CODE128_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-barcode-save-code128.png"
 CLIPBOARD_BARCODE_SAVE_CODE128_CROP="$SHOT_DIR/xinm-plasma-tray-clipboard-barcode-save-code128-crop.png"
 CLIPBOARD_BARCODE_SAVE_PDF417_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-barcode-save-pdf417.png"
@@ -536,6 +560,11 @@ CLIPBOARD_BARCODE_CUSTOM_ESCAPED=/tmp/xinm-tray-clipboard-barcode-custom-escaped
 CLIPBOARD_BARCODE_CUSTOM_REOPENED=/tmp/xinm-tray-clipboard-barcode-custom-reopened.png
 CLIPBOARD_BARCODE_CUSTOM_CLASSIC_RESTORED=/tmp/xinm-tray-clipboard-barcode-custom-classic-restored.png
 CLIPBOARD_BARCODE_SAVE_CUSTOM_RESTORED=/tmp/xinm-tray-clipboard-barcode-save-custom-restored.png
+CLIPBOARD_BARCODE_LAYOUT_CUSTOM_ESCAPED=/tmp/xinm-tray-clipboard-barcode-layout-custom-escaped.png
+CLIPBOARD_BARCODE_LAYOUT_CUSTOM_CANCELLED=/tmp/xinm-tray-clipboard-barcode-layout-custom-cancelled.png
+CLIPBOARD_BARCODE_LAYOUT_CUSTOM_REOPENED=/tmp/xinm-tray-clipboard-barcode-layout-custom-reopened.png
+CLIPBOARD_BARCODE_LAYOUT_CUSTOM_RESTORED=/tmp/xinm-tray-clipboard-barcode-layout-custom-restored.png
+CLIPBOARD_BARCODE_SAVE_LAYOUT_CUSTOM_RESTORED=/tmp/xinm-tray-clipboard-barcode-save-layout-custom-restored.png
 CLIPBOARD_BARCODE_SAVE_FALLBACK_RESTORED=/tmp/xinm-tray-clipboard-barcode-save-fallback-restored.png
 CLIPBOARD_BARCODE_SAVE_MISSING_RESTORED=/tmp/xinm-tray-clipboard-barcode-save-missing-dir-restored.png
 CLIPBOARD_BARCODE_SAVE_DM_RESTORED=/tmp/xinm-tray-clipboard-barcode-save-datamatrix-restored.png
@@ -2814,6 +2843,14 @@ if wait_new_window "$entries_popup_baseline" 6 200; then
         entries_barcode_layout_none_y=$(( entries_popup_y + entries_popup_h * 208 / 444 ))
         entries_barcode_layout_compact_y=$(( entries_popup_y + entries_popup_h * 234 / 444 ))
         entries_barcode_layout_wide_y=$(( entries_popup_y + entries_popup_h * 260 / 444 ))
+        entries_barcode_layout_menu_custom_y=$(( entries_popup_y + entries_popup_h * 286 / 444 ))
+        entries_barcode_layout_custom_height_x=$(( entries_popup_x + entries_popup_w * 237 / 444 ))
+        entries_barcode_layout_custom_height_y=$(( entries_popup_y + entries_popup_h * 214 / 444 ))
+        entries_barcode_layout_custom_margin_x=$(( entries_popup_x + entries_popup_w * 237 / 444 ))
+        entries_barcode_layout_custom_margin_y=$(( entries_popup_y + entries_popup_h * 255 / 444 ))
+        entries_barcode_layout_custom_cancel_x=$(( entries_popup_x + entries_popup_w * 222 / 444 ))
+        entries_barcode_layout_custom_apply_x=$(( entries_popup_x + entries_popup_w * 330 / 444 ))
+        entries_barcode_layout_custom_button_y=$(( entries_popup_y + entries_popup_h * 342 / 444 ))
         entries_edit_save_x=$(( entries_popup_x + entries_popup_w * 327 / 444 ))
         entries_edit_save_y=$(( entries_popup_y + entries_popup_h * 415 / 444 ))
         entries_edit_cancel_x=$(( entries_popup_x + entries_popup_w * 396 / 444 ))
@@ -2867,6 +2904,16 @@ if wait_new_window "$entries_popup_baseline" 6 200; then
         entries_barcode_custom_amber=0; entries_barcode_custom_cfg=no
         entries_barcode_custom_captured=no; entries_barcode_custom_persisted_pixels=999999
         entries_barcode_custom_classic_pixels=999999; entries_barcode_custom_restored_cfg=no
+        entries_barcode_layout_custom_captured=no; entries_barcode_layout_custom_overlay_pixels=0
+        entries_barcode_layout_custom_escaped_pixels=999999; entries_barcode_layout_custom_cancelled_pixels=999999
+        entries_barcode_layout_custom_cancelled_cfg=no; entries_barcode_layout_custom_invalid_pixels=0
+        entries_barcode_layout_custom_invalid_open_pixels=0; entries_barcode_layout_custom_invalid_cfg=no
+        entries_barcode_layout_custom_margin_invalid_pixels=0; entries_barcode_layout_custom_margin_open_pixels=0
+        entries_barcode_layout_custom_margin_invalid_cfg=no; entries_barcode_layout_custom_applied_pixels=0
+        entries_barcode_layout_custom_bright=0; entries_barcode_layout_custom_dark=0
+        entries_barcode_layout_custom_bw=0; entries_barcode_layout_custom_bh=0; entries_barcode_layout_custom_cfg=no
+        entries_barcode_layout_custom_persisted_pixels=999999; entries_barcode_layout_custom_restored_pixels=999999
+        entries_barcode_layout_custom_restored_cfg=no
         entries_barcode_code39_bright=0; entries_barcode_code39_dark=0; entries_barcode_code39_bw=0; entries_barcode_code39_bh=0
         entries_barcode_code39_pixels=0; entries_barcode_code39_cfg=no
         entries_barcode_code39_config_clean=no
@@ -3592,6 +3639,155 @@ if wait_new_window "$entries_popup_baseline" 6 200; then
             sleep 0.25
         done
         echo "entries_shortcut_clipboard_barcode_custom_persist=persisted_pixels=${entries_barcode_custom_persisted_pixels:-999999} classic_pixels=${entries_barcode_custom_classic_pixels:-999999} restored_cfg=${entries_barcode_custom_restored_cfg}"
+
+        # r49: arbitrary custom layout height/margin via the "Custom layout..."
+        # row at the bottom of the layout menu. Open the card, prove Escape
+        # closes only the card, reopen and press Cancel without changing
+        # config, reject invalid height (40) and invalid margin (99), then
+        # apply 208 px height + 20 px margin, check config + rendered 185x185
+        # QR, save a 392x208 PNG, prove the layout survives leaving/reopening
+        # BarcodePage, and restore Large + None pixel-identically.
+        xdotool mousemove "$entries_barcode_layout_x" "$entries_barcode_layout_y" click 1 2>>"$XDOTOOL_LOG" || true
+        sleep 0.8
+        xdotool mousemove "$entries_barcode_layout_menu_x" "$entries_barcode_layout_menu_custom_y" click 1 2>>"$XDOTOOL_LOG" || true
+        sleep 1.0
+        import -window root "$CLIPBOARD_BARCODE_LAYOUT_CUSTOM_SHOT" 2>>/tmp/xinm-import.log || true
+        crop_region "$CLIPBOARD_BARCODE_LAYOUT_CUSTOM_SHOT" "$CLIPBOARD_BARCODE_LAYOUT_CUSTOM_CROP" \
+            "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h"
+        entries_barcode_layout_custom_overlay_pixels=$(diff_region "$CLIPBOARD_BARCODE_SHOT" "$CLIPBOARD_BARCODE_LAYOUT_CUSTOM_SHOT" \
+            "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h")
+        if [ -s "$CLIPBOARD_BARCODE_LAYOUT_CUSTOM_CROP" ] && [ "${entries_barcode_layout_custom_overlay_pixels:-0}" -ge 5000 ]; then
+            entries_barcode_layout_custom_captured=yes
+        fi
+        xdotool key Escape 2>>"$XDOTOOL_LOG" || true
+        sleep 0.9
+        import -window root "$CLIPBOARD_BARCODE_LAYOUT_CUSTOM_ESCAPED" 2>>/tmp/xinm-import.log || true
+        entries_barcode_layout_custom_escaped_pixels=$(diff_region "$CLIPBOARD_BARCODE_SHOT" "$CLIPBOARD_BARCODE_LAYOUT_CUSTOM_ESCAPED" \
+            "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h")
+
+        xdotool mousemove "$entries_barcode_layout_x" "$entries_barcode_layout_y" click 1 2>>"$XDOTOOL_LOG" || true
+        sleep 0.8
+        xdotool mousemove "$entries_barcode_layout_menu_x" "$entries_barcode_layout_menu_custom_y" click 1 2>>"$XDOTOOL_LOG" || true
+        sleep 1.0
+        xdotool mousemove "$entries_barcode_layout_custom_cancel_x" "$entries_barcode_layout_custom_button_y" click 1 2>>"$XDOTOOL_LOG" || true
+        sleep 0.9
+        import -window root "$CLIPBOARD_BARCODE_LAYOUT_CUSTOM_CANCELLED" 2>>/tmp/xinm-import.log || true
+        entries_barcode_layout_custom_cancelled_pixels=$(diff_region "$CLIPBOARD_BARCODE_SHOT" "$CLIPBOARD_BARCODE_LAYOUT_CUSTOM_CANCELLED" \
+            "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h")
+        if ! grep -qE 'barcodeSize=custom|barcodeMargin=custom|barcodeCustomHeight=|barcodeCustomMargin=' "$CONFIG_FILE" 2>/dev/null; then
+            entries_barcode_layout_custom_cancelled_cfg=yes
+        fi
+
+        xdotool mousemove "$entries_barcode_layout_x" "$entries_barcode_layout_y" click 1 2>>"$XDOTOOL_LOG" || true
+        sleep 0.8
+        xdotool mousemove "$entries_barcode_layout_menu_x" "$entries_barcode_layout_menu_custom_y" click 1 2>>"$XDOTOOL_LOG" || true
+        sleep 1.0
+        xdotool mousemove "$entries_barcode_layout_custom_height_x" "$entries_barcode_layout_custom_height_y" click 1 2>>"$XDOTOOL_LOG" || true
+        sleep 0.2
+        xdotool key ctrl+a 2>>"$XDOTOOL_LOG" || true
+        xdotool type --delay 60 '40' 2>>"$XDOTOOL_LOG" || true
+        sleep 0.3
+        xdotool mousemove "$entries_barcode_layout_custom_apply_x" "$entries_barcode_layout_custom_button_y" click 1 2>>"$XDOTOOL_LOG" || true
+        sleep 0.7
+        import -window root "$CLIPBOARD_BARCODE_LAYOUT_CUSTOM_INVALID_SHOT" 2>>/tmp/xinm-import.log || true
+        crop_region "$CLIPBOARD_BARCODE_LAYOUT_CUSTOM_INVALID_SHOT" "$CLIPBOARD_BARCODE_LAYOUT_CUSTOM_INVALID_CROP" \
+            "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h"
+        entries_barcode_layout_custom_invalid_pixels=$(diff_region "$CLIPBOARD_BARCODE_LAYOUT_CUSTOM_SHOT" "$CLIPBOARD_BARCODE_LAYOUT_CUSTOM_INVALID_SHOT" \
+            "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h")
+        entries_barcode_layout_custom_invalid_open_pixels=$(diff_region "$CLIPBOARD_BARCODE_SHOT" "$CLIPBOARD_BARCODE_LAYOUT_CUSTOM_INVALID_SHOT" \
+            "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h")
+        if ! grep -qE 'barcodeSize=custom|barcodeMargin=custom|barcodeCustomHeight=|barcodeCustomMargin=' "$CONFIG_FILE" 2>/dev/null; then
+            entries_barcode_layout_custom_invalid_cfg=yes
+        fi
+
+        xdotool mousemove "$entries_barcode_layout_custom_height_x" "$entries_barcode_layout_custom_height_y" click 1 2>>"$XDOTOOL_LOG" || true
+        sleep 0.2
+        xdotool key ctrl+a 2>>"$XDOTOOL_LOG" || true
+        xdotool type --delay 60 '208' 2>>"$XDOTOOL_LOG" || true
+        sleep 0.3
+        xdotool mousemove "$entries_barcode_layout_custom_margin_x" "$entries_barcode_layout_custom_margin_y" click 1 2>>"$XDOTOOL_LOG" || true
+        sleep 0.2
+        xdotool key ctrl+a 2>>"$XDOTOOL_LOG" || true
+        xdotool type --delay 60 '99' 2>>"$XDOTOOL_LOG" || true
+        sleep 0.3
+        xdotool mousemove "$entries_barcode_layout_custom_apply_x" "$entries_barcode_layout_custom_button_y" click 1 2>>"$XDOTOOL_LOG" || true
+        sleep 0.7
+        import -window root "$CLIPBOARD_BARCODE_LAYOUT_CUSTOM_MARGIN_INVALID_SHOT" 2>>/tmp/xinm-import.log || true
+        crop_region "$CLIPBOARD_BARCODE_LAYOUT_CUSTOM_MARGIN_INVALID_SHOT" "$CLIPBOARD_BARCODE_LAYOUT_CUSTOM_MARGIN_INVALID_CROP" \
+            "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h"
+        entries_barcode_layout_custom_margin_invalid_pixels=$(diff_region "$CLIPBOARD_BARCODE_LAYOUT_CUSTOM_INVALID_SHOT" "$CLIPBOARD_BARCODE_LAYOUT_CUSTOM_MARGIN_INVALID_SHOT" \
+            "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h")
+        entries_barcode_layout_custom_margin_open_pixels=$(diff_region "$CLIPBOARD_BARCODE_SHOT" "$CLIPBOARD_BARCODE_LAYOUT_CUSTOM_MARGIN_INVALID_SHOT" \
+            "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h")
+        if ! grep -qE 'barcodeSize=custom|barcodeMargin=custom|barcodeCustomHeight=|barcodeCustomMargin=' "$CONFIG_FILE" 2>/dev/null; then
+            entries_barcode_layout_custom_margin_invalid_cfg=yes
+        fi
+
+        xdotool mousemove "$entries_barcode_layout_custom_margin_x" "$entries_barcode_layout_custom_margin_y" click 1 2>>"$XDOTOOL_LOG" || true
+        sleep 0.2
+        xdotool key ctrl+a 2>>"$XDOTOOL_LOG" || true
+        xdotool type --delay 60 '20' 2>>"$XDOTOOL_LOG" || true
+        sleep 0.3
+        xdotool mousemove "$entries_barcode_layout_custom_apply_x" "$entries_barcode_layout_custom_button_y" click 1 2>>"$XDOTOOL_LOG" || true
+        sleep 1.3
+        xdotool mousemove 100 100 2>>"$XDOTOOL_LOG" || true
+        sleep 0.3
+        import -window root "$CLIPBOARD_BARCODE_LAYOUT_CUSTOM_APPLIED_SHOT" 2>>/tmp/xinm-import.log || true
+        crop_region "$CLIPBOARD_BARCODE_LAYOUT_CUSTOM_APPLIED_SHOT" "$CLIPBOARD_BARCODE_LAYOUT_CUSTOM_APPLIED_CROP" \
+            "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h"
+        read -r entries_barcode_layout_custom_bright entries_barcode_layout_custom_dark entries_barcode_layout_custom_bw entries_barcode_layout_custom_bh <<<"$(clipboard_barcode_metrics "$CLIPBOARD_BARCODE_LAYOUT_CUSTOM_APPLIED_SHOT" "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h")"
+        entries_barcode_layout_custom_applied_pixels=$(diff_region "$CLIPBOARD_BARCODE_LAYOUT_CUSTOM_SHOT" "$CLIPBOARD_BARCODE_LAYOUT_CUSTOM_APPLIED_SHOT" \
+            "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h")
+        for _ in $(seq 1 16); do
+            if grep -q 'barcodeSize=custom' "$CONFIG_FILE" 2>/dev/null && \
+               grep -q 'barcodeMargin=custom' "$CONFIG_FILE" 2>/dev/null && \
+               grep -q 'barcodeCustomHeight=208' "$CONFIG_FILE" 2>/dev/null && \
+               grep -q 'barcodeCustomMargin=20' "$CONFIG_FILE" 2>/dev/null; then
+                entries_barcode_layout_custom_cfg=yes
+                break
+            fi
+            sleep 0.25
+        done
+        echo "entries_shortcut_clipboard_barcode_layout_custom_editor=open_pixels=${entries_barcode_layout_custom_overlay_pixels:-0} captured=${entries_barcode_layout_custom_captured} escaped_pixels=${entries_barcode_layout_custom_escaped_pixels:-999999} cancelled_pixels=${entries_barcode_layout_custom_cancelled_pixels:-999999} cancelled_cfg=${entries_barcode_layout_custom_cancelled_cfg:-no} invalid_pixels=${entries_barcode_layout_custom_invalid_pixels:-0} invalid_open_pixels=${entries_barcode_layout_custom_invalid_open_pixels:-0} invalid_cfg=${entries_barcode_layout_custom_invalid_cfg:-no} margin_invalid_pixels=${entries_barcode_layout_custom_margin_invalid_pixels:-0} margin_open_pixels=${entries_barcode_layout_custom_margin_open_pixels:-0} margin_invalid_cfg=${entries_barcode_layout_custom_margin_invalid_cfg:-no}"
+        echo "entries_shortcut_clipboard_barcode_layout_custom_applied=captured=${entries_barcode_layout_custom_captured} bright=${entries_barcode_layout_custom_bright:-0} dark=${entries_barcode_layout_custom_dark:-0} size=${entries_barcode_layout_custom_bw:-0}x${entries_barcode_layout_custom_bh:-0} pixels=${entries_barcode_layout_custom_applied_pixels:-0} cfg=${entries_barcode_layout_custom_cfg:-no}"
+        barcode_save_probe layout-custom QRCode "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h" \
+            "$CLIPBOARD_BARCODE_LAYOUT_CUSTOM_APPLIED_SHOT" "$CLIPBOARD_BARCODE_SAVE_LAYOUT_CUSTOM_SHOT" "$CLIPBOARD_BARCODE_SAVE_LAYOUT_CUSTOM_CROP" \
+            "$CLIPBOARD_BARCODE_SAVE_LAYOUT_CUSTOM_RESTORED" "" "" 375 195 410 222
+
+        # Custom layout must survive leaving and reopening BarcodePage, then
+        # Large + None restores the original QR baseline and drops custom keys.
+        xdotool mousemove 100 100 2>>"$XDOTOOL_LOG" || true
+        sleep 0.4
+        xdotool key Escape 2>>"$XDOTOOL_LOG" || true
+        sleep 1.0
+        xdotool windowfocus "$entries_popup_win" 2>>"$XDOTOOL_LOG" || true
+        sleep 0.3
+        xdotool mousemove "$entries_tool_text_x" "$entries_tool_row1_y" 2>>"$XDOTOOL_LOG" || true
+        sleep 0.7
+        xdotool mousemove "$entries_tool_qr_x" "$entries_tool_row1_y" click 1 2>>"$XDOTOOL_LOG" || true
+        sleep 1.3
+        import -window root "$CLIPBOARD_BARCODE_LAYOUT_CUSTOM_REOPENED" 2>>/tmp/xinm-import.log || true
+        entries_barcode_layout_custom_persisted_pixels=$(diff_region "$CLIPBOARD_BARCODE_LAYOUT_CUSTOM_APPLIED_SHOT" "$CLIPBOARD_BARCODE_LAYOUT_CUSTOM_REOPENED" \
+            "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h")
+        xdotool mousemove "$entries_barcode_layout_x" "$entries_barcode_layout_y" click 1 2>>"$XDOTOOL_LOG" || true
+        sleep 0.8
+        xdotool mousemove "$entries_barcode_layout_menu_x" "$entries_barcode_layout_large_y" click 1 2>>"$XDOTOOL_LOG" || true
+        sleep 1.1
+        xdotool mousemove "$entries_barcode_layout_x" "$entries_barcode_layout_y" click 1 2>>"$XDOTOOL_LOG" || true
+        sleep 0.8
+        xdotool mousemove "$entries_barcode_layout_menu_x" "$entries_barcode_layout_none_y" click 1 2>>"$XDOTOOL_LOG" || true
+        sleep 1.3
+        import -window root "$CLIPBOARD_BARCODE_LAYOUT_CUSTOM_RESTORED" 2>>/tmp/xinm-import.log || true
+        entries_barcode_layout_custom_restored_pixels=$(diff_region "$CLIPBOARD_BARCODE_SHOT" "$CLIPBOARD_BARCODE_LAYOUT_CUSTOM_RESTORED" \
+            "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h")
+        for _ in $(seq 1 16); do
+            if ! grep -qE 'barcodeSize=custom|barcodeMargin=custom|barcodeCustomHeight=|barcodeCustomMargin=' "$CONFIG_FILE" 2>/dev/null; then
+                entries_barcode_layout_custom_restored_cfg=yes
+                break
+            fi
+            sleep 0.25
+        done
+        echo "entries_shortcut_clipboard_barcode_layout_custom_persist=persisted_pixels=${entries_barcode_layout_custom_persisted_pixels:-999999} restored_pixels=${entries_barcode_layout_custom_restored_pixels:-999999} restored_cfg=${entries_barcode_layout_custom_restored_cfg:-no}"
 
         # Type menu -> Data Matrix must actually render (libdmtx in Prison) and persist in applet config.
         xdotool mousemove "$entries_barcode_cfg_x" "$entries_barcode_cfg_y" click 1 2>>"$XDOTOOL_LOG" || true
@@ -8116,6 +8312,27 @@ fi
 [ "${entries_barcode_custom_persisted_pixels:-999999}" -gt 500 ] && fail="$fail entries-shortcut-clipboard-barcode-custom-not-persisted"
 [ "${entries_barcode_custom_classic_pixels:-999999}" -gt 500 ] && fail="$fail entries-shortcut-clipboard-barcode-custom-classic-not-restored"
 [ "${entries_barcode_custom_restored_cfg:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-barcode-custom-config-not-restored"
+[ "${entries_barcode_layout_custom_captured:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-barcode-layout-custom-not-captured"
+[ "${entries_barcode_layout_custom_escaped_pixels:-999999}" -gt 500 ] && fail="$fail entries-shortcut-clipboard-barcode-layout-custom-escape-not-closed"
+[ "${entries_barcode_layout_custom_cancelled_pixels:-999999}" -gt 500 ] && fail="$fail entries-shortcut-clipboard-barcode-layout-custom-cancel-not-closed"
+[ "${entries_barcode_layout_custom_cancelled_cfg:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-barcode-layout-custom-cancel-wrote-config"
+[ "${entries_barcode_layout_custom_invalid_pixels:-0}" -lt 500 ] && fail="$fail entries-shortcut-clipboard-barcode-layout-custom-invalid-error-missing"
+[ "${entries_barcode_layout_custom_invalid_open_pixels:-0}" -lt 50000 ] && fail="$fail entries-shortcut-clipboard-barcode-layout-custom-invalid-closed-editor"
+[ "${entries_barcode_layout_custom_invalid_cfg:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-barcode-layout-custom-invalid-wrote-config"
+[ "${entries_barcode_layout_custom_margin_invalid_pixels:-0}" -lt 500 ] && fail="$fail entries-shortcut-clipboard-barcode-layout-custom-margin-error-missing"
+[ "${entries_barcode_layout_custom_margin_open_pixels:-0}" -lt 50000 ] && fail="$fail entries-shortcut-clipboard-barcode-layout-custom-margin-closed-editor"
+[ "${entries_barcode_layout_custom_margin_invalid_cfg:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-barcode-layout-custom-margin-wrote-config"
+if [ "${entries_barcode_layout_custom_bright:-0}" -lt 18000 ] || [ "${entries_barcode_layout_custom_bright:-0}" -gt 30000 ] || \
+   [ "${entries_barcode_layout_custom_dark:-0}" -lt 8000 ] || [ "${entries_barcode_layout_custom_dark:-0}" -gt 15000 ] || \
+   [ "${entries_barcode_layout_custom_bw:-0}" -lt 170 ] || [ "${entries_barcode_layout_custom_bw:-0}" -gt 200 ] || \
+   [ "${entries_barcode_layout_custom_bh:-0}" -lt 170 ] || [ "${entries_barcode_layout_custom_bh:-0}" -gt 200 ]; then
+    fail="$fail entries-shortcut-clipboard-barcode-layout-custom-wrong-size"
+fi
+[ "${entries_barcode_layout_custom_applied_pixels:-0}" -lt 50000 ] && fail="$fail entries-shortcut-clipboard-barcode-layout-custom-apply-unchanged"
+[ "${entries_barcode_layout_custom_cfg:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-barcode-layout-custom-not-saved"
+[ "${entries_barcode_layout_custom_persisted_pixels:-999999}" -gt 500 ] && fail="$fail entries-shortcut-clipboard-barcode-layout-custom-not-persisted"
+[ "${entries_barcode_layout_custom_restored_pixels:-999999}" -gt 500 ] && fail="$fail entries-shortcut-clipboard-barcode-layout-not-restored"
+[ "${entries_barcode_layout_custom_restored_cfg:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-barcode-layout-custom-config-not-restored"
 if [ "${entries_barcode_dm_bright:-0}" -lt 50000 ] || [ "${entries_barcode_dm_dark:-0}" -lt 25000 ] || \
    [ "${entries_barcode_dm_bw:-0}" -lt 250 ] || [ "${entries_barcode_dm_bh:-0}" -lt 250 ]; then
     fail="$fail entries-shortcut-clipboard-datamatrix-not-rendered"

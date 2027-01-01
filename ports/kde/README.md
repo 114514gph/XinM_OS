@@ -382,6 +382,28 @@ Host bring-up, all under `host-build/` and **not** committed:
   and reopening BarcodePage (diff 0), and restores Classic pixel-identically
   (diff 0). `patches/plasma-workspace-xinm-barcode-custom-colors.patch`
   records the BarcodePage edit.
+  `BarcodePage` now also offers arbitrary custom layout values: the layout
+  menu ends with a `Custom layout...` row (9th row) opening a modal purple
+  Fluent card with `Max height` (64-360 px) and `Margin` (0-48 px) fields,
+  a hint/error line, and Cancel and Apply buttons. Apply requires whole
+  numbers in range, writes `barcodeSize=custom` / `barcodeMargin=custom` and
+  two new integer applet config keys `barcodeCustomHeight` (default 240) and
+  `barcodeCustomMargin` (default 0), threaded from `contents/config/main.xml`
+  through `contents/ui/main.qml`, `ClipboardMenu.qml` and `KlipperPopup.qml`.
+  Presets and custom axes remain independent (for example Large + custom
+  margin), choosing a preset on an axis resets its dormant custom key to the
+  default so KConfig drops it, stored custom values are clamped to the same
+  bounds, and non-numeric/out-of-range input keeps the card open with an error
+  without writing config; Escape or Cancel close only the card. The layout
+  menu checks `Custom layout...` whenever either axis is custom, and the
+  editor pre-fills the currently effective height/margin. The test opens the
+  card, cancels with Escape and then with the Cancel button, rejects height 40
+  and margin 99, applies 208 px + 20 px (rendered QR 185x185), checks the four
+  config keys, saves a 392x208 PNG through the header toast, proves the custom
+  layout survives leaving/reopening BarcodePage, and restores Large + None
+  pixel-identically while cleaning all custom layout keys.
+  `patches/plasma-workspace-xinm-barcode-custom-layout.patch` records the
+  BarcodePage/ClipboardMenu/KlipperPopup/main/config edits.
   Cancelling Clear History now preserves a live search filter:
   `ClipboardMenu.qml`'s header button ran `filter.clear()` unconditionally
   after the blocking `KMessageBox`, so Cancel wiped the typed search even
