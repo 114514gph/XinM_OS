@@ -1,0 +1,196 @@
+--- a/klipper/declarative/qml/BarcodePage.qml
++++ b/klipper/declarative/qml/BarcodePage.qml
+@@ -235,6 +235,53 @@
+         && customLayoutPreviewBarcode.minimumWidth > 0 && customLayoutPreviewBarcode.minimumHeight > 0
+         && customLayoutPreviewBarcode.minimumWidth <= customLayoutPreviewBarcode.width
+         && customLayoutPreviewBarcode.minimumHeight <= customLayoutPreviewBarcode.height
++    readonly property int customLayoutPreviewFrameWidth: 180
++    readonly property int customLayoutPreviewFrameHeight: 136
++    // Shared by the scaled thumbnail and the two drag handles so moving a
++    // handle by one screen pixel maps to the same page pixels as the preview.
++    readonly property real customLayoutPreviewScale: Math.min(
++        (barcodeView.customLayoutPreviewFrameWidth - 12) / Math.max(1, barcodeView.width),
++        (barcodeView.customLayoutPreviewFrameHeight - 12) / Math.max(1, barcodeView.height))
++
++    // Drag conversion helpers keep every limit in one place: height grows when
++    // the bottom grip is pulled down, margin grows when the right grip is
++    // pulled left (inward), both rounded to whole pixels and clamped to the
++    // same 64-360 / 0-48 bounds enforced by the text fields and Apply.
++    function customLayoutDragScale() {
++        return Math.max(0.001, barcodeView.customLayoutPreviewScale);
++    }
++
++    function customLayoutHeightForDrag(startHeight, deltaY) {
++        const value = Number(startHeight) + Number(deltaY) / barcodeView.customLayoutDragScale();
++        return Math.min(barcodeView.maxCustomHeight, Math.max(barcodeView.minCustomHeight, Math.round(value)));
++    }
++
++    function customLayoutMarginForDrag(startMargin, deltaX) {
++        const value = Number(startMargin) - Number(deltaX) / barcodeView.customLayoutDragScale();
++        return Math.min(barcodeView.maxCustomMargin, Math.max(barcodeView.minCustomMargin, Math.round(value)));
++    }
++
++    function dragCustomLayoutHeight(startHeight, deltaY) {
++        if (!barcodeView.customLayoutOpen || !barcodeView.customLayoutInputsValid) {
++            return;
++        }
++        const text = String(barcodeView.customLayoutHeightForDrag(startHeight, deltaY));
++        if (barcodeView.customLayoutHeightInput !== text) {
++            barcodeView.customLayoutHeightInput = text;
++        }
++        barcodeView.customLayoutError = "";
++    }
++
++    function dragCustomLayoutMargin(startMargin, deltaX) {
++        if (!barcodeView.customLayoutOpen || !barcodeView.customLayoutInputsValid) {
++            return;
++        }
++        const text = String(barcodeView.customLayoutMarginForDrag(startMargin, deltaX));
++        if (barcodeView.customLayoutMarginInput !== text) {
++            barcodeView.customLayoutMarginInput = text;
++        }
++        barcodeView.customLayoutError = "";
++    }
+ 
+     function applyBarcodeColors(foreground, background) {
+         barcodeView.barcodeForegroundColor = foreground;
+@@ -943,8 +990,8 @@
+                 id: customLayoutPreviewFrame
+                 x: 20
+                 y: 144
+-                width: 180
+-                height: 136
++                width: barcodeView.customLayoutPreviewFrameWidth
++                height: barcodeView.customLayoutPreviewFrameHeight
+                 radius: 6
+                 color: "#141026"
+                 border.width: 1
+@@ -956,8 +1003,7 @@
+                     width: Math.max(1, barcodeView.width)
+                     height: Math.max(1, barcodeView.height)
+                     anchors.centerIn: parent
+-                    scale: Math.min((customLayoutPreviewFrame.width - 12) / width,
+-                        (customLayoutPreviewFrame.height - 12) / height)
++                    scale: barcodeView.customLayoutPreviewScale
+                     opacity: barcodeView.customLayoutInputsValid ? 1 : 0
+ 
+                     Item {
+@@ -994,6 +1040,109 @@
+                         : i18nd("klipper", "No preview at this size")
+                     visible: !barcodeView.customLayoutPreviewAvailable
+                 }
++
++                // Draggable Fluent pills on the preview frame: the bottom grip
++                // changes Max height (pull down to grow), the right grip
++                // changes Margin (pull left to grow). They only edit the draft
++                // fields, so Apply/Cancel/Escape semantics stay identical and
++                // invalid drafts dim and disable both grips.
++                Rectangle {
++                    id: customLayoutHeightHandle
++                    objectName: "customLayoutHeightHandle"
++                    anchors.horizontalCenter: parent.horizontalCenter
++                    anchors.bottom: parent.bottom
++                    anchors.bottomMargin: 2
++                    width: 44
++                    height: 12
++                    radius: 6
++                    color: heightHandleMouse.pressed ? "#7C3AED" : (heightHandleMouse.containsMouse ? "#C4B5FD" : "#A855F7")
++                    border.width: 1
++                    border.color: "#66FFFFFF"
++                    opacity: barcodeView.customLayoutInputsValid ? 1 : 0.35
++
++                    Rectangle {
++                        anchors.centerIn: parent
++                        width: 16
++                        height: 2
++                        radius: 1
++                        color: "#F5F3FF"
++                    }
++
++                    MouseArea {
++                        id: heightHandleMouse
++                        anchors.fill: parent
++                        enabled: barcodeView.customLayoutInputsValid
++                        hoverEnabled: true
++                        preventStealing: true
++                        cursorShape: Qt.SplitVCursor
++                        property real pressSceneY: 0
++                        property int pressHeight: 0
++                        Accessible.name: i18nd("klipper", "Drag to adjust max height")
++                        Accessible.description: barcodeView.customLayoutPreviewHeightText
++
++                        onPressed: mouse => {
++                            barcodeView.forceActiveFocus();
++                            pressSceneY = mapToItem(barcodeView, mouse.x, mouse.y).y;
++                            pressHeight = barcodeView.customLayoutParsedHeight;
++                        }
++                        onPositionChanged: mouse => {
++                            if (!pressed) {
++                                return;
++                            }
++                            const point = mapToItem(barcodeView, mouse.x, mouse.y);
++                            barcodeView.dragCustomLayoutHeight(pressHeight, point.y - pressSceneY);
++                        }
++                    }
++                }
++
++                Rectangle {
++                    id: customLayoutMarginHandle
++                    objectName: "customLayoutMarginHandle"
++                    anchors.verticalCenter: parent.verticalCenter
++                    anchors.right: parent.right
++                    anchors.rightMargin: 2
++                    width: 12
++                    height: 44
++                    radius: 6
++                    color: marginHandleMouse.pressed ? "#7C3AED" : (marginHandleMouse.containsMouse ? "#C4B5FD" : "#A855F7")
++                    border.width: 1
++                    border.color: "#66FFFFFF"
++                    opacity: barcodeView.customLayoutInputsValid ? 1 : 0.35
++
++                    Rectangle {
++                        anchors.centerIn: parent
++                        width: 2
++                        height: 16
++                        radius: 1
++                        color: "#F5F3FF"
++                    }
++
++                    MouseArea {
++                        id: marginHandleMouse
++                        anchors.fill: parent
++                        enabled: barcodeView.customLayoutInputsValid
++                        hoverEnabled: true
++                        preventStealing: true
++                        cursorShape: Qt.SplitHCursor
++                        property real pressSceneX: 0
++                        property int pressMargin: 0
++                        Accessible.name: i18nd("klipper", "Drag to adjust margin")
++                        Accessible.description: barcodeView.customLayoutPreviewMarginText
++
++                        onPressed: mouse => {
++                            barcodeView.forceActiveFocus();
++                            pressSceneX = mapToItem(barcodeView, mouse.x, mouse.y).x;
++                            pressMargin = barcodeView.customLayoutParsedMargin;
++                        }
++                        onPositionChanged: mouse => {
++                            if (!pressed) {
++                                return;
++                            }
++                            const point = mapToItem(barcodeView, mouse.x, mouse.y);
++                            barcodeView.dragCustomLayoutMargin(pressMargin, point.x - pressSceneX);
++                        }
++                    }
++                }
+             }
+ 
+             PlasmaComponents3.Label {
+@@ -1050,7 +1199,7 @@
+                 y: 244
+                 width: 128
+                 height: 30
+-                text: i18nd("klipper", "Updates as you type")
++                text: i18nd("klipper", "Drag handles or type")
+                 color: "#B8A8D9"
+                 font.pixelSize: 10
+                 wrapMode: Text.Wrap

@@ -424,6 +424,25 @@ Host bring-up, all under `host-build/` and **not** committed:
   while config still has no custom keys, then applies/saves/persists and
   restores Large + None as in r49. `patches/plasma-workspace-xinm-barcode-layout-live-preview.patch`
   records the BarcodePage edit.
+  The custom layout preview frame now also has two draggable purple Fluent
+  grips: a 44x12 pill centered on the bottom edge adjusts Max height (drag
+  down grows, up shrinks) and a 12x44 pill centered on the right edge adjusts
+  Margin (drag left grows, right shrinks). Drag deltas are converted through
+  the shared preview scale (168/432 and 124/360 give 0.344444 at 432x360),
+  rounded and clamped to the same 64-360 / 0-48 bounds; drags edit only the
+  draft fields, clear any stored Apply error, update the live preview/readouts
+  and never write config before Apply. Both grips dim to 35% opacity and
+  disable while either field is invalid, cancel/escape discards drag changes
+  like typed drafts, and the hint reads "Drag handles or type". The offscreen
+  probe covers the drag math (20 px up -> 302, 10 px left -> 29, min/max
+  clamps), invalid-input guards and dirty-cancel/reopen behavior; the 444x444
+  Xvfb probe performs real pointer drags to 302/29 and applies `custom/custom`
+  with `barcodeCustomHeight=302` and `barcodeCustomMargin=29`. The full-run
+  test drags both grips before Escape (baseline unchanged, config clean),
+  drags then applies (config untouched until Apply, then exact 302/29 keys),
+  and restores Large + None pixel-identically with the custom keys removed.
+  `patches/plasma-workspace-xinm-barcode-layout-drag-handles.patch` records
+  the BarcodePage edit.
   Cancelling Clear History now preserves a live search filter:
   `ClipboardMenu.qml`'s header button ran `filter.clear()` unconditionally
   after the blocking `KMessageBox`, so Cancel wiped the typed search even
