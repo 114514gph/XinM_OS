@@ -404,6 +404,26 @@ Host bring-up, all under `host-build/` and **not** committed:
   pixel-identically while cleaning all custom layout keys.
   `patches/plasma-workspace-xinm-barcode-custom-layout.patch` records the
   BarcodePage/ClipboardMenu/KlipperPopup/main/config edits.
+  The custom layout card now gives live feedback while typing: it is 360x340
+  with a scaled `Prison.Barcode` thumbnail (same type, content, colours and
+  page geometry, margins included) plus the exact output size and
+  Height/Margin readouts. Both fields are validated on every edit, not only
+  on Apply: invalid drafts immediately turn the message row red, replace the
+  thumbnail with a "Fix the input to preview" hint and show `Invalid input`
+  (with `Height -` / `Margin -` readouts) while config stays untouched;
+  fixing both fields restores the preview and updates the size readout before
+  Apply is pressed. Height still accepts 1-3 decimal digits in 64-360 px and
+  margin in 0-48 px (same strict bounds), preview output width is
+  `pageWidth - 2*margin` and height is capped by both the requested height
+  and the remaining page height, matching the real 432x356 page geometry.
+  `BarcodePage` keeps `customLayoutError` for the Apply focus jump while
+  showing the live error first, so typing a different invalid value never
+  displays a stale message. The test captures the initial preview (`432 ×
+  356 px`), proves red error pixels appear for height 40 before Apply is
+  clicked, captures the live `392 × 208 px` preview for 208/20 before Apply
+  while config still has no custom keys, then applies/saves/persists and
+  restores Large + None as in r49. `patches/plasma-workspace-xinm-barcode-layout-live-preview.patch`
+  records the BarcodePage edit.
   Cancelling Clear History now preserves a live search filter:
   `ClipboardMenu.qml`'s header button ran `filter.clear()` unconditionally
   after the blocking `KMessageBox`, so Cancel wiped the typed search even

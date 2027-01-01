@@ -1,0 +1,287 @@
+--- a/klipper/declarative/qml/BarcodePage.qml
++++ b/klipper/declarative/qml/BarcodePage.qml
+@@ -196,6 +196,46 @@
+     readonly property real verticalMargin: Math.min(barcodeView.requestedMarginPixels,
+         Math.max(0, (barcodeView.height - Kirigami.Units.smallSpacing - barcodeItem.minimumHeight) / 2))
+ 
++    // Live validation and layout preview for the custom layout card. The
++    // preview mirrors the real page geometry (margins + capped item height)
++    // using the current barcode type/content/colours, scaled down with a
++    // transform so Prison still renders at full resolution. Invalid drafts
++    // keep the last applied layout untouched and simply replace the preview
++    // with a hint until both fields are valid again.
++    readonly property int customLayoutParsedHeight: parseCustomLayoutValue(barcodeView.customLayoutHeightInput, barcodeView.minCustomHeight, barcodeView.maxCustomHeight)
++    readonly property int customLayoutParsedMargin: parseCustomLayoutValue(barcodeView.customLayoutMarginInput, barcodeView.minCustomMargin, barcodeView.maxCustomMargin)
++    readonly property bool customLayoutHeightInputValid: customLayoutParsedHeight >= 0
++    readonly property bool customLayoutMarginInputValid: customLayoutParsedMargin >= 0
++    readonly property bool customLayoutInputsValid: customLayoutHeightInputValid && customLayoutMarginInputValid
++    readonly property string customLayoutLiveError: {
++        if (!barcodeView.customLayoutHeightInputValid) {
++            return i18nd("klipper", "Height must be %1-%2 px").arg(barcodeView.minCustomHeight).arg(barcodeView.maxCustomHeight);
++        }
++        if (!barcodeView.customLayoutMarginInputValid) {
++            return i18nd("klipper", "Margin must be %1-%2 px").arg(barcodeView.minCustomMargin).arg(barcodeView.maxCustomMargin);
++        }
++        return "";
++    }
++    readonly property string customLayoutDisplayedError: barcodeView.customLayoutLiveError.length > 0 ? barcodeView.customLayoutLiveError : barcodeView.customLayoutError
++    readonly property int customLayoutPreviewMargin: barcodeView.customLayoutInputsValid ? barcodeView.customLayoutParsedMargin : 0
++    readonly property int customLayoutPreviewWidth: barcodeView.customLayoutInputsValid
++        ? Math.max(0, barcodeView.width - barcodeView.customLayoutParsedMargin * 2) : 0
++    readonly property int customLayoutPreviewHeight: barcodeView.customLayoutInputsValid
++        ? Math.max(0, Math.min(barcodeView.height - Kirigami.Units.smallSpacing - barcodeView.customLayoutParsedMargin * 2, barcodeView.customLayoutParsedHeight)) : 0
++    readonly property string customLayoutPreviewSizeText: barcodeView.customLayoutInputsValid
++        ? i18nd("klipper", "%1 × %2 px").arg(barcodeView.customLayoutPreviewWidth).arg(barcodeView.customLayoutPreviewHeight)
++        : i18nd("klipper", "Invalid input")
++    readonly property string customLayoutPreviewHeightText: barcodeView.customLayoutInputsValid
++        ? i18nd("klipper", "Height %1 px").arg(barcodeView.customLayoutParsedHeight)
++        : i18nd("klipper", "Height -")
++    readonly property string customLayoutPreviewMarginText: barcodeView.customLayoutInputsValid
++        ? i18nd("klipper", "Margin %1 px").arg(barcodeView.customLayoutParsedMargin)
++        : i18nd("klipper", "Margin -")
++    readonly property bool customLayoutPreviewAvailable: barcodeView.customLayoutInputsValid
++        && customLayoutPreviewBarcode.minimumWidth > 0 && customLayoutPreviewBarcode.minimumHeight > 0
++        && customLayoutPreviewBarcode.minimumWidth <= customLayoutPreviewBarcode.width
++        && customLayoutPreviewBarcode.minimumHeight <= customLayoutPreviewBarcode.height
++
+     function applyBarcodeColors(foreground, background) {
+         barcodeView.barcodeForegroundColor = foreground;
+         barcodeView.barcodeBackgroundColor = background;
+@@ -788,7 +828,7 @@
+             id: customLayoutCard
+             anchors.centerIn: parent
+             width: Math.min(customLayoutOverlay.width - 40, 360)
+-            height: 228
++            height: 340
+             radius: Kirigami.Units.cornerRadius
+             color: "#F22B1450"
+             border.width: 1
+@@ -810,7 +850,7 @@
+ 
+             PlasmaComponents3.Label {
+                 x: 20
+-                y: 48
++                y: 44
+                 width: 104
+                 height: 34
+                 text: i18nd("klipper", "Max height")
+@@ -821,19 +861,22 @@
+             PlasmaComponents3.TextField {
+                 id: customLayoutHeightField
+                 x: 132
+-                y: 48
++                y: 44
+                 width: 126
+                 height: 34
+                 text: barcodeView.customLayoutHeightInput
+                 maximumLength: 3
+                 selectByMouse: true
+-                onTextEdited: barcodeView.customLayoutHeightInput = text
++                onTextEdited: {
++                    barcodeView.customLayoutHeightInput = text;
++                    barcodeView.customLayoutError = "";
++                }
+                 onAccepted: customLayoutMarginField.forceActiveFocus()
+             }
+ 
+             PlasmaComponents3.Label {
+                 x: 264
+-                y: 48
++                y: 44
+                 width: 44
+                 height: 34
+                 text: i18nd("klipper", "px")
+@@ -843,7 +886,7 @@
+ 
+             PlasmaComponents3.Label {
+                 x: 20
+-                y: 89
++                y: 82
+                 width: 104
+                 height: 34
+                 text: i18nd("klipper", "Margin")
+@@ -854,19 +897,22 @@
+             PlasmaComponents3.TextField {
+                 id: customLayoutMarginField
+                 x: 132
+-                y: 89
++                y: 82
+                 width: 126
+                 height: 34
+                 text: barcodeView.customLayoutMarginInput
+                 maximumLength: 3
+                 selectByMouse: true
+-                onTextEdited: barcodeView.customLayoutMarginInput = text
++                onTextEdited: {
++                    barcodeView.customLayoutMarginInput = text;
++                    barcodeView.customLayoutError = "";
++                }
+                 onAccepted: barcodeView.applyCustomLayout()
+             }
+ 
+             PlasmaComponents3.Label {
+                 x: 264
+-                y: 89
++                y: 82
+                 width: 44
+                 height: 34
+                 text: i18nd("klipper", "px")
+@@ -877,26 +923,144 @@
+             PlasmaComponents3.Label {
+                 id: customLayoutMessage
+                 x: 20
+-                y: 132
++                y: 120
+                 width: parent.width - 40
+                 height: 20
+-                text: barcodeView.customLayoutError.length > 0
+-                    ? barcodeView.customLayoutError
++                text: barcodeView.customLayoutDisplayedError.length > 0
++                    ? barcodeView.customLayoutDisplayedError
+                     : i18nd("klipper", "Height %1-%2 px, margin %3-%4 px")
+                         .arg(barcodeView.minCustomHeight)
+                         .arg(barcodeView.maxCustomHeight)
+                         .arg(barcodeView.minCustomMargin)
+                         .arg(barcodeView.maxCustomMargin)
+-                color: barcodeView.customLayoutError.length > 0 ? "#FFB4AB" : "#B8A8D9"
++                color: barcodeView.customLayoutDisplayedError.length > 0 ? "#FFB4AB" : "#B8A8D9"
++                font.pixelSize: 11
++                verticalAlignment: Text.AlignVCenter
++                elide: Text.ElideRight
++            }
++
++            Rectangle {
++                id: customLayoutPreviewFrame
++                x: 20
++                y: 144
++                width: 180
++                height: 136
++                radius: 6
++                color: "#141026"
++                border.width: 1
++                border.color: "#66A855F7"
++                clip: true
++
++                Item {
++                    id: customLayoutPreviewStage
++                    width: Math.max(1, barcodeView.width)
++                    height: Math.max(1, barcodeView.height)
++                    anchors.centerIn: parent
++                    scale: Math.min((customLayoutPreviewFrame.width - 12) / width,
++                        (customLayoutPreviewFrame.height - 12) / height)
++                    opacity: barcodeView.customLayoutInputsValid ? 1 : 0
++
++                    Item {
++                        anchors.fill: parent
++                        anchors.topMargin: Kirigami.Units.smallSpacing + barcodeView.customLayoutPreviewMargin
++                        anchors.bottomMargin: barcodeView.customLayoutPreviewMargin
++                        anchors.leftMargin: barcodeView.customLayoutPreviewMargin
++                        anchors.rightMargin: barcodeView.customLayoutPreviewMargin
++
++                        Prison.Barcode {
++                            id: customLayoutPreviewBarcode
++                            anchors.horizontalCenter: parent.horizontalCenter
++                            anchors.verticalCenter: parent.verticalCenter
++                            width: parent.width
++                            height: Math.max(0, Math.min(parent.height, barcodeView.customLayoutPreviewHeight))
++                            barcodeType: barcodeView.barcodeMap.find(data => data.code === barcodeView.barcodeType)?.type ?? barcodeView.barcodeMap[0].type
++                            foregroundColor: barcodeView.normalizedForegroundColor
++                            backgroundColor: barcodeView.normalizedBackgroundColor
++                            content: barcodeView.text
++                            opacity: barcodeView.customLayoutPreviewAvailable ? 1 : 0
++                        }
++                    }
++                }
++
++                PlasmaComponents3.Label {
++                    anchors.centerIn: parent
++                    width: parent.width - 16
++                    horizontalAlignment: Text.AlignHCenter
++                    wrapMode: Text.Wrap
++                    font.pixelSize: 10
++                    color: "#B8A8D9"
++                    text: !barcodeView.customLayoutInputsValid
++                        ? i18nd("klipper", "Fix the input to preview")
++                        : i18nd("klipper", "No preview at this size")
++                    visible: !barcodeView.customLayoutPreviewAvailable
++                }
++            }
++
++            PlasmaComponents3.Label {
++                x: 212
++                y: 146
++                width: 128
++                height: 16
++                text: i18nd("klipper", "Live preview")
++                color: "#B8A8D9"
++                font.pixelSize: 10
++                verticalAlignment: Text.AlignVCenter
++            }
++
++            PlasmaComponents3.Label {
++                id: customLayoutPreviewSizeLabel
++                x: 212
++                y: 164
++                width: 128
++                height: 26
++                text: barcodeView.customLayoutPreviewSizeText
++                color: barcodeView.customLayoutInputsValid ? "#FFFFFF" : "#FFB4AB"
++                font.bold: true
++                font.pixelSize: 15
++                verticalAlignment: Text.AlignVCenter
++                elide: Text.ElideRight
++            }
++
++            PlasmaComponents3.Label {
++                x: 212
++                y: 194
++                width: 128
++                height: 20
++                text: barcodeView.customLayoutPreviewHeightText
++                color: "#E9E1FF"
+                 font.pixelSize: 11
+                 verticalAlignment: Text.AlignVCenter
+                 elide: Text.ElideRight
+             }
+ 
++            PlasmaComponents3.Label {
++                x: 212
++                y: 214
++                width: 128
++                height: 20
++                text: barcodeView.customLayoutPreviewMarginText
++                color: "#E9E1FF"
++                font.pixelSize: 11
++                verticalAlignment: Text.AlignVCenter
++                elide: Text.ElideRight
++            }
++
++            PlasmaComponents3.Label {
++                x: 212
++                y: 244
++                width: 128
++                height: 30
++                text: i18nd("klipper", "Updates as you type")
++                color: "#B8A8D9"
++                font.pixelSize: 10
++                wrapMode: Text.Wrap
++                verticalAlignment: Text.AlignVCenter
++            }
++
+             PlasmaComponents3.Button {
+                 id: cancelCustomLayoutButton
+                 x: 136
+-                y: 176
++                y: 292
+                 width: 88
+                 height: 34
+                 text: i18nd("klipper", "Cancel")
+@@ -906,7 +1070,7 @@
+             PlasmaComponents3.Button {
+                 id: applyCustomLayoutButton
+                 x: 236
+-                y: 176
++                y: 292
+                 width: 104
+                 height: 34
+                 text: i18nd("klipper", "Apply")

@@ -379,6 +379,16 @@
 #      four config keys, saves a 392x208 PNG through the header toast, proves
 #      the layout survives leaving/reopening BarcodePage, and restores
 #      Large + None pixel-identically to the QR baseline and cleans config.
+#  42. Barcode custom layout live preview + live validation (r50): the card is
+#      now 360x340 with a scaled Prison.Barcode thumbnail of the real page
+#      geometry, the exact output pixel size plus Height/Margin readouts, and
+#      validation that updates as the user types (not only after Apply).
+#      Invalid drafts show red feedback immediately, replace the thumbnail
+#      with a hint and keep config untouched; fixing both fields restores the
+#      preview and updates the readout before Apply. The test proves the
+#      initial preview is painted, captures live red error pixels before
+#      Apply for height 40, captures the 208/20 preview before Apply while
+#      config still has no custom keys, then applies/persists/saves as before.
 #
 # usage: tray-settings-dialog-test.sh SHOT_DIR [SCREENSHOT]
 set -uo pipefail
@@ -485,6 +495,10 @@ CLIPBOARD_BARCODE_SAVE_CUSTOM_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-barcode
 CLIPBOARD_BARCODE_SAVE_CUSTOM_CROP="$SHOT_DIR/xinm-plasma-tray-clipboard-barcode-save-custom-crop.png"
 CLIPBOARD_BARCODE_LAYOUT_CUSTOM_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-barcode-layout-custom.png"
 CLIPBOARD_BARCODE_LAYOUT_CUSTOM_CROP="$SHOT_DIR/xinm-plasma-tray-clipboard-barcode-layout-custom-crop.png"
+CLIPBOARD_BARCODE_LAYOUT_CUSTOM_LIVE_INVALID_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-barcode-layout-custom-live-invalid.png"
+CLIPBOARD_BARCODE_LAYOUT_CUSTOM_LIVE_INVALID_CROP="$SHOT_DIR/xinm-plasma-tray-clipboard-barcode-layout-custom-live-invalid-crop.png"
+CLIPBOARD_BARCODE_LAYOUT_CUSTOM_PREVIEW_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-barcode-layout-custom-preview.png"
+CLIPBOARD_BARCODE_LAYOUT_CUSTOM_PREVIEW_CROP="$SHOT_DIR/xinm-plasma-tray-clipboard-barcode-layout-custom-preview-crop.png"
 CLIPBOARD_BARCODE_LAYOUT_CUSTOM_INVALID_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-barcode-layout-custom-invalid.png"
 CLIPBOARD_BARCODE_LAYOUT_CUSTOM_INVALID_CROP="$SHOT_DIR/xinm-plasma-tray-clipboard-barcode-layout-custom-invalid-crop.png"
 CLIPBOARD_BARCODE_LAYOUT_CUSTOM_MARGIN_INVALID_SHOT="$SHOT_DIR/xinm-plasma-tray-clipboard-barcode-layout-custom-margin-invalid.png"
@@ -1118,6 +1132,31 @@ def rgb(value):
 
 counts = Counter(Image.open(sys.argv[1]).convert("RGB").getdata())
 print(counts[rgb(sys.argv[2])], counts[rgb(sys.argv[3])])
+PY
+}
+
+# Count red/pink validation glyph pixels in the custom layout card's message
+# row (popup-relative x 62..382 / y 213..233 of 444x444). The normal hint
+# (#B8A8D9) has r < b and never matches; the error colour #FFB4AB and its
+# antialiased pixels are red-dominant, so 0 means no visible error feedback.
+clipboard_barcode_card_red_pixels() {
+    python3 - "$1" "$2" "$3" "$4" "$5" <<'PY'
+import sys
+from PIL import Image
+
+img = Image.open(sys.argv[1]).convert("RGB")
+x, y, w, h = (int(v) for v in sys.argv[2:6])
+x0 = x + w * 62 // 444
+x1 = x + w * 382 // 444
+y0 = y + h * 213 // 444
+y1 = y + h * 233 // 444
+count = 0
+for py in range(max(0, y0), min(img.size[1], y1)):
+    for px in range(max(0, x0), min(img.size[0], x1)):
+        r, g, b = img.getpixel((px, py))
+        if r > 120 and r > g + 30 and r > b + 30:
+            count += 1
+print(count)
 PY
 }
 
@@ -2845,12 +2884,12 @@ if wait_new_window "$entries_popup_baseline" 6 200; then
         entries_barcode_layout_wide_y=$(( entries_popup_y + entries_popup_h * 260 / 444 ))
         entries_barcode_layout_menu_custom_y=$(( entries_popup_y + entries_popup_h * 286 / 444 ))
         entries_barcode_layout_custom_height_x=$(( entries_popup_x + entries_popup_w * 237 / 444 ))
-        entries_barcode_layout_custom_height_y=$(( entries_popup_y + entries_popup_h * 214 / 444 ))
+        entries_barcode_layout_custom_height_y=$(( entries_popup_y + entries_popup_h * 154 / 444 ))
         entries_barcode_layout_custom_margin_x=$(( entries_popup_x + entries_popup_w * 237 / 444 ))
-        entries_barcode_layout_custom_margin_y=$(( entries_popup_y + entries_popup_h * 255 / 444 ))
+        entries_barcode_layout_custom_margin_y=$(( entries_popup_y + entries_popup_h * 192 / 444 ))
         entries_barcode_layout_custom_cancel_x=$(( entries_popup_x + entries_popup_w * 222 / 444 ))
         entries_barcode_layout_custom_apply_x=$(( entries_popup_x + entries_popup_w * 330 / 444 ))
-        entries_barcode_layout_custom_button_y=$(( entries_popup_y + entries_popup_h * 342 / 444 ))
+        entries_barcode_layout_custom_button_y=$(( entries_popup_y + entries_popup_h * 402 / 444 ))
         entries_edit_save_x=$(( entries_popup_x + entries_popup_w * 327 / 444 ))
         entries_edit_save_y=$(( entries_popup_y + entries_popup_h * 415 / 444 ))
         entries_edit_cancel_x=$(( entries_popup_x + entries_popup_w * 396 / 444 ))
@@ -2914,6 +2953,11 @@ if wait_new_window "$entries_popup_baseline" 6 200; then
         entries_barcode_layout_custom_bw=0; entries_barcode_layout_custom_bh=0; entries_barcode_layout_custom_cfg=no
         entries_barcode_layout_custom_persisted_pixels=999999; entries_barcode_layout_custom_restored_pixels=999999
         entries_barcode_layout_custom_restored_cfg=no
+        entries_barcode_layout_custom_open_preview_light=0
+        entries_barcode_layout_custom_live_invalid_pixels=0; entries_barcode_layout_custom_live_invalid_red=0
+        entries_barcode_layout_custom_invalid_red=0
+        entries_barcode_layout_custom_preview_pixels=0; entries_barcode_layout_custom_preview_light=0
+        entries_barcode_layout_custom_preview_cfg=no
         entries_barcode_code39_bright=0; entries_barcode_code39_dark=0; entries_barcode_code39_bw=0; entries_barcode_code39_bh=0
         entries_barcode_code39_pixels=0; entries_barcode_code39_cfg=no
         entries_barcode_code39_config_clean=no
@@ -3656,6 +3700,9 @@ if wait_new_window "$entries_popup_baseline" 6 200; then
             "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h"
         entries_barcode_layout_custom_overlay_pixels=$(diff_region "$CLIPBOARD_BARCODE_SHOT" "$CLIPBOARD_BARCODE_LAYOUT_CUSTOM_SHOT" \
             "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h")
+        entries_barcode_layout_custom_open_preview_light=$(icon_light_pixels "$CLIPBOARD_BARCODE_LAYOUT_CUSTOM_SHOT" \
+            "$(( entries_popup_x + entries_popup_w * 64 / 444 ))" "$(( entries_popup_y + entries_popup_h * 239 / 444 ))" \
+            "$(( entries_popup_x + entries_popup_w * 240 / 444 ))" "$(( entries_popup_y + entries_popup_h * 371 / 444 ))")
         if [ -s "$CLIPBOARD_BARCODE_LAYOUT_CUSTOM_CROP" ] && [ "${entries_barcode_layout_custom_overlay_pixels:-0}" -ge 5000 ]; then
             entries_barcode_layout_custom_captured=yes
         fi
@@ -3687,11 +3734,20 @@ if wait_new_window "$entries_popup_baseline" 6 200; then
         xdotool key ctrl+a 2>>"$XDOTOOL_LOG" || true
         xdotool type --delay 60 '40' 2>>"$XDOTOOL_LOG" || true
         sleep 0.3
+        import -window root "$CLIPBOARD_BARCODE_LAYOUT_CUSTOM_LIVE_INVALID_SHOT" 2>>/tmp/xinm-import.log || true
+        crop_region "$CLIPBOARD_BARCODE_LAYOUT_CUSTOM_LIVE_INVALID_SHOT" "$CLIPBOARD_BARCODE_LAYOUT_CUSTOM_LIVE_INVALID_CROP" \
+            "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h"
+        entries_barcode_layout_custom_live_invalid_pixels=$(diff_region "$CLIPBOARD_BARCODE_LAYOUT_CUSTOM_SHOT" "$CLIPBOARD_BARCODE_LAYOUT_CUSTOM_LIVE_INVALID_SHOT" \
+            "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h")
+        entries_barcode_layout_custom_live_invalid_red=$(clipboard_barcode_card_red_pixels "$CLIPBOARD_BARCODE_LAYOUT_CUSTOM_LIVE_INVALID_SHOT" \
+            "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h")
         xdotool mousemove "$entries_barcode_layout_custom_apply_x" "$entries_barcode_layout_custom_button_y" click 1 2>>"$XDOTOOL_LOG" || true
         sleep 0.7
         import -window root "$CLIPBOARD_BARCODE_LAYOUT_CUSTOM_INVALID_SHOT" 2>>/tmp/xinm-import.log || true
         crop_region "$CLIPBOARD_BARCODE_LAYOUT_CUSTOM_INVALID_SHOT" "$CLIPBOARD_BARCODE_LAYOUT_CUSTOM_INVALID_CROP" \
             "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h"
+        entries_barcode_layout_custom_invalid_red=$(clipboard_barcode_card_red_pixels "$CLIPBOARD_BARCODE_LAYOUT_CUSTOM_INVALID_SHOT" \
+            "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h")
         entries_barcode_layout_custom_invalid_pixels=$(diff_region "$CLIPBOARD_BARCODE_LAYOUT_CUSTOM_SHOT" "$CLIPBOARD_BARCODE_LAYOUT_CUSTOM_INVALID_SHOT" \
             "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h")
         entries_barcode_layout_custom_invalid_open_pixels=$(diff_region "$CLIPBOARD_BARCODE_SHOT" "$CLIPBOARD_BARCODE_LAYOUT_CUSTOM_INVALID_SHOT" \
@@ -3728,6 +3784,18 @@ if wait_new_window "$entries_popup_baseline" 6 200; then
         xdotool key ctrl+a 2>>"$XDOTOOL_LOG" || true
         xdotool type --delay 60 '20' 2>>"$XDOTOOL_LOG" || true
         sleep 0.3
+        import -window root "$CLIPBOARD_BARCODE_LAYOUT_CUSTOM_PREVIEW_SHOT" 2>>/tmp/xinm-import.log || true
+        crop_region "$CLIPBOARD_BARCODE_LAYOUT_CUSTOM_PREVIEW_SHOT" "$CLIPBOARD_BARCODE_LAYOUT_CUSTOM_PREVIEW_CROP" \
+            "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h"
+        entries_barcode_layout_custom_preview_pixels=$(diff_region "$CLIPBOARD_BARCODE_LAYOUT_CUSTOM_SHOT" "$CLIPBOARD_BARCODE_LAYOUT_CUSTOM_PREVIEW_SHOT" \
+            "$(( entries_popup_x + entries_popup_w * 55 / 444 ))" "$(( entries_popup_y + entries_popup_h * 232 / 444 ))" \
+            "$(( entries_popup_w * 195 / 444 ))" "$(( entries_popup_h * 145 / 444 ))")
+        entries_barcode_layout_custom_preview_light=$(icon_light_pixels "$CLIPBOARD_BARCODE_LAYOUT_CUSTOM_PREVIEW_SHOT" \
+            "$(( entries_popup_x + entries_popup_w * 64 / 444 ))" "$(( entries_popup_y + entries_popup_h * 239 / 444 ))" \
+            "$(( entries_popup_x + entries_popup_w * 240 / 444 ))" "$(( entries_popup_y + entries_popup_h * 371 / 444 ))")
+        if ! grep -qE 'barcodeSize=custom|barcodeMargin=custom|barcodeCustomHeight=|barcodeCustomMargin=' "$CONFIG_FILE" 2>/dev/null; then
+            entries_barcode_layout_custom_preview_cfg=yes
+        fi
         xdotool mousemove "$entries_barcode_layout_custom_apply_x" "$entries_barcode_layout_custom_button_y" click 1 2>>"$XDOTOOL_LOG" || true
         sleep 1.3
         xdotool mousemove 100 100 2>>"$XDOTOOL_LOG" || true
@@ -3749,6 +3817,7 @@ if wait_new_window "$entries_popup_baseline" 6 200; then
             sleep 0.25
         done
         echo "entries_shortcut_clipboard_barcode_layout_custom_editor=open_pixels=${entries_barcode_layout_custom_overlay_pixels:-0} captured=${entries_barcode_layout_custom_captured} escaped_pixels=${entries_barcode_layout_custom_escaped_pixels:-999999} cancelled_pixels=${entries_barcode_layout_custom_cancelled_pixels:-999999} cancelled_cfg=${entries_barcode_layout_custom_cancelled_cfg:-no} invalid_pixels=${entries_barcode_layout_custom_invalid_pixels:-0} invalid_open_pixels=${entries_barcode_layout_custom_invalid_open_pixels:-0} invalid_cfg=${entries_barcode_layout_custom_invalid_cfg:-no} margin_invalid_pixels=${entries_barcode_layout_custom_margin_invalid_pixels:-0} margin_open_pixels=${entries_barcode_layout_custom_margin_open_pixels:-0} margin_invalid_cfg=${entries_barcode_layout_custom_margin_invalid_cfg:-no}"
+        echo "entries_shortcut_clipboard_barcode_layout_custom_live=open_preview_light=${entries_barcode_layout_custom_open_preview_light:-0} live_invalid_pixels=${entries_barcode_layout_custom_live_invalid_pixels:-0} live_red=${entries_barcode_layout_custom_live_invalid_red:-0} invalid_red=${entries_barcode_layout_custom_invalid_red:-0} preview_pixels=${entries_barcode_layout_custom_preview_pixels:-0} preview_light=${entries_barcode_layout_custom_preview_light:-0} preview_cfg=${entries_barcode_layout_custom_preview_cfg:-no}"
         echo "entries_shortcut_clipboard_barcode_layout_custom_applied=captured=${entries_barcode_layout_custom_captured} bright=${entries_barcode_layout_custom_bright:-0} dark=${entries_barcode_layout_custom_dark:-0} size=${entries_barcode_layout_custom_bw:-0}x${entries_barcode_layout_custom_bh:-0} pixels=${entries_barcode_layout_custom_applied_pixels:-0} cfg=${entries_barcode_layout_custom_cfg:-no}"
         barcode_save_probe layout-custom QRCode "$entries_popup_x" "$entries_popup_y" "$entries_popup_w" "$entries_popup_h" \
             "$CLIPBOARD_BARCODE_LAYOUT_CUSTOM_APPLIED_SHOT" "$CLIPBOARD_BARCODE_SAVE_LAYOUT_CUSTOM_SHOT" "$CLIPBOARD_BARCODE_SAVE_LAYOUT_CUSTOM_CROP" \
@@ -8317,6 +8386,12 @@ fi
 [ "${entries_barcode_layout_custom_cancelled_pixels:-999999}" -gt 500 ] && fail="$fail entries-shortcut-clipboard-barcode-layout-custom-cancel-not-closed"
 [ "${entries_barcode_layout_custom_cancelled_cfg:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-barcode-layout-custom-cancel-wrote-config"
 [ "${entries_barcode_layout_custom_invalid_pixels:-0}" -lt 500 ] && fail="$fail entries-shortcut-clipboard-barcode-layout-custom-invalid-error-missing"
+[ "${entries_barcode_layout_custom_open_preview_light:-0}" -lt 1000 ] && fail="$fail entries-shortcut-clipboard-barcode-layout-custom-open-preview-missing"
+[ "${entries_barcode_layout_custom_live_invalid_red:-0}" -lt 100 ] && fail="$fail entries-shortcut-clipboard-barcode-layout-custom-live-error-missing"
+[ "${entries_barcode_layout_custom_invalid_red:-0}" -lt 100 ] && fail="$fail entries-shortcut-clipboard-barcode-layout-custom-invalid-red-missing"
+[ "${entries_barcode_layout_custom_preview_pixels:-0}" -lt 500 ] && fail="$fail entries-shortcut-clipboard-barcode-layout-custom-preview-not-updated"
+[ "${entries_barcode_layout_custom_preview_light:-0}" -lt 1000 ] && fail="$fail entries-shortcut-clipboard-barcode-layout-custom-preview-not-painted"
+[ "${entries_barcode_layout_custom_preview_cfg:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-barcode-layout-custom-preview-wrote-config"
 [ "${entries_barcode_layout_custom_invalid_open_pixels:-0}" -lt 50000 ] && fail="$fail entries-shortcut-clipboard-barcode-layout-custom-invalid-closed-editor"
 [ "${entries_barcode_layout_custom_invalid_cfg:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-barcode-layout-custom-invalid-wrote-config"
 [ "${entries_barcode_layout_custom_margin_invalid_pixels:-0}" -lt 500 ] && fail="$fail entries-shortcut-clipboard-barcode-layout-custom-margin-error-missing"
@@ -8328,7 +8403,11 @@ if [ "${entries_barcode_layout_custom_bright:-0}" -lt 18000 ] || [ "${entries_ba
    [ "${entries_barcode_layout_custom_bh:-0}" -lt 170 ] || [ "${entries_barcode_layout_custom_bh:-0}" -gt 200 ]; then
     fail="$fail entries-shortcut-clipboard-barcode-layout-custom-wrong-size"
 fi
-[ "${entries_barcode_layout_custom_applied_pixels:-0}" -lt 50000 ] && fail="$fail entries-shortcut-clipboard-barcode-layout-custom-apply-unchanged"
+# The live-preview card is 360x340 (vs 228 tall in r49), so after Apply its
+# dark overlay has already hidden most of the dark page background; the
+# measured open-card -> applied-QR diff is ~42.9k px (444 probe ~43.6k), so
+# 30k still proves the card closed and the QR page repainted.
+[ "${entries_barcode_layout_custom_applied_pixels:-0}" -lt 30000 ] && fail="$fail entries-shortcut-clipboard-barcode-layout-custom-apply-unchanged"
 [ "${entries_barcode_layout_custom_cfg:-no}" != yes ] && fail="$fail entries-shortcut-clipboard-barcode-layout-custom-not-saved"
 [ "${entries_barcode_layout_custom_persisted_pixels:-999999}" -gt 500 ] && fail="$fail entries-shortcut-clipboard-barcode-layout-custom-not-persisted"
 [ "${entries_barcode_layout_custom_restored_pixels:-999999}" -gt 500 ] && fail="$fail entries-shortcut-clipboard-barcode-layout-not-restored"
