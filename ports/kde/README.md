@@ -433,7 +433,7 @@ Host bring-up, all under `host-build/` and **not** committed:
   draft fields, clear any stored Apply error, update the live preview/readouts
   and never write config before Apply. Both grips dim to 35% opacity and
   disable while either field is invalid, cancel/escape discards drag changes
-  like typed drafts, and the hint reads "Drag handles or type". The offscreen
+  like typed drafts, and the hint reads "Drag, type or arrow keys". The offscreen
   probe covers the drag math (20 px up -> 302, 10 px left -> 29, min/max
   clamps), invalid-input guards and dirty-cancel/reopen behavior; the 444x444
   Xvfb probe performs real pointer drags to 302/29 and applies `custom/custom`
@@ -442,6 +442,31 @@ Host bring-up, all under `host-build/` and **not** committed:
   drags then applies (config untouched until Apply, then exact 302/29 keys),
   and restores Large + None pixel-identically with the custom keys removed.
   `patches/plasma-workspace-xinm-barcode-layout-drag-handles.patch` records
+  the BarcodePage edit.
+  The same grips are keyboard-operable: each is an accessible Slider with
+  `activeFocusOnTab` (enabled only while both inputs are valid), a 2 px
+  `#C4B5FD` focus ring that reaches the preview frame edge, and spoken
+  descriptions including the current value and key hints ("Max height
+  handle" / "Margin handle"). Opening the card focuses Max height; Tab moves
+  to Margin and then to the height grip and the margin grip. Up/Down nudge
+  height by 1 px (Up shrinks), Left/Right nudge margin by 1 px (Left grows),
+  and holding Shift changes the step to 10 px; both use the shared 64-360 /
+  0-48 clamps, edit only the draft until Apply, and Esc still bubbles from a
+  focused grip to close the card. A focused grip that becomes disabled by an
+  invalid draft hands focus back to the page. Pressing a grip with the pointer
+  focuses that grip directly so pointer-then-arrow-key use needs no Tab. The
+  offscreen probe covers the key math and clamping, invalid guards, accessible
+  names/descriptions/role and dirty-cancel/Apply; the 444x444 Xvfb probe
+  proves Tab-only traversal from the height field (Up/Up/Shift+Up/Down ->
+  359/358/348/349, Tab, Left/Left/Shift+Left/Right -> 1/2/12/11), Escape
+  discard with config untouched, pointer-focus followed by keys (Up 359,
+  Shift+Down clamps 360, Shift+Up 350, Down 351, margin Left 1, Shift+Left
+  11), Apply writing custom/351/11, and painted focus rings. The full-run
+  test drives only the keyboard (two Tabs, Up/Up/Shift+Up/Down, Tab,
+  Left/Left/Shift+Left/Right), captures the focused grip and 349/11 readout
+  before Apply while config has no custom keys, asserts custom/349/11 after
+  Apply and restores Large + None pixel-identically with the keys removed.
+  `patches/plasma-workspace-xinm-barcode-layout-keyboard-grips.patch` records
   the BarcodePage edit.
   Cancelling Clear History now preserves a live search filter:
   `ClipboardMenu.qml`'s header button ran `filter.clear()` unconditionally
