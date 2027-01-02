@@ -468,6 +468,26 @@ Host bring-up, all under `host-build/` and **not** committed:
   Apply and restores Large + None pixel-identically with the keys removed.
   `patches/plasma-workspace-xinm-barcode-layout-keyboard-grips.patch` records
   the BarcodePage edit.
+  The grips also accept coarse keyboard jumps: Page Up raises the numeric
+  value by 10 px and Page Down lowers it by 10 px (taller/shorter for height,
+  wider/narrower for margin), while Home and End jump to the minimum and
+  maximum of the same 64-360 / 0-48 bounds. Shift does not double Page Up or
+  Page Down; Tab and Escape remain unaccepted by the grips so focus traversal
+  and dirty-discard keep working, and an invalid draft makes the new keys
+  no-ops because both handlers guard on `customLayoutInputsValid`. The spoken
+  descriptions now mention the coarse keys and both limits. The offscreen
+  probe covers the event math (Home/End, Page Up/Page Down +/-10, Shift+arrow,
+  clamping and unknown keys ignored), handler edits without touching config,
+  and Apply/reopen; the 444x444 Xvfb probe drives Round A keyboard-only from
+  360/0 to 350/38 (Page Down/Home/Page Up/End/Page Down, Tab,
+  Home/Page Up/End/Page Down), captures the focus ring on the margin grip and
+  confirms Escape discards with config untouched and restores page focus;
+  Round B reaches Apply with Tab + Space and writes custom/350/10. The
+  full-run test repeats the height and margin jump sequence, captures 350/38
+  before Apply while config still has no custom keys, asserts custom/350/38
+  after Apply and restores Large + None pixel-identically with the keys
+  removed. `patches/plasma-workspace-xinm-barcode-layout-keyboard-jumps.patch`
+  records the BarcodePage edit.
   Cancelling Clear History now preserves a live search filter:
   `ClipboardMenu.qml`'s header button ran `filter.clear()` unconditionally
   after the blocking `KMessageBox`, so Cancel wiped the typed search even

@@ -1,0 +1,163 @@
+--- a/klipper/declarative/qml/BarcodePage.qml
++++ b/klipper/declarative/qml/BarcodePage.qml
+@@ -231,13 +231,13 @@
+     readonly property string customLayoutPreviewMarginText: barcodeView.customLayoutInputsValid
+         ? i18nd("klipper", "Margin %1 px").arg(barcodeView.customLayoutParsedMargin)
+         : i18nd("klipper", "Margin -")
+-    // Spoken descriptions keep the current reading and explain both input
+-    // methods so the handles are operable without a pointer.
++    // Spoken descriptions keep the current reading and explain every input
++    // method so the handles are operable without a pointer.
+     readonly property string customLayoutHeightAccessibleText: barcodeView.customLayoutInputsValid
+-        ? i18nd("klipper", "Height %1 px. Drag or press Up or Down, hold Shift for 10 px steps.").arg(barcodeView.customLayoutParsedHeight)
++        ? i18nd("klipper", "Height %1 px. Drag, use Up or Down for 1 px steps, hold Shift for 10 px steps, Page Up or Page Down for 10 px steps, or Home and End for %2 and %3 px.").arg(barcodeView.customLayoutParsedHeight).arg(barcodeView.minCustomHeight).arg(barcodeView.maxCustomHeight)
+         : i18nd("klipper", "Height unavailable")
+     readonly property string customLayoutMarginAccessibleText: barcodeView.customLayoutInputsValid
+-        ? i18nd("klipper", "Margin %1 px. Drag or press Left or Right, hold Shift for 10 px steps.").arg(barcodeView.customLayoutParsedMargin)
++        ? i18nd("klipper", "Margin %1 px. Drag, use Left or Right for 1 px steps, hold Shift for 10 px steps, Page Up or Page Down for 10 px steps, or Home and End for %2 and %3 px.").arg(barcodeView.customLayoutParsedMargin).arg(barcodeView.minCustomMargin).arg(barcodeView.maxCustomMargin)
+         : i18nd("klipper", "Margin unavailable")
+     readonly property bool customLayoutPreviewAvailable: barcodeView.customLayoutInputsValid
+         && customLayoutPreviewBarcode.minimumWidth > 0 && customLayoutPreviewBarcode.minimumHeight > 0
+@@ -304,6 +304,54 @@
+         return Math.min(barcodeView.maxCustomMargin, Math.max(barcodeView.minCustomMargin, Math.round(Number(startMargin) + Number(delta))));
+     }
+ 
++    // Coarse keys sit on top of the physical arrow nudges: Page Up raises the
++    // numeric value by 10 px and Page Down lowers it by 10 px, while Home and
++    // End jump straight to the minimum and maximum. Every path funnels through
++    // the same clamp helpers, so bounds and rounding stay identical.
++    function customLayoutHeightForKeyEvent(startHeight, key, modifiers) {
++        let delta = 0;
++        if (key === Qt.Key_Home) {
++            return barcodeView.minCustomHeight;
++        }
++        if (key === Qt.Key_End) {
++            return barcodeView.maxCustomHeight;
++        }
++        if (key === Qt.Key_Up) {
++            delta = (modifiers & Qt.ShiftModifier) ? -10 : -1;
++        } else if (key === Qt.Key_Down) {
++            delta = (modifiers & Qt.ShiftModifier) ? 10 : 1;
++        } else if (key === Qt.Key_PageUp) {
++            delta = 10;
++        } else if (key === Qt.Key_PageDown) {
++            delta = -10;
++        } else {
++            return -1;
++        }
++        return barcodeView.customLayoutHeightForKey(startHeight, delta);
++    }
++
++    function customLayoutMarginForKeyEvent(startMargin, key, modifiers) {
++        if (key === Qt.Key_Home) {
++            return barcodeView.minCustomMargin;
++        }
++        if (key === Qt.Key_End) {
++            return barcodeView.maxCustomMargin;
++        }
++        let delta = 0;
++        if (key === Qt.Key_Left) {
++            delta = (modifiers & Qt.ShiftModifier) ? 10 : 1;
++        } else if (key === Qt.Key_Right) {
++            delta = (modifiers & Qt.ShiftModifier) ? -10 : -1;
++        } else if (key === Qt.Key_PageUp) {
++            delta = 10;
++        } else if (key === Qt.Key_PageDown) {
++            delta = -10;
++        } else {
++            return -1;
++        }
++        return barcodeView.customLayoutMarginForKey(startMargin, delta);
++    }
++
+     function nudgeCustomLayoutHeight(delta) {
+         if (!barcodeView.customLayoutOpen || !barcodeView.customLayoutInputsValid) {
+             return;
+@@ -326,6 +374,41 @@
+         barcodeView.customLayoutError = "";
+     }
+ 
++    // Return true only for keys the grip consumes; everything else (Tab,
++    // Escape, shortcuts) stays unaccepted so focus traversal and the editor's
++    // Escape handler keep working.
++    function handleCustomLayoutHeightKey(key, modifiers) {
++        if (!barcodeView.customLayoutOpen || !barcodeView.customLayoutInputsValid) {
++            return false;
++        }
++        const value = barcodeView.customLayoutHeightForKeyEvent(barcodeView.customLayoutParsedHeight, key, modifiers);
++        if (value < 0) {
++            return false;
++        }
++        const text = String(value);
++        if (barcodeView.customLayoutHeightInput !== text) {
++            barcodeView.customLayoutHeightInput = text;
++        }
++        barcodeView.customLayoutError = "";
++        return true;
++    }
++
++    function handleCustomLayoutMarginKey(key, modifiers) {
++        if (!barcodeView.customLayoutOpen || !barcodeView.customLayoutInputsValid) {
++            return false;
++        }
++        const value = barcodeView.customLayoutMarginForKeyEvent(barcodeView.customLayoutParsedMargin, key, modifiers);
++        if (value < 0) {
++            return false;
++        }
++        const text = String(value);
++        if (barcodeView.customLayoutMarginInput !== text) {
++            barcodeView.customLayoutMarginInput = text;
++        }
++        barcodeView.customLayoutError = "";
++        return true;
++    }
++
+     function applyBarcodeColors(foreground, background) {
+         barcodeView.barcodeForegroundColor = foreground;
+         barcodeView.barcodeBackgroundColor = background;
+@@ -1145,19 +1228,11 @@
+                             }
+                         }
+                         Keys.onPressed: event => {
+-                            const step = (event.modifiers & Qt.ShiftModifier) ? 10 : 1;
+-                            let delta = 0;
+-                            if (event.key === Qt.Key_Up) {
+-                                delta = -step;
+-                            } else if (event.key === Qt.Key_Down) {
+-                                delta = step;
+-                            }
+-                            if (delta === 0) {
++                            if (barcodeView.handleCustomLayoutHeightKey(event.key, event.modifiers)) {
++                                event.accepted = true;
++                            } else {
+                                 event.accepted = false;
+-                                return;
+                             }
+-                            barcodeView.nudgeCustomLayoutHeight(delta);
+-                            event.accepted = true;
+                         }
+                         onPressed: mouse => {
+                             heightHandleMouse.forceActiveFocus();
+@@ -1227,19 +1302,11 @@
+                             }
+                         }
+                         Keys.onPressed: event => {
+-                            const step = (event.modifiers & Qt.ShiftModifier) ? 10 : 1;
+-                            let delta = 0;
+-                            if (event.key === Qt.Key_Left) {
+-                                delta = step;
+-                            } else if (event.key === Qt.Key_Right) {
+-                                delta = -step;
+-                            }
+-                            if (delta === 0) {
++                            if (barcodeView.handleCustomLayoutMarginKey(event.key, event.modifiers)) {
++                                event.accepted = true;
++                            } else {
+                                 event.accepted = false;
+-                                return;
+                             }
+-                            barcodeView.nudgeCustomLayoutMargin(delta);
+-                            event.accepted = true;
+                         }
+                         onPressed: mouse => {
+                             marginHandleMouse.forceActiveFocus();
